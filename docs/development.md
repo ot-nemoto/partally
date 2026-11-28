@@ -80,7 +80,7 @@ PR を出す前に、CI と同じ確認（`npx biome ci .`・`npm run typecheck`
   - データの入った検証用の環境へ向けて流すときは、`E2E_BASE_URL` と `ADMIN_PASSWORD` を付けます（例：`E2E_BASE_URL=<環境の URL> ADMIN_PASSWORD=<管理者パスワード> npm run e2e`）。テストが作ったデータが残るので、流した後は初期化する前提です。注意は [E2E テスト一覧](e2e-tests.md#データの入った環境へ向けて流す) にあります。
   - API は 1 つでデータはテストの間で共有されるので、1 つずつ順に実行します。各テストは自分で作ったデータだけを見て、開催中のゲームやイベントの終了を残さないようにします。
   - 準備のデータ（QR の発行・参加者の登録・ゲームの作成）は `e2e/tests/helpers.ts` の `adminApi()`・`participant()` で API から作り、確かめたい流れだけを画面から操作します。確認ダイアログは `acceptConfirm()` で「OK」を押します。
-  - 手元で初めて実行するときは、`npx playwright install --with-deps chromium webkit`（`e2e` で）でブラウザと、動かすためのライブラリを入れます。WebKit（iPhone の Safari と同じエンジン）は、CSP のテスト（`csp.spec.ts`）だけで使います（#227）。
+  - E2E を流す前には毎回（`E2E_BASE_URL` で検証用の環境へ向けて流すときも）、`npx playwright install --with-deps chromium webkit`（`e2e` で）を実行して、ブラウザと、動かすためのライブラリを入れます。入っていても、ライブラリを apt で確かめるので数秒かかり、`sudo` とネットワークを使います。ブラウザとライブラリは開発コンテナの中にしか無いので、コンテナを作り直すと消えます。Playwright の版を上げたときも、合う版のブラウザを入れ直す必要があります。入れずに流すと、そのブラウザのテストは起動できずに失敗します（`Executable doesn't exist`）。WebKit は CSP のテストの最後に流れるので、ほかを流し終えた後で失敗します（#302）。WebKit（iPhone の Safari と同じエンジン）は、CSP のテスト（`csp.spec.ts`）だけで使います（#227）。
   - WebKit を入れられない環境では、`npm run e2e -- --project chromium` で Chromium の分だけを流します（CSP の WebKit の分は CI で確かめます）。
   - ブラウザを入れられない環境（クラウドの開発環境で、別の版のブラウザが入っているときなど）では、入っている Chromium の場所を `PLAYWRIGHT_CHROMIUM_PATH` に入れて実行します（例：`PLAYWRIGHT_CHROMIUM_PATH=/path/to/chrome npm run e2e`）。版が合わないブラウザだけがあるときは、`Executable doesn't exist` で全部失敗するので、これを使います。`PLAYWRIGHT_CHROMIUM_PATH` は Chromium にだけ効くので、WebKit を入れられないときは上の `--project chromium` と合わせて使います。
 
@@ -104,13 +104,13 @@ PR を出す前に、CI と同じ確認（`npx biome ci .`・`npm run typecheck`
 
 | ワークフロー | いつ動くか | 何をするか |
 |---|---|---|
-| `ci.yml` | `develop` 宛ての PR、`develop` への push、手動実行 | lint・型チェック・テスト・ビルド。`develop` への push と、`develop` を選んだ手動実行では、続けて本番へデプロイする |
+| `ci.yml` | `develop` 宛ての PR、`develop`・`master` への push、手動実行 | lint・型チェック・テスト・ビルド。push と手動実行では、続けてブランチの環境へデプロイする（`develop` → develop の環境、`master` → 本番。アカウントは別。[手順](setup.md#環境は-2-つアカウントも別)） |
 | `auto-pr-to-master.yml` | 毎朝 | `develop` → `master` の PR を作り、Issue のラベルから `bump:patch` / `bump:minor` を付ける |
 | `bump-version.yml` | 上の PR のラベル | バージョンを上げる（Issue に `enhancement` があれば minor、なければ patch） |
-| `release.yml` | `master` へのマージ | タグと GitHub Release を作る |
+| `release.yml` | `master` へのマージ | タグと GitHub Release を作る（本番へのデプロイは `ci.yml` が行う） |
 | `issue-kind-label.yml` | Issue の作成・編集 | 「作業依頼」テンプレートの「種類」の答えから、種類のラベルを付ける（種類を変えたら付け直す。本文に「種類」が無ければ何もしない） |
-| `reset.yml` | 手動実行 | 本番データの初期化（[手順](setup.md#本番データの初期化)） |
-| `unlock-admin-login.yml` | 手動実行 | 管理者のログインの制限の解除（[手順](setup.md#管理者のログインの制限の解除)） |
+| `reset.yml` | 手動実行 | データの初期化。環境（develop / 本番）を選ぶ（[手順](setup.md#本番データの初期化)） |
+| `unlock-admin-login.yml` | 手動実行 | 管理者のログインの制限の解除。環境（develop / 本番）を選ぶ（[手順](setup.md#管理者のログインの制限の解除)） |
 
 依存パッケージと Actions の更新は、Dependabot が毎週 `develop` 宛てに PR を作ります。
 

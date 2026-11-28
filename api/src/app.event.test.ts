@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ingestUpload } from "./ingest.js";
-import { type Client, jpegBytes, useApiTest } from "./test-support.js";
+import { type Client, createClient, jpegBytes, useApiTest } from "./test-support.js";
 
 describe("API", () => {
   const t = useApiTest();
@@ -116,6 +116,136 @@ describe("API", () => {
       expect(after.田中).toEqual([42, 1, 1, 1, 30]);
       expect(after.鈴木).toEqual([62, 1, 1, 1, 50]);
       expect(after.佐藤).toEqual([1, 1, 0, 0, 0]);
+    });
+
+    it("開催中のゲームやラウンドがあると終了できない（終了するか中断すれば終了できる）", async () => {
+      const admin = await t.adminClient();
+      const game = (
+        await admin("POST", "/api/admin/games", {
+          format: "quiz",
+          name: "Q",
+          choices: [
+            { text: "A", points: 10 },
+            { text: "B", points: 0 },
+          ],
+        })
+      ).body.game;
+      await admin("POST", `/api/admin/games/${game.gameId}/open`);
+      const blocked = await admin("POST", "/api/admin/event/end");
+      expect(blocked.status).toBe(409);
+      expect(blocked.body.error).toBe("invalid_state");
+      expect((await admin("GET", "/api/admin/event")).body.endedAt).toBeUndefined();
+
+      // 中断して、ラウンドで開始しても終了できない
+      await admin("POST", `/api/admin/games/${game.gameId}/stop`);
+      const round = (await admin("POST", "/api/admin/rounds", { name: "第 1 部", gameIds: [game.gameId] })).body.round;
+      expect((await admin("POST", `/api/admin/rounds/${round.roundId}/open`)).status).toBe(200);
+      expect((await admin("POST", "/api/admin/event/end")).status).toBe(409);
+
+      // ラウンドを終了すれば終了できる
+      expect((await admin("POST", `/api/admin/rounds/${round.roundId}/confirm`)).status).toBe(200);
+      expect((await admin("POST", "/api/admin/event/end")).status).toBe(200);
+    });
+
+    it("終了した後、設定でオンにした項目だけ、ホーム画面に自分の順位と景品を返す", async () => {
+      const admin = await t.adminClient();
+      const a = await participant("田中");
+      const b = await participant("鈴木");
+      await finishGame(admin, a.userId, 30);
+      await finishGame(admin, b.userId, 10);
+      const first = (await admin("POST", "/api/admin/prizes", { name: "TV", quantity: 1, positions: [1] })).body.prize;
+      const second = (await admin("POST", "/api/admin/prizes", { name: "お菓子", quantity: 2, positions: [1, 2] })).body
+        .prize;
+      const settings = (await admin("GET", "/api/admin/settings")).body.settings;
+      expect(settings).toMatchObject({ homeRankVisible: false, homePrizeVisible: false });
+      const set = (changes: object) => admin("PUT", "/api/admin/settings", { ...settings, ...changes });
+      const standing = async (request: Client) => {
+        const res = await request("GET", "/api/me/standing");
+        return res.status === 200 ? res.body : res.status;
+      };
+
+      // 終了する前は、オンにしていても返さない
+      await set({ homeRankVisible: true, homePrizeVisible: true });
+      expect((await a.request("GET", "/api/me")).body.rules).toMatchObject({
+        homeRankVisible: true,
+        homePrizeVisible: true,
+      });
+      expect(await standing(a.request)).toBe(404);
+
+      expect((await admin("POST", "/api/admin/event/end")).status).toBe(200);
+      const mine = await standing(a.request);
+      expect(mine.rank).toBe(1);
+      expect(mine.prizes.map((p: any) => p.prizeId)).toEqual([first.prizeId, second.prizeId]);
+      const theirs = await standing(b.request);
+      expect(theirs.rank).toBe(2);
+      expect(theirs.prizes.map((p: any) => p.name)).toEqual(["お菓子"]);
+
+      // 景品の無い順位は、空の一覧
+      const c = await participant("佐藤");
+      expect(await standing(c.request)).toEqual({ rank: 3, prizes: [] });
+
+      // オンにした項目だけを返し、両方オフなら無いものとして扱う
+      await set({ homeRankVisible: true, homePrizeVisible: false });
+      expect(await standing(a.request)).toEqual({ rank: 1 });
+      await set({ homeRankVisible: false, homePrizeVisible: true });
+      expect(await standing(a.request)).not.toHaveProperty("rank");
+      await set({ homeRankVisible: false, homePrizeVisible: false });
+      expect(await standing(a.request)).toBe(404);
+
+      // 終了を取り消すと、どちらもオフに戻り、返さない（もう一度終了しても、オンにするまで出ない）
+      await set({ homeRankVisible: true, homePrizeVisible: true });
+      await admin("POST", "/api/admin/event/reopen");
+      expect((await admin("GET", "/api/admin/settings")).body.settings).toMatchObject({
+        homeRankVisible: false,
+        homePrizeVisible: false,
+      });
+      expect(await standing(a.request)).toBe(404);
+      await admin("POST", "/api/admin/event/end");
+      expect(await standing(a.request)).toBe(404);
+      // ログインしていなければ 401
+      expect((await createClient(t.app)("GET", "/api/me/standing")).status).toBe(401);
+    });
+
+    it("ホーム画面の順位は、紐づけを解除した人を除き、同点の順に数え、終了した後の点は数えない", async () => {
+      // 終了と、終了した後のゲームの確定を、別の時刻にする（同じミリ秒だと終了の前として数える）
+      now = Date.now();
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const admin = await t.adminClient();
+      const gone = await participant("解除");
+      const a = await participant("甲");
+      const b = await participant("乙");
+      // 解除する人がいちばん上。a と b は同点（優先順で上下が決まる）
+      await finishGame(admin, gone.userId, 50);
+      await finishGame(admin, a.userId, 20);
+      await finishGame(admin, b.userId, 20);
+      expect((await admin("POST", `/api/admin/users/${gone.userId}/unbind`)).status).toBe(200);
+      const prize = (await admin("POST", "/api/admin/prizes", { name: "TV", quantity: 1, positions: [1] })).body.prize;
+      const settings = (await admin("GET", "/api/admin/settings")).body.settings;
+      await admin("PUT", "/api/admin/settings", {
+        ...settings,
+        rankingVisible: true,
+        homeRankVisible: true,
+        homePrizeVisible: true,
+      });
+      tick();
+      expect((await admin("POST", "/api/admin/event/end")).status).toBe(200);
+      tick();
+
+      // 参加者のランキング（解除した人は出ない）と同じ順位になる
+      const ranking = (await a.request("GET", "/api/ranking")).body.ranking as { userId: string; rank: number }[];
+      expect(ranking.map((r) => r.rank)).toEqual([1, 2]);
+      expect(ranking.map((r) => r.userId).sort()).toEqual([a.userId, b.userId].sort());
+      const [top, next] = ranking[0]!.userId === a.userId ? [a, b] : [b, a];
+      expect((await top.request("GET", "/api/me/standing")).body).toEqual({
+        rank: 1,
+        prizes: [expect.objectContaining({ prizeId: prize.prizeId })],
+      });
+      expect((await next.request("GET", "/api/me/standing")).body).toEqual({ rank: 2, prizes: [] });
+
+      // 終了した後に確定したゲームで 2 位の人の点が増えても、順位は変わらない
+      await finishGame(admin, next.userId, 100);
+      expect((await top.request("GET", "/api/me/standing")).body.rank).toBe(1);
+      expect((await next.request("GET", "/api/me/standing")).body.rank).toBe(2);
     });
   });
 });
