@@ -104,7 +104,7 @@ partally で行っているセキュリティ対策の一覧。何を、どう�
 |---|---|
 | AWS への入り方 | GitHub Actions の OIDC でロールを引き受ける。長く使えるアクセスキーは置かない。ロールの信頼ポリシーで、このリポジトリの、その環境の Environment（develop 用のアカウントは `develop`、本番用は `production`）のジョブだけに絞る（リポジトリ・オーナーの ID まで含めて、同じ名前で作り直されたリポジトリからのなりすましも防ぐ） |
 | ロールの権限 | CDK のデプロイ用ロールを引き受けること、初期化の Lambda を呼ぶこと、管理者パスワードの SSM パラメータに書き込むことだけ |
-| デプロイできるブランチ | `develop` Environment は `develop` だけ、`production` Environment は `master` だけに限る。どちらへの反映にも PR のマージが要る（本番へはリリースの PR） |
+| デプロイできるブランチ | `develop` Environment は `develop` だけ、`production` Environment は `master` だけに限る。master はルールセットで PR を必須にし（マージは merge commit だけ）、本番へはリリースの PR からしか入れない。develop は、`bump-version.yml` が `github-actions[bot]` として直接 push するので PR を必須にしていない（作業の決まりとして PR で入れる）。どちらも削除と強制 push を禁止する（[設定](setup.md#ブランチの保護ルールセット)） |
 | 秘密の値 | 管理者パスワード・ロール ARN・予算の通知先は Environment secrets に置く（ログで伏せられ、デプロイのジョブからしか読めない） |
 | ログに出さないもの | どちらの環境も、アカウント ID、ロールの ID、URL、バケット名・テーブル名、スタック ID。認証は自前の action（`.github/actions/aws-oidc`）で行い、受け取った値は伏せてから使う。`cdk deploy` の Outputs も表示しない。デプロイ先は、ジョブのまとめに出す CloudFormation コンソールのリンクから確かめる |
 | PR の CI | PR の CI（lint・型チェック・テスト・E2E）は秘密の値を使わない。デプロイは `develop`・`master` への push と手動実行だけ |
