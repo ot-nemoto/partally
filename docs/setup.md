@@ -271,7 +271,7 @@ develop → master の PR は **「Create a merge commit」でマージする**�
    - 有効期限が切れたら作り直して登録し直す
 2. https://github.com/ot-nemoto/partally/settings/secrets/actions → **New repository secret** で `AUTO_PR_TOKEN` に登録する（Environment ではなく Repository secrets。`develop` や `production` の Environment に入れると、Environment を使わないこのワークフローから読めない）。
 
-`bump-version.yml` は `GITHUB_TOKEN` で develop に push する。develop にブランチ保護（直接 push の禁止など）を設定する場合は、`github-actions[bot]` の push を許可しないとバージョンを上げられない。
+`bump-version.yml` は `GITHUB_TOKEN` で develop に push する。そのため、develop は PR を必須にしていない（下の「ブランチの保護」）。
 
 #### ブランチの保護（ルールセット）
 
@@ -282,7 +282,7 @@ develop と master は、リポジトリのルールセット（https://github.c
 | `develop` | `develop` | 削除の禁止・強制 push の禁止 |
 | `master` | `master` | 削除の禁止・強制 push の禁止・PR の必須（承認の数は 0。マージの方法は merge commit だけ） |
 
-- master は、master への push が本番へのデプロイになるので（A-3）、リリースの PR からしか入れないようにしている。マージの方法を merge commit だけにしているので、Squash や Rebase は画面で選べない（上の「Create a merge commit」の決まりを、設定で守る）。
+- master は、master への push が本番へのデプロイになるので（[A-3](#a-3-デプロイの実行)）、リリースの PR からしか入れないようにしている。マージの方法を merge commit だけにしているので、Squash や Rebase は画面で選べない（上の「Create a merge commit」の決まりを、設定で守る）。
 - develop は PR を必須にしない。`bump-version.yml` が `github-actions[bot]` として develop に直接 push するため（必須にすると、バージョンを上げられない）。
 - 承認の数を 0 にしているのは、リリースの PR を自分でマージするため（自分の PR は自分で承認できない）。PR の「作った人の分からない変更に追加の承認を求める」項目（`require_extra_approval_for_unattributed_changes`）も、リリースの PR に入る bot のコミットで止まらないよう、オフにしている。
 - デフォルトブランチは develop のままにする。master にすると、次のようになるため。
