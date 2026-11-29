@@ -70,7 +70,7 @@ npm run build     # 画面のビルド
 npm run e2e       # 画面を通した E2E テスト（Playwright。API と画面を起動して実行する）
 ```
 
-PR を出す前に、CI と同じ確認（`npx biome ci .`・`npm run typecheck`・`npm test`・`npm run build`）を手元で通します。画面に関わる変更では `npm run e2e` も通します（CI でも実行します）。
+PR を出す前に、CI と同じ確認（`npx biome ci .`・`npm run typecheck`・`npm test`・`npm run build`）を手元で通します。E2E は CI では流さず、手元でもふだんは流しません。ユーザーが指示したときだけ、デプロイした develop の環境に向けて流します（[E2E テスト一覧](e2e-tests.md#データの入った環境へ向けて流す)。#309）。
 
 - テストは `packages/shared`・`api` では `src/**/*.test.ts`、`infra` では `test/*.test.ts` にあります。API のテストはメモリ上のリポジトリ・ストレージで動かし、DynamoDB・S3・CloudFront を呼ぶ部分は `aws-sdk-client-mock` で確かめます。
 - API のテストは領域ごとに `api/src/app.<領域>.test.ts`（`app.auth`・`app.accounts`・`app.admin`・`app.admin-login`・`app.admin-session`・`app.photos`・`app.upload-limit`・`app.favorites`・`app.game`・`app.game-<形式>`・`app.round`・`app.prizes`・`app.schedule`・`app.event`・`app.ingest`・`app.origin-verify`・`app.csp-report`）に、ランキングの計算は `scoring.test.ts` に分けています。部品ごとのテスト（`session`・`url-signer`・`photo-storage`・`dynamo-repository`・`cached-value`・`reset`）もあります。共通の準備は `api/src/test-support.ts` の `useApiTest()` を使います（テストごとにメモリ上のリポジトリとアプリを作り直し、`register()` で参加者の登録、`adminClient()` で管理者のログインまで済ませたクライアントを返します）。
@@ -81,7 +81,7 @@ PR を出す前に、CI と同じ確認（`npx biome ci .`・`npm run typecheck`
   - API は 1 つでデータはテストの間で共有されるので、1 つずつ順に実行します。各テストは自分で作ったデータだけを見て、開催中のゲームやイベントの終了を残さないようにします。
   - 準備のデータ（QR の発行・参加者の登録・ゲームの作成）は `e2e/tests/helpers.ts` の `adminApi()`・`participant()` で API から作り、確かめたい流れだけを画面から操作します。確認ダイアログは `acceptConfirm()` で「OK」を押します。
   - E2E を流す前には毎回（`E2E_BASE_URL` で検証用の環境へ向けて流すときも）、`npx playwright install --with-deps chromium webkit`（`e2e` で）を実行して、ブラウザと、動かすためのライブラリを入れます。入っていても、ライブラリを apt で確かめるので数秒かかり、`sudo` とネットワークを使います。ブラウザとライブラリは開発コンテナの中にしか無いので、コンテナを作り直すと消えます。Playwright の版を上げたときも、合う版のブラウザを入れ直す必要があります。入れずに流すと、そのブラウザのテストは起動できずに失敗します（`Executable doesn't exist`）。WebKit は CSP のテストの最後に流れるので、ほかを流し終えた後で失敗します（#302）。WebKit（iPhone の Safari と同じエンジン）は、CSP のテスト（`csp.spec.ts`）だけで使います（#227）。
-  - WebKit を入れられない環境では、`npm run e2e -- --project chromium` で Chromium の分だけを流します（CSP の WebKit の分は CI で確かめます）。
+  - WebKit を入れられない環境では、`npm run e2e -- --project chromium` で Chromium の分だけを流します（CSP の WebKit の分は確かめられないので、WebKit を入れられる環境で流し直します）。
   - ブラウザを入れられない環境（クラウドの開発環境で、別の版のブラウザが入っているときなど）では、入っている Chromium の場所を `PLAYWRIGHT_CHROMIUM_PATH` に入れて実行します（例：`PLAYWRIGHT_CHROMIUM_PATH=/path/to/chrome npm run e2e`）。版が合わないブラウザだけがあるときは、`Executable doesn't exist` で全部失敗するので、これを使います。`PLAYWRIGHT_CHROMIUM_PATH` は Chromium にだけ効くので、WebKit を入れられないときは上の `--project chromium` と合わせて使います。
 
 ## コードの約束事

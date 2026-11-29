@@ -2,7 +2,7 @@
 
 partally に必要な E2E（ブラウザを通した）テストの一覧と、実環境で試した結果をまとめる。機能のルールは [機能仕様書](spec.md)、開発の手順は [開発ガイド](development.md) を参照。
 
-E2E は `e2e/tests` に Playwright で実装している（#193）。今は P0 の 12 本を `e2e/tests/p0.spec.ts` に、P1 のうち実装したもの（「実装済み」と書いたもの）を `e2e/tests/p1.spec.ts` に、P2 のうち実装したものを `e2e/tests/p2.spec.ts` に、ゲーム（P1・P2。テスト名の頭に `P1`・`P2` を付ける）を `e2e/tests/game.spec.ts` に、3 章「公開・設定・移行・言語・景品・スケジュール」と、それにかかわる P2 を `e2e/tests/settings.spec.ts`（参加者への公開・ポイントの設定・景品・ゲームの結果・Trend）・`e2e/tests/schedule.spec.ts`（スケジュール）・`e2e/tests/data.spec.ts`（データの移行）・`e2e/tests/screens.spec.ts`（言語・スマホの幅・以前の URL・QR の印刷・XSS）に、3 章「参加・認証」と、それにかかわる P2 を `e2e/tests/auth.spec.ts` に、3 章「写真・お気に入り」と、それにかかわる P2 を `e2e/tests/photos.spec.ts` に、CSP を効かせた確認（5 章）を `e2e/tests/csp.spec.ts` に置き、`npm run e2e` で実行する。CI（`.github/workflows/ci.yml`）の `e2e` ジョブでも実行し、通らないとデプロイしない（develop の環境へも本番へも）。一覧の P1・P2 は、すべて実装した（#268 まで）。
+E2E は `e2e/tests` に Playwright で実装している（#193）。今は P0 の 12 本を `e2e/tests/p0.spec.ts` に、P1 のうち実装したもの（「実装済み」と書いたもの）を `e2e/tests/p1.spec.ts` に、P2 のうち実装したものを `e2e/tests/p2.spec.ts` に、ゲーム（P1・P2。テスト名の頭に `P1`・`P2` を付ける）を `e2e/tests/game.spec.ts` に、3 章「公開・設定・移行・言語・景品・スケジュール」と、それにかかわる P2 を `e2e/tests/settings.spec.ts`（参加者への公開・ポイントの設定・景品・ゲームの結果・Trend）・`e2e/tests/schedule.spec.ts`（スケジュール）・`e2e/tests/data.spec.ts`（データの移行）・`e2e/tests/screens.spec.ts`（言語・スマホの幅・以前の URL・QR の印刷・XSS）に、3 章「参加・認証」と、それにかかわる P2 を `e2e/tests/auth.spec.ts` に、3 章「写真・お気に入り」と、それにかかわる P2 を `e2e/tests/photos.spec.ts` に、CSP を効かせた確認（5 章）を `e2e/tests/csp.spec.ts` に置き、`npm run e2e` で実行する。CI（`.github/workflows/ci.yml`）では流さない。ユーザーが指示したときだけ、デプロイした develop の環境に向けて流す（「データの入った環境へ向けて流す」。#309）。一覧の P1・P2 は、すべて実装した（#268 まで）。
 
 ## 1. 前提：既存テストとの分担
 
@@ -238,7 +238,7 @@ E2E の対象は、API テストでは検証できない次のものに限る。
 2026-11-19 の試行（8章）から得た決め事と、それに沿った今の作り。
 
 - 道具は Playwright（`e2e` ワークスペース、`@playwright/test`）。幹事と参加者A・Bを別々の BrowserContext で同時操作でき、モバイル幅・オフライン・ダウンロードの検証が1つで足りるため。参加者はスマホの大きさ（390×844）、幹事は PC の大きさで開く
-- ふだんはローカル開発環境（メモリ内の API `api/src/dev.ts` と web の Vite）に対して実行する（CI も同じ）。データの入った環境へ向けるときは「データの入った環境へ向けて流す」を参照。`playwright.config.ts` の `webServer` で両方と、CSP の確認に使う本番と同じビルドの画面（`vite preview`、ポート 4173）を起動する（API と Vite は、手元で起動済みなら使い回す。`vite preview` は古いビルドで確かめないよう、毎回ビルドし直して起動する）
+- `E2E_BASE_URL` を付けずに流すと、ローカル開発環境（メモリ内の API `api/src/dev.ts` と web の Vite）に対して実行する。ふだんは、指示があったときに develop の環境へ向けて流す（「データの入った環境へ向けて流す」）。`playwright.config.ts` の `webServer` で両方と、CSP の確認に使う本番と同じビルドの画面（`vite preview`、ポート 4173）を起動する（API と Vite は、手元で起動済みなら使い回す。`vite preview` は古いビルドで確かめないよう、毎回ビルドし直して起動する）
 - API は1つで、データはテストの間で共有する。そのためテストは1つずつ順に実行し（`workers: 1`）、各テストは自分で作ったデータだけを見る。開催中のゲーム・ラウンドは、テストのたびに `afterEach` で止めて次のテストに持ち越さない
 - 準備（QR の発行・参加者の登録・ゲームの作成・設定の変更）は API を直接呼んで作り、検証したい流れだけを画面から操作する。`e2e/tests/helpers.ts` の `adminApi()`（幹事の API）・`participant()`（登録済みの参加者のブラウザ）・`adminPage()`（ログイン済みの幹事のブラウザ）・`updateSettings()` を使う
 - 設定は、各 spec の初めに `useDefaultSettings()` で既定値（`api/src/repository.ts` の `DEFAULT_SETTINGS`）にそろえる。テストの中で `updateSettings()` で変えた設定は、テストのたびに既定値へ戻し、spec の終わりに始める前の設定へ戻す
@@ -250,7 +250,7 @@ E2E の対象は、API テストでは検証できない次のものに限る。
 - 幹事の画面で写真を承認するテストは、自分の写真のカードを選ぶ（ほかの人の確認待ちの写真があってもよいように）
 - 確認ダイアログは、画面内の確認ダイアログ（`web/src/components/ConfirmDialog.tsx` の `confirmDialog()`）で出す（#194 で `window.confirm()` から置き換えた）。テストでは `acceptConfirm()` で「OK」を押し、確認を承認して進む流れとして確かめる
 - 写真・景品の画像は、実ファイルのアップロードで検証する。画像は `jpeg()` でブラウザの canvas から作る。HEIC は `e2e/fixtures/sample.heic` を使う（`e2e/fixtures/make-heic.py` で ffmpeg から作ったもの。外から見本を持ち込まない）
-- CI では `e2e` ジョブで Chromium を入れて実行し、失敗したら HTML のレポートを成果物として残す
+- CI では流さない（#309 で `e2e` ジョブを外した。CI の中で WebKit の CSP のテストがときどき時間切れで落ち、そのたびにデプロイが止まっていたため）。失敗したときの HTML のレポートは、流した手元の `e2e/playwright-report` に残る
 
 ### データの入った環境へ向けて流す
 

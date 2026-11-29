@@ -107,7 +107,7 @@ partally で行っているセキュリティ対策の一覧。何を、どう�
 | デプロイできるブランチ | `develop` Environment は `develop` だけ、`production` Environment は `master` だけに限る。master はルールセットで PR を必須にし（マージは merge commit だけ）、本番へはリリースの PR からしか入れない。develop は、`bump-version.yml` が `github-actions[bot]` として直接 push するので PR を必須にしていない（作業の決まりとして PR で入れる）。どちらも削除と強制 push を禁止する（[設定](setup.md#ブランチの保護ルールセット)） |
 | 秘密の値 | 管理者パスワード・ロール ARN・予算の通知先は Environment secrets に置く（ログで伏せられ、デプロイのジョブからしか読めない） |
 | ログに出さないもの | どちらの環境も、アカウント ID、ロールの ID、URL、バケット名・テーブル名、スタック ID。認証は自前の action（`.github/actions/aws-oidc`）で行い、受け取った値は伏せてから使う。`cdk deploy` の Outputs も表示しない。デプロイ先は、ジョブのまとめに出す CloudFormation コンソールのリンクから確かめる |
-| PR の CI | PR の CI（lint・型チェック・テスト・E2E）は秘密の値を使わない。デプロイは `develop`・`master` への push と手動実行だけ |
+| PR の CI | PR の CI（lint・型チェック・単体テスト・ビルド）は秘密の値を使わない。デプロイは `develop`・`master` への push と手動実行だけ |
 | ほかのリポジトリからの PR | バージョンを上げるワークフローは、同じリポジトリの PR でだけ動く |
 | 外部のアクション | GitHub 以外が作るアクションは、コミットの SHA で固定する（タグの付け替えで中身を差し替えられないように）。GitHub 公式（`actions/*`）は版の番号で指定する。テストで確かめる（[開発ガイド](development.md)） |
 | 依存の更新 | Dependabot が毎週、npm と GitHub Actions の更新の PR を作る。`npm audit` の指摘は、本番に含まれないビルド用の依存でも更新して解消する |
