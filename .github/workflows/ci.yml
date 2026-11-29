@@ -1,6 +1,7 @@
 name: CI
 
-# develop 宛ての PR と、develop・master への push で、lint・型チェック・テスト・ビルドと E2E テストを行う。
+# develop 宛ての PR と、develop・master への push で、lint・型チェック・単体テスト・ビルドを行う。
+# E2E は CI では流さない。ユーザーが指示したときだけ、デプロイした develop の環境に向けて流す（docs/e2e-tests.md。#309）。
 # push（PR のマージ）と手動実行は、続けてブランチの環境へデプロイする。環境ごとに AWS のアカウントが別になる
 # - develop → GitHub の Environment `develop`（develop 用のアカウント）
 # - master（リリースの PR のマージ）→ Environment `production`（本番のアカウント）
@@ -46,38 +47,8 @@ jobs:
       - name: Build web
         run: npm run build
 
-  # 画面を通した E2E テスト（docs/e2e-tests.md の P0）。ローカル開発環境（メモリ内の API と web）を起動して実行する
-  e2e:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install
-        run: npx -y npm@11 ci
-
-      - name: Install browser
-        run: npx playwright install --with-deps chromium webkit
-        working-directory: e2e
-
-      - name: E2E
-        run: npm run e2e
-
-      - name: Upload report
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: playwright-report
-          path: e2e/playwright-report
-          retention-days: 7
-
   deploy:
-    needs: [check, e2e]
+    needs: [check]
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/master')
     runs-on: ubuntu-latest
     # ブランチで Environment を選ぶ。Environment ごとに、デプロイできるブランチを 1 つに絞っている（docs/setup.md）
