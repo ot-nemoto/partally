@@ -273,6 +273,23 @@ develop → master の PR は **「Create a merge commit」でマージする**�
 
 `bump-version.yml` は `GITHUB_TOKEN` で develop に push する。develop にブランチ保護（直接 push の禁止など）を設定する場合は、`github-actions[bot]` の push を許可しないとバージョンを上げられない。
 
+#### ブランチの保護（ルールセット）
+
+develop と master は、リポジトリのルールセット（https://github.com/ot-nemoto/partally/rules ）で守っている（#307）。バイパスできる人は置いていない。
+
+| ルールセット | 対象 | ルール |
+|---|---|---|
+| `develop` | `develop` | 削除の禁止・強制 push の禁止 |
+| `master` | `master` | 削除の禁止・強制 push の禁止・PR の必須（承認の数は 0。マージの方法は merge commit だけ） |
+
+- master は、master への push が本番へのデプロイになるので（A-3）、リリースの PR からしか入れないようにしている。マージの方法を merge commit だけにしているので、Squash や Rebase は画面で選べない（上の「Create a merge commit」の決まりを、設定で守る）。
+- develop は PR を必須にしない。`bump-version.yml` が `github-actions[bot]` として develop に直接 push するため（必須にすると、バージョンを上げられない）。
+- 承認の数を 0 にしているのは、リリースの PR を自分でマージするため（自分の PR は自分で承認できない）。PR の「作った人の分からない変更に追加の承認を求める」項目（`require_extra_approval_for_unattributed_changes`）も、リリースの PR に入る bot のコミットで止まらないよう、オフにしている。
+- デフォルトブランチは develop のままにする。master にすると、次のようになるため。
+  - PR の `Closes #N` で Issue が閉じるのは、デフォルトブランチへのマージだけなので、リリースまで閉じない。
+  - 新しい PR の宛先の既定が master になり、本番に直接出る事故につながる。
+  - 手動実行のブランチの既定と、cron で動くワークフローの版が master になる。
+
 依存パッケージ（npm）と Actions の更新は、Dependabot（`.github/dependabot.yml`）が毎週月曜に develop 宛ての PR を作る。CI が通ったものをマージすると、ほかの PR と同じく develop の環境へデプロイされ、次のリリースで本番に出る。
 
 ---

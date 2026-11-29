@@ -98,7 +98,7 @@ PR を出す前に、CI と同じ確認（`npx biome ci .`・`npm run typecheck`
 
 ## ブランチ・PR・リリース
 
-- 開発のメインブランチは `develop`、リリース済みの版は `master` に置きます。`develop`・`master` へ直接 push しません。
+- 開発のメインブランチ（デフォルトブランチ）は `develop`、リリース済みの版は `master` に置きます。`develop`・`master` へ直接 push しません。どちらもルールセットで削除と強制 push を禁止し、`master` は PR からしか入れません（マージは merge commit だけ。[設定](setup.md#ブランチの保護ルールセット)）。
 - 作業は Issue から始め、ブランチで作業して `develop` 宛ての PR を作ります（詳しくは [CLAUDE.md](../CLAUDE.md)）。
 - Issue には、種類のラベル（`bug`・`enhancement`・`documentation`）を必ず 1 つ付けます。テンプレートで作ると、「種類」で選んだラベルが自動で付きます。リリースの版はこのラベルで決まります。
 
