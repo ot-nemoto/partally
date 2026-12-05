@@ -56,6 +56,35 @@ export async function exportGames(): Promise<GameArchiveItem[]> {
   return items;
 }
 
+/** 置き換えで消す、今のゲームとラウンド（ID と状態） */
+export interface CurrentGames {
+  games: { gameId: string; status: string }[];
+  rounds: { roundId: string; status: string }[];
+}
+
+/** 今のゲームとラウンドを読む（置き換えで消すものと、開催中があるかを確かめる） */
+export async function loadCurrentGames(): Promise<CurrentGames> {
+  const [{ games }, { rounds }] = await Promise.all([
+    api<GamesResponse>("GET", "/admin/games"),
+    api<RoundsResponse>("GET", "/admin/rounds"),
+  ]);
+  return {
+    games: games.map((g) => ({ gameId: g.gameId, status: g.status })),
+    rounds: rounds.map((r) => ({ roundId: r.roundId, status: r.status })),
+  };
+}
+
+/**
+ * 置き換えで今のゲームを消す処理（ラウンド → ゲームの順。ラウンドを先に消すと、中のゲームを 1 問ずつ消せる）。
+ * 開催中のものは API が消さない（409）ので、取り込む前に確かめておく
+ */
+export function gameRemovers(current: CurrentGames): (() => Promise<unknown>)[] {
+  return [
+    ...current.rounds.map((r) => () => api("DELETE", `/admin/rounds/${r.roundId}`)),
+    ...current.games.map((g) => () => api("DELETE", `/admin/games/${g.gameId}`)),
+  ];
+}
+
 /** 画像を端末で縮小してアップロードする（作成の画面と同じ大きさ） */
 const upload = async (bytes: Uint8Array | undefined, maxEdge: number) =>
   bytes ? uploadGameImage(await processImage(imageFile(bytes), maxEdge)) : undefined;
