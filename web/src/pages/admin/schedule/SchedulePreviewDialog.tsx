@@ -1,5 +1,5 @@
 import { formatMinute, type ScheduleItemDto, type SettingsResponse, visibleSchedule } from "@partally/shared";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../../api";
 import { Modal } from "../../../components/Modal";
 import { ScheduleContent } from "../../../components/ScheduleTimeline";
@@ -13,12 +13,14 @@ function currentMinute(): number {
 
 /**
  * 参加者の画面のプレビュー。スマホの大きさの枠に、参加者の画面と同じ部品でスケジュールを出す（見せない列は除いて詰める）。
- * 時刻を選ぶと、その時刻での「いま」「つぎ」と今の線を見られる（イベントの日付があれば、その日の時刻として見る）
+ * 時刻を選ぶと、その時刻での「いま」と今の線を見られる（イベントの日付があれば、その日の時刻として見る）
  */
 export function SchedulePreviewDialog(props: { items: ScheduleItemDto[]; date: string; onClose: () => void }) {
   const t = useT();
   const [minute, setMinute] = useState(currentMinute);
   const [visible, setVisible] = useState<boolean>();
+  // スマホの枠。時間軸の縮尺は、この枠に 3 時間分が入る大きさにする
+  const phone = useRef<HTMLDivElement>(null);
   useEffect(() => {
     api<SettingsResponse>("GET", "/admin/settings")
       .then((res) => setVisible(res.settings.scheduleVisible))
@@ -75,10 +77,10 @@ export function SchedulePreviewDialog(props: { items: ScheduleItemDto[]; date: s
             {t("今の時刻", "Now")}
           </button>
         </div>
-        <div className="game-preview-phone">
+        <div ref={phone} className="game-preview-phone">
           <div className="participant game-preview-screen">
             <main className="page">
-              <ScheduleContent items={items} date={props.date} now={now} />
+              <ScheduleContent items={items} date={props.date} now={now} viewport={phone} />
             </main>
           </div>
         </div>

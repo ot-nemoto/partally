@@ -1,5 +1,5 @@
 import { isRecord, issueText } from "./archive-json.js";
-import { scheduleItemRequestSchema, updateSettingsRequestSchema } from "./schemas.js";
+import { type ScheduleColor, scheduleItemRequestSchema, updateSettingsRequestSchema } from "./schemas.js";
 
 /**
  * スケジュールのエクスポート・インポートに使う JSON ファイル。項目とイベントの日付を入れる
@@ -23,6 +23,8 @@ export interface ScheduleFileItem {
   column?: number;
   /** 参加者に見せない項目（列ごとにそろう）。見せる項目には無い */
   hidden?: boolean;
+  /** 項目の色。標準（テーマの色）の項目と、色を持つ前に書き出したファイルには無い */
+  color?: ScheduleColor;
 }
 
 export interface ScheduleFile {
@@ -69,13 +71,14 @@ export function readScheduleFile(text: string): ScheduleFileResult {
 export function scheduleManifest(schedule: ScheduleFile): { date?: string; items: ScheduleFileItem[] } {
   const items = [...schedule.items]
     .sort((a, b) => a.startMinute - b.startMinute)
-    .map(({ title, detail, startMinute, durationMinutes, column, hidden }) => ({
+    .map(({ title, detail, startMinute, durationMinutes, column, hidden, color }) => ({
       title,
       detail,
       startMinute,
       durationMinutes,
       ...(column === undefined ? {} : { column }),
       ...(hidden ? { hidden: true } : {}),
+      ...(color ? { color } : {}),
     }));
   return { ...(schedule.date ? { date: schedule.date } : {}), items };
 }
@@ -106,10 +109,11 @@ export function parseSchedule(raw: unknown): ScheduleFileResult {
       durationMinutes: item.durationMinutes,
       column: item.column ?? undefined,
       hidden: item.hidden ?? undefined,
+      color: item.color ?? undefined,
     });
     if (!parsed.success) return fail(`${label}（${String(item.title ?? "")}）: ${issueText(parsed.error.issues)}`);
-    const { hidden, ...rest } = parsed.data;
-    items.push({ ...rest, ...(hidden ? { hidden: true } : {}) });
+    const { hidden, color, ...rest } = parsed.data;
+    items.push({ ...rest, ...(hidden ? { hidden: true } : {}), ...(color ? { color } : {}) });
   }
   items.sort((a, b) => a.startMinute - b.startMinute);
   return { ok: true, ...(date ? { date } : {}), items };

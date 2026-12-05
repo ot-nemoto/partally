@@ -57,6 +57,28 @@ describe("API", () => {
       ).toBe(404);
     });
 
+    it('色は、作るときに省くと標準、直すときに省くと今のまま、"" で標準に戻す。決まっていない色は 400', async () => {
+      const admin = await t.adminClient();
+      const base = { title: "乾杯", detail: "", startMinute: 18 * 60, durationMinutes: 5 };
+      const plain = await admin("POST", "/api/admin/schedule", base);
+      expect(plain.body.item).not.toHaveProperty("color");
+      const created = await admin("POST", "/api/admin/schedule", { ...base, title: "食事", color: "" });
+      expect(created.status).toBe(201);
+      expect(created.body.item).not.toHaveProperty("color");
+      const id = created.body.item.itemId;
+      const put = (body: object) => admin("PUT", `/api/admin/schedule/${id}`, { ...base, title: "食事", ...body });
+      expect((await put({ color: "green" })).body.item.color).toBe("green");
+      // ドラッグで動かしたときのように色を送らなければ、今の色のまま
+      expect((await put({ startMinute: 19 * 60 })).body.item.color).toBe("green");
+      const colorOf = async (title: string) =>
+        (await admin("GET", "/api/admin/schedule")).body.items.find((i: any) => i.title === title).color;
+      expect(await colorOf("食事")).toBe("green");
+      expect((await put({ color: "" })).body.item).not.toHaveProperty("color");
+      expect(await colorOf("食事")).toBeUndefined();
+      expect((await put({ color: "pink" })).status).toBe(400);
+      expect((await admin("POST", "/api/admin/schedule", { ...base, color: "#ff0000" })).status).toBe(400);
+    });
+
     it("列は置いたまま。同じ列で重なったらすぐ右に列を足して移し、何もない列は詰める。列を超えて動かせる", async () => {
       const admin = await t.adminClient();
       const post = async (title: string, startMinute: number, column?: number) =>
@@ -269,6 +291,40 @@ describe("API", () => {
       const user = createClient(t.app);
       await user("POST", "/api/auth/register", { token: await t.issueToken(), name: "参加者", pin: "1234" });
       expect((await user("PUT", "/api/admin/schedule/columns/0", { hidden: true })).status).toBe(401);
+    });
+
+    it("列の項目をまとめて削除でき、右の列が詰まる。消すのは送った項目だけで、ほかの項目は残る。どれも無ければ 404", async () => {
+      const admin = await t.adminClient();
+      const post = (title: string, startMinute: number, column: number) =>
+        admin("POST", "/api/admin/schedule", { title, detail: "", startMinute, durationMinutes: 30, column });
+      // 列 0：A、列 1：B・C（取り込んだ列のつもり）、列 2：D
+      await post("A", 0, 0);
+      const b = (await post("B", 0, 1)).body.item.itemId;
+      const cId = (await post("C", 60, 1)).body.item.itemId;
+      await post("D", 0, 2);
+      const res = await admin("DELETE", "/api/admin/schedule/columns/1", { itemIds: [b, cId] });
+      expect(res.status).toBe(200);
+      const columnsOf = (items: any[]) => Object.fromEntries(items.map((i) => [i.title, i.column]));
+      expect(columnsOf(res.body.items)).toEqual({ A: 0, D: 1 });
+      expect(res.body.date).toBe("");
+      expect(columnsOf((await admin("GET", "/api/admin/schedule")).body.items)).toEqual({ A: 0, D: 1 });
+
+      // 送った項目がどれも無い（消した後）・列が範囲外は 404。送る項目が無い・形が違えば 400
+      expect((await admin("DELETE", "/api/admin/schedule/columns/1", { itemIds: [b, cId] })).status).toBe(404);
+      expect((await admin("DELETE", "/api/admin/schedule/columns/x", { itemIds: [b] })).status).toBe(404);
+      expect((await admin("DELETE", "/api/admin/schedule/columns/50", { itemIds: [b] })).status).toBe(404);
+      expect((await admin("DELETE", "/api/admin/schedule/columns/0", { itemIds: [] })).status).toBe(400);
+      expect((await admin("DELETE", "/api/admin/schedule/columns/0")).status).toBe(400);
+
+      // 同じ列にあっても、送らなかった項目は消さない（画面で確かめた後に、ほかの画面から足された項目など）
+      const e = (await post("E", 0, 1)).body.item.itemId;
+      await post("F", 60, 1);
+      const partial = await admin("DELETE", "/api/admin/schedule/columns/1", { itemIds: [e] });
+      expect(columnsOf(partial.body.items)).toEqual({ A: 0, D: 1, F: 1 });
+      const user = createClient(t.app);
+      await user("POST", "/api/auth/register", { token: await t.issueToken(), name: "参加者", pin: "1234" });
+      expect((await user("DELETE", "/api/admin/schedule/columns/0", { itemIds: [e] })).status).toBe(401);
+      expect(columnsOf((await admin("GET", "/api/admin/schedule")).body.items)).toEqual({ A: 0, D: 1, F: 1 });
     });
 
     it("参加者には見せる設定のときだけ、日付と一緒に返す", async () => {

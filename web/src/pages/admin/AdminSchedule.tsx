@@ -4,9 +4,11 @@ import {
   formatMinute,
   formatScheduleRange,
   placedScheduleHidden,
+  SCHEDULE_COLORS,
   SCHEDULE_DETAIL_MAX_LENGTH,
   SCHEDULE_MIN_DURATION,
   SCHEDULE_TITLE_MAX_LENGTH,
+  type ScheduleColor,
   type ScheduleColumnRequest,
   type ScheduleItemDto,
   type ScheduleItemRequest,
@@ -19,14 +21,18 @@ import { api, errorMessage } from "../../api";
 import { confirmDialog } from "../../components/ConfirmDialog";
 import { Modal } from "../../components/Modal";
 import { PageTitle } from "../../components/PageTitle";
-import { ScheduleBlockDetail } from "../../components/ScheduleTimeline";
+import { SCHEDULE_COLOR_LABELS, ScheduleBlockDetail, scheduleColorClass } from "../../components/ScheduleTimeline";
 import { useFreshList } from "../../hooks/useFreshList";
 import { useOnReload } from "../../hooks/useReload";
+import { MIN_PX_PER_MINUTE, useScheduleScale } from "../../hooks/useScheduleScale";
 import { tr, useT } from "../../i18n";
 import { SchedulePreviewDialog } from "./schedule/SchedulePreviewDialog";
 
-/** タイムラインの 1 分の高さ（px）。1 時間 = 120px、10 分 = 20px */
-const PX_PER_MINUTE = 2;
+/**
+ * 下の端をドラッグして長さを変えられる、最も短い項目の長さ（分）。10 分以下の項目は、指で触れる範囲が持ち手に
+ * かかって移動できなくなるので、持ち手を出さない（長さは編集ダイアログで変える）
+ */
+const RESIZE_MIN_DURATION = 15;
 /** ドラッグ・新しい項目の時刻の刻み（分） */
 const SNAP = SCHEDULE_MIN_DURATION;
 /** 項目が無いときに見せる時間帯 */
@@ -53,6 +59,8 @@ interface Drag {
   /** 時間軸（列を並べる所）の左端と幅 */
   gridLeft: number;
   gridWidth: number;
+  /** つかんだときの 1 分の高さ（px）。ドラッグの途中で縮尺が変わっても、動かした量を同じ時間に読む */
+  pxPerMinute: number;
   moved: boolean;
 }
 
@@ -89,6 +97,8 @@ export function AdminSchedule() {
   const [drag, setDrag] = useState<Drag>();
   /** 時間帯を手で広げた分（分） */
   const [extra, setExtra] = useState({ before: 0, after: 0 });
+  // タイムラインの 1 分の高さ（px）。画面からヘッダーとタイトルの行を除いた所に 3 時間分が入る大きさ（useScheduleScale）
+  const pxPerMinute = useScheduleScale() ?? MIN_PX_PER_MINUTE;
 
   // 保存・削除の直後に取り直した一覧が古くても、保存したものを出し、削除したものを出さない
   const { saved, removed, merge, apply } = useFreshList(itemIdOf);
@@ -157,6 +167,34 @@ export function AdminSchedule() {
     }
   }
 
+  /**
+   * 列の項目をまとめて削除する（間違って取り込んだ列を消すときなど）。確かめてから消し、サーバの内容にする。
+   * サーバへは確認で件数を見せた項目を送り、その項目だけを消してもらう（サーバの一覧は保存の直後に遅れて、列の中身が画面とずれることがあるため）
+   */
+  async function deleteColumn(column: number) {
+    const targets = (items ?? []).filter((i) => i.column === column);
+    if (targets.length === 0) return;
+    if (
+      !(await confirmDialog(
+        tr(
+          `列 ${column + 1} の項目（${targets.length} 件）をすべて削除します。よろしいですか？`,
+          `Delete all ${targets.length === 1 ? "1 item" : `${targets.length} items`} in column ${column + 1}?`,
+        ),
+      ))
+    )
+      return;
+    try {
+      const res = await api<ScheduleResponse>("DELETE", `/admin/schedule/columns/${column}`, {
+        itemIds: targets.map((i) => i.itemId),
+      });
+      for (const i of targets) removed(i.itemId);
+      setItems(merge(res.items));
+    } catch (e) {
+      alert(errorMessage(e));
+      await load();
+    }
+  }
+
   const list = items ?? [];
   // 見せる時間帯は、項目の前後に 1 時間の余白を取り、時間の区切りにそろえる
   const first = list.length ? Math.min(...list.map((i) => i.startMinute)) : DEFAULT_RANGE.start;
@@ -172,7 +210,7 @@ export function AdminSchedule() {
    */
   function moved(item: ScheduleItemDto, d: Drag): ScheduleItemDto {
     if (d.itemId !== item.itemId || !d.moved) return item;
-    const delta = snap(d.dy / PX_PER_MINUTE);
+    const delta = snap(d.dy / d.pxPerMinute);
     if (d.mode === "move") {
       // 横は、指・ポインタがどの列の上にあるかで決める（列を超えて動かせる）
       // 動かしている間は右に空いた列を 1 つ見せ、そこに置くと新しい列になる
@@ -218,6 +256,7 @@ export function AdminSchedule() {
       x: e.clientX,
       gridLeft: grid?.left ?? 0,
       gridWidth: grid?.width || 1,
+      pxPerMinute,
       moved: false,
     });
   }
@@ -260,7 +299,7 @@ export function AdminSchedule() {
     const top = rect.top;
     const column = clamp(Math.floor(((e.clientX - rect.left) / (rect.width || 1)) * columnCount), 0, columnCount - 1);
     const minute = clamp(
-      Math.floor((rangeStart + (e.clientY - top) / PX_PER_MINUTE) / SNAP) * SNAP,
+      Math.floor((rangeStart + (e.clientY - top) / pxPerMinute) / SNAP) * SNAP,
       0,
       DAY_MINUTES - SNAP,
     );
@@ -302,8 +341,8 @@ export function AdminSchedule() {
       </PageTitle>
       <p className="muted small">
         {t(
-          "空いている所を押すと、その時刻・列に項目を作ります。項目を上下にドラッグすると開始時刻、左右にドラッグすると列、下の端をドラッグすると長さが変わります（5 分刻み。10 分以下の項目の長さは編集で変えます）。同じ列で時間が重なると、すぐ右に列を足して移し、何もない列は消えます。項目を押すと編集できます。列の上のボタンで、列ごとに参加者に見せるかを切り替えられます（見せない列は斜線。項目は置いた列に合わせます）。スケジュール全体を参加者に見せるかは Setting で決めます。",
-          "Click an empty spot to add an item at that time and column. Drag an item up/down to change its start time, left/right to change its column, and its bottom edge to change its length (in 5-minute steps; change items of 10 minutes or less in the editor). When items overlap in a column, the item moves to a new column right next to it, and empty columns disappear. Click an item to edit it. Use the buttons above the columns to show or hide each column for participants (hidden columns are striped; an item follows the column it’s placed in). Whether participants see the schedule at all is set in Setting.",
+          "空いている所を押すと、その時刻・列に項目を作ります。項目を上下にドラッグすると開始時刻、左右にドラッグすると列、下の端をドラッグすると長さが変わります（5 分刻み。10 分以下の項目の長さは編集で変えます）。同じ列で時間が重なると、すぐ右に列を足して移し、何もない列は消えます。項目を押すと編集できます。列の上のボタンで、列ごとに参加者に見せるかを切り替えられます（見せない列は斜線。項目は置いた列に合わせます）。横の「×」で、その列の項目をまとめて削除できます（間違って取り込んだ列を消すときなど）。スケジュール全体を参加者に見せるかは Setting で決めます。",
+          "Click an empty spot to add an item at that time and column. Drag an item up/down to change its start time, left/right to change its column, and its bottom edge to change its length (in 5-minute steps; change items of 10 minutes or less in the editor). When items overlap in a column, the item moves to a new column right next to it, and empty columns disappear. Click an item to edit it. Use the buttons above the columns to show or hide each column for participants (hidden columns are striped; an item follows the column it’s placed in). The “×” next to it deletes all items in that column (for example, a column imported by mistake). Whether participants see the schedule at all is set in Setting.",
         )}
       </p>
       {error && <p className="error">{error}</p>}
@@ -325,23 +364,34 @@ export function AdminSchedule() {
                   // biome-ignore lint/suspicious/noArrayIndexKey: 列の番号そのもの
                   <span key={c} />
                 ) : (
-                  <button
-                    // biome-ignore lint/suspicious/noArrayIndexKey: 列の番号そのもの
-                    key={c}
-                    type="button"
-                    className={`schedule-column-toggle${hidden ? " off" : ""}`}
-                    aria-pressed={!hidden}
-                    aria-label={t(`列 ${c + 1} を参加者に見せる`, `Show column ${c + 1} to participants`)}
-                    title={
-                      hidden
-                        ? t("参加者に見せていません（押すと見せる）", "Hidden from participants (click to show)")
-                        : t("参加者に見せています（押すと見せない）", "Shown to participants (click to hide)")
-                    }
-                    disabled={drag?.moved}
-                    onClick={() => void toggleColumn(c, !hidden)}
-                  >
-                    {hidden ? t("見せない", "Hidden") : t("見せる", "Shown")}
-                  </button>
+                  // biome-ignore lint/suspicious/noArrayIndexKey: 列の番号そのもの
+                  <div key={c} className="schedule-column-head">
+                    <button
+                      type="button"
+                      className={`schedule-column-toggle${hidden ? " off" : ""}`}
+                      aria-pressed={!hidden}
+                      aria-label={t(`列 ${c + 1} を参加者に見せる`, `Show column ${c + 1} to participants`)}
+                      title={
+                        hidden
+                          ? t("参加者に見せていません（押すと見せる）", "Hidden from participants (click to show)")
+                          : t("参加者に見せています（押すと見せない）", "Shown to participants (click to hide)")
+                      }
+                      disabled={drag?.moved}
+                      onClick={() => void toggleColumn(c, !hidden)}
+                    >
+                      {hidden ? t("見せない", "Hidden") : t("見せる", "Shown")}
+                    </button>
+                    <button
+                      type="button"
+                      className="schedule-column-delete"
+                      aria-label={t(`列 ${c + 1} の項目をすべて削除`, `Delete all items in column ${c + 1}`)}
+                      title={t("この列の項目をすべて削除", "Delete all items in this column")}
+                      disabled={drag?.moved}
+                      onClick={() => void deleteColumn(c)}
+                    >
+                      ×
+                    </button>
+                  </div>
                 ),
               )}
             </div>
@@ -349,7 +399,7 @@ export function AdminSchedule() {
           <div className="schedule-timeline">
             <div className="schedule-hours" aria-hidden="true">
               {hours.map((m) => (
-                <span key={m} className="schedule-hour" style={{ top: (m - rangeStart) * PX_PER_MINUTE }}>
+                <span key={m} className="schedule-hour" style={{ top: (m - rangeStart) * pxPerMinute }}>
                   {formatMinute(m)}
                 </span>
               ))}
@@ -357,8 +407,8 @@ export function AdminSchedule() {
             <div
               className="schedule-grid"
               style={{
-                height: (rangeEnd - rangeStart) * PX_PER_MINUTE,
-                backgroundSize: `100% ${30 * PX_PER_MINUTE}px`,
+                height: (rangeEnd - rangeStart) * pxPerMinute,
+                backgroundSize: `100% ${30 * pxPerMinute}px`,
               }}
               onPointerDown={onGridPointerDown}
               onPointerUp={onGridPointerUp}
@@ -378,14 +428,14 @@ export function AdminSchedule() {
               )}
               {shownList.map((shown) => {
                 const item = list.find((i) => i.itemId === shown.itemId)!;
-                const height = shown.durationMinutes * PX_PER_MINUTE;
+                const height = shown.durationMinutes * pxPerMinute;
                 return (
                   <button
                     type="button"
                     key={item.itemId}
-                    className={`schedule-block${shown.hidden ? " hidden-item" : ""}${drag?.itemId === item.itemId && drag.moved ? " dragging" : ""}${height < 24 ? " tiny" : height < 44 ? " short" : ""}`}
+                    className={`schedule-block${scheduleColorClass(shown.color)}${shown.hidden ? " hidden-item" : ""}${drag?.itemId === item.itemId && drag.moved ? " dragging" : ""}${height < 24 ? " tiny" : height < 44 ? " short" : ""}`}
                     style={{
-                      top: (shown.startMinute - rangeStart) * PX_PER_MINUTE,
+                      top: (shown.startMinute - rangeStart) * pxPerMinute,
                       height,
                       left: `${(shown.column / shownColumns) * 100}%`,
                       width: `calc(${100 / shownColumns}% - 4px)`,
@@ -407,11 +457,8 @@ export function AdminSchedule() {
                     <span className="schedule-block-title">{item.title}</span>
                     {/* 下の端の持ち手の分を空ける */}
                     <ScheduleBlockDetail detail={item.detail} height={height} reserved={8} />
-                    {/*
-                      下の端をドラッグすると長さが変わる。とても短い項目は、指で触れる範囲が持ち手にかかって
-                      移動できなくなるので出さない（長さは編集ダイアログで変える）
-                    */}
-                    {height >= 24 && (
+                    {/* 下の端をドラッグすると長さが変わる。短い項目には出さない（RESIZE_MIN_DURATION） */}
+                    {shown.durationMinutes >= RESIZE_MIN_DURATION && (
                       <span
                         className="schedule-resize"
                         aria-hidden="true"
@@ -466,6 +513,8 @@ function ScheduleItemDialog(props: {
   const [detail, setDetail] = useState(item?.detail ?? "");
   const [startMinute, setStartMinute] = useState(props.editing.startMinute);
   const [durationMinutes, setDurationMinutes] = useState(props.editing.durationMinutes);
+  /** "" は標準（テーマの色） */
+  const [color, setColor] = useState<ScheduleColor | "">(item?.color ?? "");
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
 
@@ -486,7 +535,15 @@ function ScheduleItemDialog(props: {
     setSaving(true);
     setError(undefined);
     // 新しく作るときは押した所の列に置く。直すときは列を送らない（今の列のまま）
-    const body: ScheduleItemRequest = { title, detail, startMinute, durationMinutes, column: props.editing.column };
+    // 色は "" を送ると標準に戻る
+    const body: ScheduleItemRequest = {
+      title,
+      detail,
+      startMinute,
+      durationMinutes,
+      column: props.editing.column,
+      color,
+    };
     try {
       const res = item
         ? await api<ScheduleItemResponse>("PUT", `/admin/schedule/${item.itemId}`, body)
@@ -581,6 +638,22 @@ function ScheduleItemDialog(props: {
             />
             {t("分", "min")}
           </label>
+        </fieldset>
+        <fieldset className="schedule-durations schedule-colors">
+          <legend>{t("色", "Color")}</legend>
+          {(["", ...SCHEDULE_COLORS] as const).map((c) => (
+            <button
+              key={c || "default"}
+              type="button"
+              className={color === c ? "on" : undefined}
+              aria-pressed={color === c}
+              aria-label={c ? t(...SCHEDULE_COLOR_LABELS[c]) : t("標準", "Default")}
+              title={c ? t(...SCHEDULE_COLOR_LABELS[c]) : t("標準", "Default")}
+              onClick={() => setColor(c)}
+            >
+              <span className={`schedule-swatch${scheduleColorClass(c)}`} aria-hidden="true" />
+            </button>
+          ))}
         </fieldset>
         <label className="field">
           <span>{t("詳細（任意）", "Details (optional)")}</span>

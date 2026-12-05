@@ -2,6 +2,7 @@ import {
   type GameFormat,
   type GameStatus,
   type PhotoStatus,
+  type ScheduleColor,
   type Settings,
   TIE_BREAK_KEYS,
   type TokenStatus,
@@ -81,9 +82,17 @@ export interface ScheduleItemRecord {
   column?: number;
   /** 参加者に見せない（列ごとに切り替え、同じ列の項目はそろえる）。無ければ見せる */
   hidden?: boolean;
+  /** 項目の色。無ければ標準（テーマの色） */
+  color?: ScheduleColor;
   createdAt: string;
   updatedAt: string;
 }
+
+/** 項目を直すときの値。列・見せるか・色は、省いたら今のまま。色の "" は標準に戻す（色を消す） */
+export type ScheduleItemChanges = Pick<
+  ScheduleItemRecord,
+  "title" | "detail" | "startMinute" | "durationMinutes" | "column" | "hidden"
+> & { color?: ScheduleColor | "" };
 
 export interface ScheduleLayoutChange {
   itemId: string;
@@ -466,11 +475,7 @@ export interface Repository {
   /** 作成順（古い順）で返す */
   listScheduleItems(): Promise<ScheduleItemRecord[]>;
   /** @throws NotFoundError */
-  updateScheduleItem(
-    itemId: string,
-    changes: Pick<ScheduleItemRecord, "title" | "detail" | "startMinute" | "durationMinutes" | "column" | "hidden">,
-    updatedAt: string,
-  ): Promise<ScheduleItemRecord>;
+  updateScheduleItem(itemId: string, changes: ScheduleItemChanges, updatedAt: string): Promise<ScheduleItemRecord>;
   /**
    * 項目の列・見せるかだけを変える（重なりで列を足した・何もない列を詰めた・列を見せない設定にしたとき）。
    * 省いた値は変えない。もう無い項目は飛ばす

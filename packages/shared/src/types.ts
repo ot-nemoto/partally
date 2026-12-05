@@ -1,4 +1,4 @@
-import type { GAME_FORMATS, POINT_KEYS, TIE_BREAK_KEYS } from "./schemas.js";
+import type { GAME_FORMATS, POINT_KEYS, ScheduleColor, TIE_BREAK_KEYS } from "./schemas.js";
 
 export type UserStatus = "active" | "unbound";
 export type TokenStatus = "unbound" | "bound";
@@ -207,7 +207,7 @@ export interface Settings {
   homeRankVisible: boolean;
   /** イベントを終了した後、参加者のホーム画面に自分の順位の景品（画像・名前）を見せるか（終了していない間は見せない） */
   homePrizeVisible: boolean;
-  /** イベントの日付（YYYY-MM-DD）。空なら日付を決めない（参加者の「いま」「つぎ」は毎日の時刻で判定する） */
+  /** イベントの日付（YYYY-MM-DD）。空なら日付を決めない（参加者の「いま」は毎日の時刻で判定する） */
   scheduleDate: string;
 }
 
@@ -327,6 +327,8 @@ export interface ScheduleItemDto {
   column: number;
   /** 参加者に見せない（列ごとにそろう）。参加者に返す一覧には、見せない項目は入らない */
   hidden: boolean;
+  /** 項目の色。標準（テーマの色）なら無い */
+  color?: ScheduleColor;
 }
 
 /** スケジュール（開始時刻の早い順）とイベントの日付 */

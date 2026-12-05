@@ -35,12 +35,12 @@ describe("scheduleStatuses", () => {
   const at = (time: string, day = "2026-12-20") => new Date(`${day}T${time}:00`);
   const statuses = (now: Date, date = "") => Object.fromEntries(scheduleStatuses(items, now, date));
 
-  it("終わった・いま・つぎを決める。終わりの時刻ちょうどは終わった扱い", () => {
-    expect(statuses(at("18:15"))).toEqual({ open: "past", toast: "now", quiz: "next", game: "next" });
+  it("終わった・いまを決める。終わりの時刻ちょうどは終わった扱い。まだ始まっていない項目は強調しない", () => {
+    expect(statuses(at("18:15"))).toEqual({ open: "past", toast: "now", quiz: "none", game: "none" });
   });
 
-  it("項目の間の時間は「いま」なしで、次に始まるものが「つぎ」", () => {
-    expect(statuses(at("18:40"))).toEqual({ open: "past", toast: "past", quiz: "next", game: "next" });
+  it("項目の間の時間は「いま」なし", () => {
+    expect(statuses(at("18:40"))).toEqual({ open: "past", toast: "past", quiz: "none", game: "none" });
   });
 
   it("重なっている項目はどちらも「いま」", () => {

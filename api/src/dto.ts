@@ -79,6 +79,7 @@ export function toScheduleItemDto(item: ScheduleItemRecord, column: number): Sch
     durationMinutes: item.durationMinutes,
     column,
     hidden: item.hidden === true,
+    ...(item.color ? { color: item.color } : {}),
   };
 }
 
