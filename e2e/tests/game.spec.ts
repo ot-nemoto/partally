@@ -4,6 +4,7 @@ import {
   acceptConfirm,
   adminApi,
   adminPage,
+  BASE_URL,
   homePoints,
   jpeg,
   participant,
@@ -797,6 +798,82 @@ test.describe("形式別", () => {
     // スマホの幅で 2 列に並ぶ
     const columns = await choices.evaluate((e) => getComputedStyle(e).gridTemplateColumns.split(" ").length);
     expect(columns).toBe(2);
+  });
+
+  test("P2 画像の欄には、欄を押して貼り付け（Ctrl+V）・「貼り付け」ボタン・ドラッグ＆ドロップでも画像を入れられ、ほかの欄には入らない", async ({
+    browser,
+  }) => {
+    const { context, page: adm } = await adminPage(browser);
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE_URL });
+    await adm.goto("/admin/games");
+    const name = unique("貼り付けた画像").normalize("NFKC");
+    await adm.getByRole("button", { name: "ゲームを作る" }).click();
+    const form = adm.locator("dialog.game-dialog[open]");
+    await form.getByLabel("名前", { exact: true }).fill(name);
+    for (const [i, text] of ["海", "山", "川"].entries()) {
+      await form.getByRole("textbox", { name: new RegExp(`^選択肢 ${i + 1}`) }).fill(text);
+    }
+    const question = form.getByRole("group", { name: "問題の画像（任意）", exact: true });
+    const choice = (n: number) => form.getByRole("group", { name: `選択肢 ${n} の画像（任意）`, exact: true });
+    const chosen = (field: ReturnType<typeof choice>) => field.getByRole("img", { name: "選んだ画像" });
+    const buffer = await jpeg(adm, "#d35400");
+
+    // 問題の欄を押して貼り付けると、問題の欄にだけ入る（OS のクリップボードの代わりに、画像の入った paste を送る）
+    await question.click({ position: { x: 4, y: 4 } });
+    await expect(question).toBeFocused();
+    await question.evaluate(
+      (el, bytes) => {
+        const data = new DataTransfer();
+        data.items.add(new File([new Uint8Array(bytes)], "copied.jpg", { type: "image/jpeg" }));
+        el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+      },
+      [...buffer],
+    );
+    await expect(chosen(question)).toBeVisible();
+    for (const n of [1, 2, 3]) await expect(chosen(choice(n))).toHaveCount(0);
+
+    // 選択肢 1 の欄へ画像ファイルを落とす
+    await choice(1).evaluate(
+      (el, bytes) => {
+        const data = new DataTransfer();
+        data.items.add(new File([new Uint8Array(bytes)], "dropped.jpg", { type: "image/jpeg" }));
+        el.dispatchEvent(new DragEvent("dragover", { dataTransfer: data, bubbles: true, cancelable: true }));
+        el.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
+      },
+      [...buffer],
+    );
+    await expect(chosen(choice(1))).toBeVisible();
+
+    // 画像でないファイルを落とすと、理由が出て画像は入らない
+    await choice(3).evaluate((el) => {
+      const data = new DataTransfer();
+      data.items.add(new File(["memo"], "memo.txt", { type: "text/plain" }));
+      el.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
+    });
+    await expect(choice(3)).toContainText("画像のファイルではありません");
+    await expect(chosen(choice(3))).toHaveCount(0);
+
+    // 選択肢 2 の「貼り付け」ボタンは、クリップボードの画像を読む
+    await adm.evaluate(async () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 80;
+      canvas.height = 60;
+      canvas.getContext("2d")!.fillRect(0, 0, 80, 60);
+      const png = await new Promise<Blob>((resolve) => canvas.toBlob((b) => resolve(b!), "image/png"));
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+    });
+    await choice(2).getByRole("button", { name: "選択肢 2 の画像（任意）に貼り付け" }).click();
+    await expect(chosen(choice(2))).toBeVisible();
+    await expect(chosen(choice(3))).toHaveCount(0);
+
+    // 保存すると、問題と選択肢 1・2 に画像が付く
+    const save = form.getByRole("button", { name: "保存" });
+    await expect(save).toBeEnabled({ timeout: 20_000 });
+    await save.click();
+    await expect(form).toHaveCount(0, { timeout: 20_000 });
+    const game = (await admin.get("/admin/games")).games.find((g: { name: string }) => g.name === name);
+    expect(game.imageId).toBeTruthy();
+    expect(game.choices.map((c: { imageId?: string }) => Boolean(c.imageId))).toEqual([true, true, false]);
   });
 
   test("P2 結果入力の人選びで、絞り込み・全員の選択と解除・複数選択ができ、ほかの枠の人を選ぶと枠が移る", async ({
