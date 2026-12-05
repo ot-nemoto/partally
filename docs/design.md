@@ -255,6 +255,7 @@ SSM Parameter Store の標準パラメータは無料。Lambda のコールド�
 | `startMinute` / `durationMinutes` | number | 開始時刻（0:00 からの分）と長さ（分、5 以上）。終わりは 1440（24:00）まで |
 | `column` | number | 置いた列（0 から）。列を持つ前に作った項目には無く、時刻から決めた以前の並べ方の列で返す（次にスケジュールを書き換えたときに保存する）。応答の `column` は何もない列を詰めた値 |
 | `hidden` | boolean? | 参加者に見せない（列ごとにそろえる）。無ければ見せる。参加者の一覧（`GET /api/schedule`）には入れない |
+| `color` | string? | 項目の色の名前（`orange`・`yellow`・`green`・`cyan`・`blue`・`purple`・`gray`。`SCHEDULE_COLORS`）。無ければ標準（テーマの色）。実際の色は画面の CSS で決める |
 | `createdAt` / `updatedAt` | string | |
 
 ### 3.3 ポイントの計算
@@ -524,8 +525,8 @@ sequenceDiagram
 | PUT | `/api/admin/prizes/{prizeId}` | 景品を直す（登録と同じ形）。`imageId` を省くと画像を外す。差し替え・外した画像は消す |
 | DELETE | `/api/admin/prizes/{prizeId}` | 景品を削除（画像も消す） |
 | GET | `/api/admin/schedule` | スケジュール（開始時刻の早い順）とイベントの日付 |
-| POST | `/api/admin/schedule` | 項目を作る `{title, detail, startMinute, durationMinutes, column?, hidden?}`（時刻は 0:00 からの分。長さは 5 分以上、終わりは 24:00 まで。列は 0〜49 で、省くと左端。違えば 400）。同じ列のほかの項目と重なれば、すぐ右に列を足して移し、何もない列は詰める（`arrangeScheduleColumns`）。置いた列にほかの項目があれば、`hidden` はその列に合わせる（`placedScheduleHidden`。省いて新しい列なら見せる）。列・`hidden` が変わった項目は、その値だけを保存し直す（`setScheduleLayout`） |
-| PUT | `/api/admin/schedule/{itemId}` | 項目を直す（作るときと同じ形。タイムラインのドラッグでも使う。`column`・`hidden` を省くと今のまま）。重なり・空いた列・見せるかの扱いは作るときと同じ |
+| POST | `/api/admin/schedule` | 項目を作る `{title, detail, startMinute, durationMinutes, column?, hidden?, color?}`（時刻は 0:00 からの分。長さは 5 分以上、終わりは 24:00 まで。列は 0〜49 で、省くと左端。色は `SCHEDULE_COLORS` の名前か `""`（標準）で、省くと標準。違えば 400）。同じ列のほかの項目と重なれば、すぐ右に列を足して移し、何もない列は詰める（`arrangeScheduleColumns`）。置いた列にほかの項目があれば、`hidden` はその列に合わせる（`placedScheduleHidden`。省いて新しい列なら見せる）。列・`hidden` が変わった項目は、その値だけを保存し直す（`setScheduleLayout`） |
+| PUT | `/api/admin/schedule/{itemId}` | 項目を直す（作るときと同じ形。タイムラインのドラッグでも使う。`column`・`hidden`・`color` を省くと今のまま。`color` を `""` にすると標準に戻す（属性を消す））。重なり・空いた列・見せるかの扱いは作るときと同じ |
 | PUT | `/api/admin/schedule/columns/{column}` | 列を参加者に見せるか `{hidden}`。今の並びでその列にある項目をまとめて切り替え（列を持たない項目は、ほかの列も含めて今の列を保存する）、スケジュール全体を返す（`GET` と同じ形）。項目の無い列は 404 |
 | DELETE | `/api/admin/schedule/{itemId}` | 項目を削除（何もなくなった列は詰める） |
 | GET | `/api/admin/event` | イベントの終了の状態 `{endedAt?}` |
@@ -585,7 +586,7 @@ sequenceDiagram
 |---|---|---|
 | `games` | `[{format, name, description, image?, choices: [{text, points, image?}], slots: [{name, points}], ranks, correctNumber?, voterPoints, keyword?, round?: {name, position, index}}]`（作成順。`round` は入っていたラウンドの名前・ラウンドの並び・中の順。状態・答え・抽選の順番・枠に選んだ人は入れない） | 下書きとして追加だけ（`POST /api/admin/games`。ラウンドに入っていたゲームは、作った後に `POST /api/admin/rounds` でラウンドを作り直す。置き換えは、終了したゲームのポイントが消えるので無い） |
 | `prizes` | `[{name, quantity, positions, image?}]`（作成順。`image` は ZIP の中のパス） | 追加か置き換え（`POST`・`DELETE /api/admin/prizes`） |
-| `schedule` | `{date?, items: [{title, detail, startMinute, durationMinutes, column?, hidden?}]}`（`hidden` は見せない項目だけ `true`）（開始時刻の早い順） | 追加か置き換え（`POST`・`DELETE /api/admin/schedule`）。項目は今の列の右に、ファイルの列の並びのまま（列の小さい順に）作る。日付は選んだときだけ設定に入れる |
+| `schedule` | `{date?, items: [{title, detail, startMinute, durationMinutes, column?, hidden?, color?}]}`（`hidden` は見せない項目だけ `true`、`color` は色を選んだ項目だけ）（開始時刻の早い順） | 追加か置き換え（`POST`・`DELETE /api/admin/schedule`）。項目は今の列の右に、ファイルの列の並びのまま（列の小さい順に）作る。日付は選んだときだけ設定に入れる |
 | `settings` | 設定（`scheduleDate` を除く） | 今の設定に重ねて `PUT /api/admin/settings`（イベントの日付は今のまま） |
 
 - 以前の形式（景品の ZIP `prizes.json`（`partally-prizes`）、ゲームの ZIP `games.json`（`partally-games`）、スケジュールの JSON（`partally-schedule`））も読む。それぞれの中身は `data.json` の同じ種類と同じ形。
