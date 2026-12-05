@@ -34,7 +34,7 @@ export function scheduleColorClass(color: ScheduleColor | "" | undefined): strin
 
 /**
  * スケジュールの中身（日付と時間軸）。参加者の画面と、管理画面のプレビューで共通。
- * items は参加者に見せる項目（見せない列は除いて詰めたもの）。now の時刻で「いま」「つぎ」と今の線を決める。
+ * items は参加者に見せる項目（見せない列は除いて詰めたもの）。now の時刻で「いま」と今の線を決める。
  * viewport は時間軸を見る枠（管理画面のプレビューのスマホの枠）。縮尺は、その枠（無ければ画面）に 3 時間分が入る大きさにする
  */
 export function ScheduleContent(props: {
@@ -237,7 +237,13 @@ function BoardBlock(props: {
       return;
     }
     const measure = () => {
-      const rest = height - BOARD_BLOCK_EDGE_REM * rem - title.offsetHeight - BOARD_GAP_REM * rem;
+      // 「詳細あり」を出している間は、タイトルの右を空けて狭めている（CSS の :has(.schedule-block-more)）。狭めたまま測ると
+      // 折り返しが増え、詳細が入る項目でも「詳細あり」のままになるので、本来の幅で測る（同じ処理の中で戻すので、画面には出ない）
+      const narrowed = title.style.maxWidth;
+      title.style.maxWidth = "none";
+      const titleHeight = title.offsetHeight;
+      title.style.maxWidth = narrowed;
+      const rest = height - BOARD_BLOCK_EDGE_REM * rem - titleHeight - BOARD_GAP_REM * rem;
       setDetailLines(Math.max(0, Math.floor(rest / (DETAIL_LINE_REM * rem))));
     };
     measure();
