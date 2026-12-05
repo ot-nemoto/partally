@@ -43,15 +43,20 @@ export function Modal(props: {
         if (closable) onClose();
       }}
       onPointerDown={(e) => {
-        pressedOnBackdrop.current = e.target === e.currentTarget;
+        // 主ボタン（タッチ・ペンを含む）で押したときだけ数える。右クリックなどでは click が来ず、印が残るため
+        pressedOnBackdrop.current = e.button === 0 && e.target === e.currentTarget;
       }}
       onPointerUp={(e) => {
         if (e.target !== e.currentTarget) pressedOnBackdrop.current = false;
       }}
+      onPointerCancel={() => {
+        pressedOnBackdrop.current = false;
+      }}
       onClick={(e) => {
         const pressed = pressedOnBackdrop.current;
         pressedOnBackdrop.current = false;
-        if (closable && pressed && e.target === e.currentTarget) onClose();
+        // ポインター操作を伴わない click（detail が 0。支援技術による仮想クリックなど）は、これまでどおり背景なら閉じる
+        if (closable && (pressed || e.detail === 0) && e.target === e.currentTarget) onClose();
       }}
     >
       {props.children}
