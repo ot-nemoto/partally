@@ -200,6 +200,15 @@ export const DAY_MINUTES = 24 * 60;
 export const SCHEDULE_COLUMNS_MAX = 50;
 /** 所要時間の最小（タイムラインの刻みと同じ 5 分） */
 export const SCHEDULE_MIN_DURATION = 5;
+/**
+ * スケジュールの項目に選べる色（名前で持ち、実際の色は画面の CSS で決める）。
+ * 標準（テーマの色）はここに入れず、値を持たない
+ */
+export const SCHEDULE_COLORS = ["orange", "yellow", "green", "cyan", "blue", "purple", "gray"] as const;
+export type ScheduleColor = (typeof SCHEDULE_COLORS)[number];
+export function isScheduleColor(value: unknown): value is ScheduleColor {
+  return (SCHEDULE_COLORS as readonly unknown[]).includes(value);
+}
 
 /**
  * スケジュールの項目。タイトルは 1 行、詳細は書いたとおり（前後の空白だけ除く）。
@@ -233,6 +242,8 @@ export const scheduleItemRequestSchema = z
      * 置いた列にほかの項目があれば、サーバがその列に合わせる（列ごとにそろえる）
      */
     hidden: z.boolean().optional(),
+    /** 項目の色。省くと、作るときは標準、直すときは今のまま。"" は標準に戻す */
+    color: z.union([z.literal(""), z.enum(SCHEDULE_COLORS)]).optional(),
   })
   .refine((v) => v.startMinute + v.durationMinutes <= DAY_MINUTES, {
     message: "終わりの時刻が 24:00 を越えています",

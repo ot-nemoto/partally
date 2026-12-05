@@ -2,6 +2,7 @@ import {
   formatMinute,
   formatScheduleRange,
   localDate,
+  type ScheduleColor,
   type ScheduleItemDto,
   type ScheduleStatus,
   scheduleStatuses,
@@ -15,6 +16,22 @@ const STATUS_LABEL: Partial<Record<ScheduleStatus, [ja: string, en: string]>> = 
   now: ["いま", "Now"],
   next: ["つぎ", "Next"],
 };
+
+/** 項目に選べる色の名前（編集画面・取り込みの一覧で見せる） */
+export const SCHEDULE_COLOR_LABELS: Record<ScheduleColor, [ja: string, en: string]> = {
+  orange: ["橙", "Orange"],
+  yellow: ["黄", "Yellow"],
+  green: ["緑", "Green"],
+  cyan: ["水色", "Cyan"],
+  blue: ["青", "Blue"],
+  purple: ["紫", "Purple"],
+  gray: ["灰", "Gray"],
+};
+
+/** 項目の色の CSS のクラス（前に空白を付ける）。標準（色が無い）なら空 */
+export function scheduleColorClass(color: ScheduleColor | "" | undefined): string {
+  return color ? ` schedule-color-${color}` : "";
+}
 
 /**
  * スケジュールの中身（日付と時間軸）。参加者の画面と、管理画面のプレビューで共通。
@@ -115,7 +132,7 @@ function ScheduleBoard(props: {
                 >
                   <button
                     type="button"
-                    className={`schedule-block ${status}${label ? " badged" : ""}${height < 24 ? " tiny" : height < 44 ? " short" : ""}`}
+                    className={`schedule-block ${status}${scheduleColorClass(item.color)}${label ? " badged" : ""}${height < 24 ? " tiny" : height < 44 ? " short" : ""}`}
                     aria-current={status === "now" ? "time" : undefined}
                     aria-label={`${formatScheduleRange(item)} ${item.title}${label ? t(`（${label}）`, ` (${label})`) : ""}`}
                     onClick={() => setOpened(item)}

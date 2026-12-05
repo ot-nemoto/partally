@@ -1,6 +1,7 @@
 import { formatScheduleRange, type ScheduleItemResponse, type ScheduleResponse } from "@partally/shared";
 import type { ScheduleFile, ScheduleFileItem } from "@partally/shared/schedule-file";
 import { api } from "../../../api";
+import { SCHEDULE_COLOR_LABELS, scheduleColorClass } from "../../../components/ScheduleTimeline";
 import { useT } from "../../../i18n";
 
 /** 今のスケジュール（項目とイベントの日付）を書き出す形にする */
@@ -36,7 +37,14 @@ export function SchedulePreview(props: { items: ScheduleFileItem[] }) {
               {(item.column ?? 0) + 1}
               {item.hidden && <span className="muted small">{t("（見せない）", " (hidden)")}</span>}
             </td>
-            <td>{item.title}</td>
+            <td>
+              <span
+                className={`schedule-swatch${scheduleColorClass(item.color)}`}
+                role="img"
+                aria-label={item.color ? t(...SCHEDULE_COLOR_LABELS[item.color]) : t("標準の色", "Default color")}
+              />{" "}
+              {item.title}
+            </td>
             <td className="muted small">{item.detail.split("\n")[0]}</td>
           </tr>
         ))}
