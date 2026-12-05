@@ -71,7 +71,7 @@ export function DataImportDialog(props: {
   // biome-ignore lint/correctness/useExhaustiveDependencies: 選んだものが変わったときだけ消す
   useEffect(() => {
     if (!started.current) setError(undefined);
-  }, [include, scheduleMode]);
+  }, [include, gameMode, prizeMode, scheduleMode]);
   /** 取り込みを始めたか（ボタンを続けて押しても 2 回取り込まないよう、状態の反映を待たずに止める） */
   const started = useRef(false);
   /** 「取り込む」を押したときに読み直した今のスケジュールの項目（開いた後にほかの画面で変わっていることがある） */
@@ -253,7 +253,11 @@ export function DataImportDialog(props: {
           done.push(t(`ラウンド ${created} 件`, `${created} ${created === 1 ? "round" : "rounds"}`));
         }
         // 置き換えなら、ラウンドまで作り直してから、押した時点の今のラウンド・ゲームを消す
-        if (games) await removeCurrent(["ゲーム", "Games"], gameRemovers(games));
+        if (games) {
+          const { rounds, games: gameList } = gameRemovers(games);
+          await removeCurrent(["ラウンド", "Rounds"], rounds);
+          await removeCurrent(["ゲーム", "Games"], gameList);
+        }
       }
       if (include.prizes && data.prizes) {
         const removers =

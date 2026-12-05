@@ -78,11 +78,14 @@ export async function loadCurrentGames(): Promise<CurrentGames> {
  * 置き換えで今のゲームを消す処理（ラウンド → ゲームの順。ラウンドを先に消すと、中のゲームを 1 問ずつ消せる）。
  * 開催中のものは API が消さない（409）ので、取り込む前に確かめておく
  */
-export function gameRemovers(current: CurrentGames): (() => Promise<unknown>)[] {
-  return [
-    ...current.rounds.map((r) => () => api("DELETE", `/admin/rounds/${r.roundId}`)),
-    ...current.games.map((g) => () => api("DELETE", `/admin/games/${g.gameId}`)),
-  ];
+export function gameRemovers(current: CurrentGames): {
+  rounds: (() => Promise<unknown>)[];
+  games: (() => Promise<unknown>)[];
+} {
+  return {
+    rounds: current.rounds.map((r) => () => api("DELETE", `/admin/rounds/${r.roundId}`)),
+    games: current.games.map((g) => () => api("DELETE", `/admin/games/${g.gameId}`)),
+  };
 }
 
 /** 画像を端末で縮小してアップロードする（作成の画面と同じ大きさ） */

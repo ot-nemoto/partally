@@ -417,8 +417,13 @@ test("P2 ゲームの置き換えは、開催中のゲームがあると何も�
     // 何も取り込まず、今のゲームも消さない
     expect(await gamesNamed(importedName)).toEqual([]);
     expect((await gamesNamed(runningName)).map((g) => g.status)).toEqual(["open"]);
+    // 追加に選び直すと、止まった理由は消える
+    await dialog.getByLabel("残して、後ろに追加する").first().check();
+    await expect(dialog).not.toContainText("ゲームを置き換えられません");
   } finally {
-    await admin.post(`/admin/games/${game.gameId}/stop`, {});
-    await admin.del(`/admin/games/${game.gameId}`);
+    // 開始に失敗したときなどに、後片付けのエラーで本当の原因を隠さないよう、開催中のときだけ止める
+    const [current] = await gamesNamed(runningName);
+    if (current?.status === "open") await admin.post(`/admin/games/${game.gameId}/stop`, {});
+    if (current) await admin.del(`/admin/games/${game.gameId}`);
   }
 });
