@@ -102,7 +102,7 @@ export function useDefaultSettings() {
 
 /**
  * スケジュールの項目を、タイトルで探して消す（テストが作った項目だけ）。スケジュールは 1 つの時間軸を共有し、
- * 残すと同じ時刻に流すたびに列が増え（上限 50 列）、後のテストの「いま」「つぎ」も変わるので、テストの終わりに片付ける
+ * 残すと同じ時刻に流すたびに列が増え（上限 50 列）、後のテストの「いま」も変わるので、テストの終わりに片付ける
  */
 export async function deleteScheduleItems(admin: AdminApi, titles: string[]) {
   const { items } = await admin.get("/admin/schedule");

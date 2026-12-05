@@ -207,7 +207,7 @@ export interface Settings {
   homeRankVisible: boolean;
   /** イベントを終了した後、参加者のホーム画面に自分の順位の景品（画像・名前）を見せるか（終了していない間は見せない） */
   homePrizeVisible: boolean;
-  /** イベントの日付（YYYY-MM-DD）。空なら日付を決めない（参加者の「いま」「つぎ」は毎日の時刻で判定する） */
+  /** イベントの日付（YYYY-MM-DD）。空なら日付を決めない（参加者の「いま」は毎日の時刻で判定する） */
   scheduleDate: string;
 }
 

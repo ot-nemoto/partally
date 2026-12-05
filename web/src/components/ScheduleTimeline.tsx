@@ -7,14 +7,13 @@ import {
   type ScheduleStatus,
   scheduleStatuses,
 } from "@partally/shared";
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useScheduleScale } from "../hooks/useScheduleScale";
 import { type Lang, useLang, useT } from "../i18n";
 import { Modal } from "./Modal";
 
 const STATUS_LABEL: Partial<Record<ScheduleStatus, [ja: string, en: string]>> = {
   now: ["いま", "Now"],
-  next: ["つぎ", "Next"],
 };
 
 /** 項目に選べる色の名前（編集画面・取り込みの一覧で見せる） */
@@ -35,7 +34,7 @@ export function scheduleColorClass(color: ScheduleColor | "" | undefined): strin
 
 /**
  * スケジュールの中身（日付と時間軸）。参加者の画面と、管理画面のプレビューで共通。
- * items は参加者に見せる項目（見せない列は除いて詰めたもの）。now の時刻で「いま」「つぎ」と今の線を決める。
+ * items は参加者に見せる項目（見せない列は除いて詰めたもの）。now の時刻で「いま」と今の線を決める。
  * viewport は時間軸を見る枠（管理画面のプレビューのスマホの枠）。縮尺は、その枠（無ければ画面）に 3 時間分が入る大きさにする
  */
 export function ScheduleContent(props: {
@@ -59,6 +58,8 @@ export function ScheduleContent(props: {
 
 /** 列の最小の幅（px）。収まらないときは横にスクロールする */
 const COLUMN_MIN_WIDTH = 140;
+/** 左の時刻の列の幅（rem。CSS の .schedule-board .schedule-hours と同じ） */
+const HOURS_WIDTH_REM = 2.5;
 
 /**
  * 時間軸に、幹事が置いた列ごとに項目を並べる（管理画面のタイムラインから操作を除いた形）。
@@ -101,7 +102,10 @@ function ScheduleBoard(props: {
   return (
     <>
       <div className="schedule-board">
-        <div className="schedule-timeline" style={{ minWidth: `calc(3.5rem + ${columns * COLUMN_MIN_WIDTH}px)` }}>
+        <div
+          className="schedule-timeline"
+          style={{ minWidth: `calc(${HOURS_WIDTH_REM}rem + ${columns * COLUMN_MIN_WIDTH}px)` }}
+        >
           <div className="schedule-hours" aria-hidden="true">
             {hours.map((m) => (
               <span key={m} className="schedule-hour" style={{ top: (m - start) * pxPerMinute }}>
@@ -130,21 +134,13 @@ function ScheduleBoard(props: {
                     width: `${100 / columns}%`,
                   }}
                 >
-                  <button
-                    type="button"
-                    className={`schedule-block ${status}${scheduleColorClass(item.color)}${label ? " badged" : ""}${height < 24 ? " tiny" : height < 44 ? " short" : ""}`}
-                    aria-current={status === "now" ? "time" : undefined}
-                    aria-label={`${formatScheduleRange(item)} ${item.title}${label ? t(`（${label}）`, ` (${label})`) : ""}`}
-                    onClick={() => setOpened(item)}
-                  >
-                    <span className="schedule-block-time">{formatScheduleRange(item)}</span>
-                    {/* 狭い列・短い項目でもタイトルが隠れないよう、「いま」「つぎ」はタイトルの前に付ける */}
-                    <span className="schedule-block-title">
-                      {label && <span className={`schedule-badge ${status}`}>{label}</span>}
-                      {item.title}
-                    </span>
-                    <ScheduleBlockDetail detail={item.detail} height={height} />
-                  </button>
+                  <BoardBlock
+                    item={item}
+                    status={status}
+                    label={label}
+                    height={height}
+                    onOpen={() => setOpened(item)}
+                  />
                 </li>
               );
             })}
@@ -200,6 +196,90 @@ function scrollToCenter(el: HTMLElement) {
     }
   }
   window.scrollBy({ top: el.getBoundingClientRect().top - window.innerHeight / 2 });
+}
+
+/**
+ * 参加者の画面の項目の中の大きさ（rem。CSS の .schedule-board .schedule-block と同じ）：上下の枠と余白、タイトルの 1 行の高さ。
+ * 1 行も入らない低い項目（compact）は、余白を無くして小さい文字で 1 行だけ出す
+ */
+const BOARD_BLOCK_EDGE_REM = 0.375;
+const BOARD_TITLE_LINE_REM = 1.1;
+/** 詳細の行の上に空ける間（rem。CSS の gap と同じ） */
+const BOARD_GAP_REM = 0.125;
+
+/**
+ * 参加者の画面の項目。時刻は出さず（押して出る詳細と読み上げには出す）、タイトルを折り返して項目の高さに入る行数だけ出し、
+ * 入りきらなければ「…」で切る。詳細は、タイトルの下の残った高さに入る行数だけ出す（タイトルの高さは、折り返しで
+ * 変わるので測る）。1 行も入らなければ「詳細あり」とだけ出す（低い項目には出さない）
+ */
+function BoardBlock(props: {
+  item: ScheduleItemDto;
+  status: ScheduleStatus;
+  label: string | undefined;
+  height: number;
+  onOpen: () => void;
+}) {
+  const t = useT();
+  const { item, status, label, height } = props;
+  const titleRef = useRef<HTMLSpanElement>(null);
+  const [detailLines, setDetailLines] = useState(0);
+  const rem = remPx();
+  const compact = height < (BOARD_BLOCK_EDGE_REM + BOARD_TITLE_LINE_REM) * rem;
+  const titleLines = compact
+    ? 1
+    : Math.max(1, Math.floor((height - BOARD_BLOCK_EDGE_REM * rem) / (BOARD_TITLE_LINE_REM * rem)));
+
+  // タイトルの高さ（折り返し・列の幅で変わる）を測って、詳細に残る行数を決める
+  useLayoutEffect(() => {
+    const title = titleRef.current;
+    if (!title || !item.detail || compact) {
+      setDetailLines(0);
+      return;
+    }
+    const measure = () => {
+      // 「詳細あり」を出している間は、タイトルの右を空けて狭めている（CSS の :has(.schedule-block-more)）。狭めたまま測ると
+      // 折り返しが増え、詳細が入る項目でも「詳細あり」のままになるので、本来の幅で測る（同じ処理の中で戻すので、画面には出ない）
+      const narrowed = title.style.maxWidth;
+      title.style.maxWidth = "none";
+      const titleHeight = title.offsetHeight;
+      title.style.maxWidth = narrowed;
+      const rest = height - BOARD_BLOCK_EDGE_REM * rem - titleHeight - BOARD_GAP_REM * rem;
+      setDetailLines(Math.max(0, Math.floor(rest / (DETAIL_LINE_REM * rem))));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(title);
+    return () => observer.disconnect();
+  }, [item.detail, compact, height, rem]);
+
+  return (
+    <button
+      type="button"
+      className={`schedule-block ${status}${scheduleColorClass(item.color)}${compact ? " compact" : ""}`}
+      aria-current={status === "now" ? "time" : undefined}
+      aria-label={`${formatScheduleRange(item)} ${item.title}${label ? t(`（${label}）`, ` (${label})`) : ""}`}
+      onClick={props.onOpen}
+    >
+      {/* 狭い列・短い項目でもタイトルが隠れないよう、「いま」はタイトルの前に付ける */}
+      <span ref={titleRef} className="schedule-block-title" style={{ WebkitLineClamp: titleLines }}>
+        {label && <span className={`schedule-badge ${status}`}>{label}</span>}
+        {item.title}
+      </span>
+      {item.detail &&
+        !compact &&
+        (detailLines > 0 ? (
+          <span className="schedule-block-detail" style={{ WebkitLineClamp: detailLines }}>
+            {item.detail}
+          </span>
+        ) : (
+          height >= SHORT_BLOCK_HEIGHT && (
+            <span className="schedule-block-more" aria-hidden="true">
+              {t("詳細あり", "More")}
+            </span>
+          )
+        ))}
+    </button>
+  );
 }
 
 /**

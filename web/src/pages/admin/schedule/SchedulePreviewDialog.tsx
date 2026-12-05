@@ -13,7 +13,7 @@ function currentMinute(): number {
 
 /**
  * 参加者の画面のプレビュー。スマホの大きさの枠に、参加者の画面と同じ部品でスケジュールを出す（見せない列は除いて詰める）。
- * 時刻を選ぶと、その時刻での「いま」「つぎ」と今の線を見られる（イベントの日付があれば、その日の時刻として見る）
+ * 時刻を選ぶと、その時刻での「いま」と今の線を見られる（イベントの日付があれば、その日の時刻として見る）
  */
 export function SchedulePreviewDialog(props: { items: ScheduleItemDto[]; date: string; onClose: () => void }) {
   const t = useT();

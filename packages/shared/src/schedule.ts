@@ -12,26 +12,22 @@ export function formatScheduleRange(item: Pick<ScheduleItemDto, "startMinute" | 
   return `${formatMinute(item.startMinute)}〜${formatMinute(item.startMinute + item.durationMinutes)}`;
 }
 
-/** past: 終わった / now: いま / next: つぎ / none: 強調しない（日付が違う・まだ先） */
-export type ScheduleStatus = "past" | "now" | "next" | "none";
+/** past: 終わった / now: いま / none: 強調しない（日付が違う・まだ始まっていない） */
+export type ScheduleStatus = "past" | "now" | "none";
 
 /**
- * 参加者の画面で、各項目が「いま」「つぎ」「終わった」のどれかを決める（端末の時計の時刻で判定する）。
- * date（YYYY-MM-DD）があれば、その日だけ判定し、ほかの日はすべて none にする。
- * 「つぎ」は、まだ始まっていない項目のうち最も早く始まるもの（同時に始まるものはすべて）
+ * 参加者の画面で、各項目が「いま」「終わった」のどちらか（どちらでもないか）を決める（端末の時計の時刻で判定する）。
+ * date（YYYY-MM-DD）があれば、その日だけ判定し、ほかの日はすべて none にする
  */
 export function scheduleStatuses(items: ScheduleItemDto[], now: Date, date: string): Map<string, ScheduleStatus> {
   const statuses = new Map<string, ScheduleStatus>(items.map((i) => [i.itemId, "none"]));
   if (date && date !== localDate(now)) return statuses;
   const minute = now.getHours() * 60 + now.getMinutes();
-  let nextStart = Number.POSITIVE_INFINITY;
   for (const item of items) {
     const end = item.startMinute + item.durationMinutes;
     if (end <= minute) statuses.set(item.itemId, "past");
     else if (item.startMinute <= minute) statuses.set(item.itemId, "now");
-    else nextStart = Math.min(nextStart, item.startMinute);
   }
-  for (const item of items) if (item.startMinute === nextStart) statuses.set(item.itemId, "next");
   return statuses;
 }
 
