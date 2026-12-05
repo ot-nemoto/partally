@@ -853,6 +853,15 @@ test.describe("形式別", () => {
     await expect(choice(3)).toContainText("画像のファイルではありません");
     await expect(chosen(choice(3))).toHaveCount(0);
 
+    // 欄から外れた所（名前の入力欄）に落としても、ブラウザがファイルを開かない（既定の動作を止める）
+    const opened = await form.getByLabel("名前", { exact: true }).evaluate((el) => {
+      const data = new DataTransfer();
+      data.items.add(new File(["x"], "stray.jpg", { type: "image/jpeg" }));
+      return el.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
+    });
+    expect(opened).toBe(false);
+    await expect(form).toBeVisible();
+
     // 選択肢 2 の「貼り付け」ボタンは、クリップボードの画像を読む
     await adm.evaluate(async () => {
       const canvas = document.createElement("canvas");

@@ -1,5 +1,5 @@
 import { GAME_CHOICE_IMAGE_MAX_EDGE, PRIZE_IMAGE_MAX_EDGE } from "@partally/shared";
-import { useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useT } from "../../i18n";
 import { processImage } from "../../photos/process";
 
@@ -84,7 +84,24 @@ export function ImageField(props: {
   const [error, setError] = useState<string>();
   const [dragging, setDragging] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const labelId = useId();
   const t = useT();
+
+  // 欄から外れた所（ダイアログの余白・ほかの入力欄）にファイルを落としても、ブラウザがそのファイルを開いて
+  // 入力中のダイアログが消えないようにする（欄の上では、欄が先に受けて preventDefault する）
+  useEffect(() => {
+    const block = (e: DragEvent) => {
+      if (e.defaultPrevented || !e.dataTransfer?.types.includes("Files")) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "none";
+    };
+    window.addEventListener("dragover", block);
+    window.addEventListener("drop", block);
+    return () => {
+      window.removeEventListener("dragover", block);
+      window.removeEventListener("drop", block);
+    };
+  }, []);
 
   const busy = processing || props.disabled;
 
@@ -151,14 +168,14 @@ export function ImageField(props: {
 
   const classes = ["field", v.field, "image-drop-field", dragging ? "dragging" : ""].filter(Boolean).join(" ");
   return (
-    // 欄を押す（フォーカスする）と貼り付け（Ctrl+V）を受け、ファイルを落とすと受け取る
+    // 欄を押す（フォーカスする）と貼り付け（Ctrl+V）を受け、ファイルを落とすと受け取る。
+    // Tab では欄に止めない（tabIndex=-1。キーボードでは、欄の中のボタンにフォーカスして貼り付けられる）
     // biome-ignore lint/a11y/useSemanticElements: fieldset は枠・余白の見た目が変わるので、div に名前を付けて欄のまとまりにする
     <div
       className={classes}
-      // biome-ignore lint/a11y/noNoninteractiveTabindex: 貼り付けを受けるために、欄そのものにフォーカスできるようにする
-      tabIndex={0}
+      tabIndex={-1}
       role="group"
-      aria-label={props.label}
+      aria-labelledby={labelId}
       onPaste={(e) => {
         if (busy) return;
         const file = imageFileOf(e.clipboardData);
@@ -192,7 +209,7 @@ export function ImageField(props: {
         void pick(files.find(isImageFile) ?? files[0]);
       }}
     >
-      <span>{props.label}</span>
+      <span id={labelId}>{props.label}</span>
       <div className={v.body}>
         {image.url ? (
           <img className={v.preview} src={image.url} alt={t("選んだ画像", "Chosen image")} />
