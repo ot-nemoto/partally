@@ -584,7 +584,7 @@ sequenceDiagram
 
 | 種類 | `data.json` の中身 | 取り込み |
 |---|---|---|
-| `games` | `[{format, name, description, image?, choices: [{text, points, image?}], slots: [{name, points}], ranks, correctNumber?, voterPoints, keyword?, round?: {name, position, index}}]`（作成順。`round` は入っていたラウンドの名前・ラウンドの並び・中の順。状態・答え・抽選の順番・枠に選んだ人は入れない） | 下書きとして追加だけ（`POST /api/admin/games`。ラウンドに入っていたゲームは、作った後に `POST /api/admin/rounds` でラウンドを作り直す。置き換えは、終了したゲームのポイントが消えるので無い） |
+| `games` | `[{format, name, description, image?, choices: [{text, points, image?}], slots: [{name, points}], ranks, correctNumber?, voterPoints, keyword?, round?: {name, position, index}}]`（作成順。`round` は入っていたラウンドの名前・ラウンドの並び・中の順。状態・答え・抽選の順番・枠に選んだ人は入れない） | 下書きとして追加か置き換え（`POST /api/admin/games`。ラウンドに入っていたゲームは、作った後に `POST /api/admin/rounds` でラウンドを作り直す。置き換えは、ラウンドまで作り直してから、押した時点の今のラウンド → ゲームを `DELETE /api/admin/rounds`・`DELETE /api/admin/games` で消す。終了したゲームのポイントも消える。開催中のゲーム・ラウンドがあれば取り込まない） |
 | `prizes` | `[{name, quantity, positions, image?}]`（作成順。`image` は ZIP の中のパス） | 追加か置き換え（`POST`・`DELETE /api/admin/prizes`） |
 | `schedule` | `{date?, items: [{title, detail, startMinute, durationMinutes, column?, hidden?, color?}]}`（`hidden` は見せない項目だけ `true`、`color` は色を選んだ項目だけ）（開始時刻の早い順） | 追加か置き換え（`POST`・`DELETE /api/admin/schedule`）。項目は今の列の右に、ファイルの列の並びのまま（列の小さい順に）作る。日付は選んだときだけ設定に入れる |
 | `settings` | 設定（`scheduleDate` を除く） | 今の設定に重ねて `PUT /api/admin/settings`（イベントの日付は今のまま） |

@@ -368,3 +368,62 @@ test("P2 スケジュールを取り込むと今の列と合わせて上限（50
   );
   expect(created).toEqual([]);
 });
+
+test("P2 ゲームの置き換えは、開催中のゲームがあると何も取り込まずに理由が出る", async ({ browser }) => {
+  // 置き換えが成功すると環境のゲームがすべて消える（データの入った環境へも流す）ので、止まる場合だけを確かめる
+  const open = ((await admin.get("/admin/games")).games as Game[]).some((g) => g.status === "open");
+  test.skip(open, "開催中のゲームがある環境では、テストのゲームを開催できない");
+  const runningName = unique("E2E 置き換えで開催中");
+  const importedName = unique("E2E 置き換えで取り込まない");
+  const { game } = await admin.post("/admin/games", {
+    format: "quiz",
+    name: runningName,
+    description: "",
+    choices: [
+      { text: "はい", points: 10 },
+      { text: "いいえ", points: 0 },
+    ],
+  });
+  try {
+    await admin.post(`/admin/games/${game.gameId}/open`, {});
+    const zip = buildDataArchive(
+      {
+        games: [
+          {
+            format: "quiz",
+            name: importedName,
+            description: "",
+            choices: [
+              { text: "A", points: 10 },
+              { text: "B", points: 0 },
+            ],
+            slots: [],
+            ranks: [],
+            voterPoints: 0,
+          },
+        ],
+      },
+      new Date().toISOString(),
+    );
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/data");
+    await expect(adm.getByRole("button", { name: "ファイルを選ぶ" })).toBeEnabled();
+    await chooseFile(adm, { name: "games.zip", mimeType: "application/zip", buffer: Buffer.from(zip) });
+    const dialog = adm.locator("dialog[open]");
+    await dialog.getByLabel("消して、取り込んだゲームに置き換える").check();
+    await expect(dialog).toContainText("終了したゲームで入ったポイントも消えます");
+    await dialog.getByRole("button", { name: "取り込む" }).click();
+    await expect(dialog).toContainText("開催中のゲーム（またはラウンド）があるので、ゲームを置き換えられません。");
+    // 何も取り込まず、今のゲームも消さない
+    expect(await gamesNamed(importedName)).toEqual([]);
+    expect((await gamesNamed(runningName)).map((g) => g.status)).toEqual(["open"]);
+    // 追加に選び直すと、止まった理由は消える
+    await dialog.getByLabel("残して、後ろに追加する").first().check();
+    await expect(dialog).not.toContainText("ゲームを置き換えられません");
+  } finally {
+    // 開始に失敗したときなどに、後片付けのエラーで本当の原因を隠さないよう、開催中のときだけ止める
+    const [current] = await gamesNamed(runningName);
+    if (current?.status === "open") await admin.post(`/admin/games/${game.gameId}/stop`, {});
+    if (current) await admin.del(`/admin/games/${game.gameId}`);
+  }
+});
