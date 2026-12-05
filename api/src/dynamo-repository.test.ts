@@ -712,7 +712,7 @@ describe("DynamoRepository", () => {
       expect((await repo.listScheduleItems())[0]).toHaveProperty("hidden", true);
     });
 
-    it("色は、送れば保存し、\"\" なら消し、省けば変えない。決まっていない色は読まない", async () => {
+    it('色は、送れば保存し、"" なら消し、省けば変えない。決まっていない色は読まない', async () => {
       ddb.on(UpdateCommand).resolves({ Attributes: { itemId: "S1", title: "x", color: "blue" } });
       const base = { title: "x", detail: "", startMinute: 0, durationMinutes: 5 };
       expect((await repo.updateScheduleItem("S1", { ...base, color: "blue" }, "t")).color).toBe("blue");

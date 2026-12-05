@@ -57,7 +57,7 @@ describe("API", () => {
       ).toBe(404);
     });
 
-    it("色は、作るときに省くと標準、直すときに省くと今のまま、\"\" で標準に戻す。決まっていない色は 400", async () => {
+    it('色は、作るときに省くと標準、直すときに省くと今のまま、"" で標準に戻す。決まっていない色は 400', async () => {
       const admin = await t.adminClient();
       const base = { title: "乾杯", detail: "", startMinute: 18 * 60, durationMinutes: 5 };
       const plain = await admin("POST", "/api/admin/schedule", base);

@@ -35,7 +35,10 @@ describe("スケジュールの JSON", () => {
     expect(JSON.parse(text).items[1]).not.toHaveProperty("color");
     expect(readScheduleFile(text)).toEqual({ ok: true, items: colored });
     // "" は標準として読む
-    expect(readScheduleFile(file({ items: [{ ...colored[1], color: "" }] }))).toEqual({ ok: true, items: [colored[1]] });
+    expect(readScheduleFile(file({ items: [{ ...colored[1], color: "" }] }))).toEqual({
+      ok: true,
+      items: [colored[1]],
+    });
     expect(errorOf(file({ items: [{ ...colored[1], color: "pink" }] }))).toContain("1 件目（挨拶）");
   });
 

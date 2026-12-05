@@ -333,11 +333,7 @@ export class MemoryRepository implements Repository {
       .map(clone);
   }
 
-  async updateScheduleItem(
-    itemId: string,
-    changes: ScheduleItemChanges,
-    updatedAt: string,
-  ) {
+  async updateScheduleItem(itemId: string, changes: ScheduleItemChanges, updatedAt: string) {
     const item = this.scheduleItems.get(itemId);
     if (!item) throw new NotFoundError();
     const { color, ...rest } = changes;

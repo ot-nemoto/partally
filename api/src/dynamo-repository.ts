@@ -797,11 +797,7 @@ export class DynamoRepository implements Repository {
     return (await this.queryGsi1("SCHEDULE")).map(toScheduleItemRecord);
   }
 
-  async updateScheduleItem(
-    itemId: string,
-    changes: ScheduleItemChanges,
-    updatedAt: string,
-  ) {
+  async updateScheduleItem(itemId: string, changes: ScheduleItemChanges, updatedAt: string) {
     // 列・見せるかは、省いたら今のまま
     const column = changes.column === undefined ? "" : ", #column = :column";
     const hidden = changes.hidden === undefined ? "" : ", #hidden = :hidden";

@@ -475,11 +475,7 @@ export interface Repository {
   /** 作成順（古い順）で返す */
   listScheduleItems(): Promise<ScheduleItemRecord[]>;
   /** @throws NotFoundError */
-  updateScheduleItem(
-    itemId: string,
-    changes: ScheduleItemChanges,
-    updatedAt: string,
-  ): Promise<ScheduleItemRecord>;
+  updateScheduleItem(itemId: string, changes: ScheduleItemChanges, updatedAt: string): Promise<ScheduleItemRecord>;
   /**
    * 項目の列・見せるかだけを変える（重なりで列を足した・何もない列を詰めた・列を見せない設定にしたとき）。
    * 省いた値は変えない。もう無い項目は飛ばす
