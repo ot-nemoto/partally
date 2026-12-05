@@ -2684,11 +2684,6 @@ table.import-table td.nowrap {
   color: var(--accent-text);
 }
 
-.schedule-badge.next {
-  border: 1px solid var(--accent);
-  color: var(--accent);
-}
-
 /* 参加者の時間軸。管理画面のタイムラインと同じ形で、押すと詳細を出す。列が多いときは横にスクロールする */
 .schedule-board {
   overflow-x: auto;
@@ -2711,17 +2706,52 @@ table.import-table td.nowrap {
   padding: 0 2px;
 }
 
+/*
+ * 参加者の画面の項目。時刻は出さず（押すと詳細に出る）、タイトルを折り返して入る行数だけ出す（行数は画面で決める）。
+ * 上下の枠と余白は合わせて 0.375rem、タイトルの 1 行は 1.1rem（ScheduleTimeline.tsx の BOARD_* と同じ）。
+ * 指でなぞるとスクロールできるよう、管理画面のドラッグ用の touch-action: none を戻す
+ */
 .schedule-board-slot .schedule-block {
   position: static;
   width: 100%;
   height: 100%;
   margin: 0;
+  gap: 0.125rem;
+  padding: calc((0.375rem - 2px) / 2) 0.4rem;
   cursor: pointer;
+  touch-action: auto;
 }
 
-/* 1 行の短い項目に「いま」「つぎ」が付くときは、タイトルが隠れないよう時刻を省く（押すと詳細に出る） */
-.schedule-board .schedule-block.short.badged .schedule-block-time {
-  display: none;
+.schedule-board-slot .schedule-block .schedule-block-title {
+  display: -webkit-box;
+  flex: none;
+  font-size: 0.8rem;
+  line-height: 1.1rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+}
+
+/* 1 行も入らない低い項目は、余白を無くして小さい文字で 1 行だけ出す */
+.schedule-board .schedule-block.compact {
+  justify-content: center;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.schedule-board .schedule-block.compact .schedule-block-title {
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+
+/* 左の時刻の列は、管理画面より細くして項目の幅を広げる（ScheduleTimeline.tsx の HOURS_WIDTH_REM と同じ） */
+.schedule-board .schedule-hours {
+  width: 2.5rem;
+}
+
+.schedule-board .schedule-hour {
+  right: 0.375rem;
+  font-size: 0.75rem;
 }
 
 .schedule-board .schedule-badge {

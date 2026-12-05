@@ -291,8 +291,8 @@ export function AdminSettings() {
               <SwitchField
                 label={t("参加者にスケジュールを見せる", "Show the schedule to participants")}
                 description={t(
-                  "進行表です（Schedule で作成）。今の時間の項目に「いま」、次の項目に「つぎ」を付けて見せます。",
-                  "The program (made in Schedule). The current item is marked “Now” and the next one “Next”.",
+                  "進行表です（Schedule で作成）。今の時間の項目に「いま」を付けて見せます。",
+                  "The program (made in Schedule). The current item is marked “Now”.",
                 )}
                 checked={settings.scheduleVisible}
                 onChange={(v) => update("scheduleVisible", v)}
