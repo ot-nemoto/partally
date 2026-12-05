@@ -6,7 +6,8 @@ import {
   type ScheduleStatus,
   scheduleStatuses,
 } from "@partally/shared";
-import { useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
+import { useScheduleScale } from "../hooks/useScheduleScale";
 import { type Lang, useLang, useT } from "../i18n";
 import { Modal } from "./Modal";
 
@@ -17,9 +18,15 @@ const STATUS_LABEL: Partial<Record<ScheduleStatus, [ja: string, en: string]>> = 
 
 /**
  * スケジュールの中身（日付と時間軸）。参加者の画面と、管理画面のプレビューで共通。
- * items は参加者に見せる項目（見せない列は除いて詰めたもの）。now の時刻で「いま」「つぎ」と今の線を決める
+ * items は参加者に見せる項目（見せない列は除いて詰めたもの）。now の時刻で「いま」「つぎ」と今の線を決める。
+ * viewport は時間軸を見る枠（管理画面のプレビューのスマホの枠）。縮尺は、その枠（無ければ画面）に 3 時間分が入る大きさにする
  */
-export function ScheduleContent(props: { items: ScheduleItemDto[]; date: string; now: Date }) {
+export function ScheduleContent(props: {
+  items: ScheduleItemDto[];
+  date: string;
+  now: Date;
+  viewport?: RefObject<HTMLElement | null>;
+}) {
   const { items, date, now } = props;
   const t = useT();
   const lang = useLang();
@@ -28,13 +35,11 @@ export function ScheduleContent(props: { items: ScheduleItemDto[]; date: string;
   return (
     <>
       {date && <p className="schedule-day">{formatDate(date, lang)}</p>}
-      <ScheduleBoard items={items} statuses={statuses} now={now} date={date} />
+      <ScheduleBoard items={items} statuses={statuses} now={now} date={date} viewport={props.viewport} />
     </>
   );
 }
 
-/** 時間軸の 1 分の高さ（px）。1 時間 = 96px */
-const PX_PER_MINUTE = 1.6;
 /** 列の最小の幅（px）。収まらないときは横にスクロールする */
 const COLUMN_MIN_WIDTH = 140;
 
@@ -48,9 +53,12 @@ function ScheduleBoard(props: {
   statuses: Map<string, ScheduleStatus>;
   now: Date;
   date: string;
+  viewport?: RefObject<HTMLElement | null>;
 }) {
   const { items, statuses } = props;
   const t = useT();
+  // 時間軸の 1 分の高さ（px）。見る場所に 3 時間分が入る大きさ（useScheduleScale）。測る前は undefined
+  const pxPerMinute = useScheduleScale(props.viewport);
   const [opened, setOpened] = useState<ScheduleItemDto>();
   const nowRef = useRef<HTMLSpanElement>(null);
   const scrolled = useRef(false);
@@ -64,40 +72,42 @@ function ScheduleBoard(props: {
   const minute = props.now.getHours() * 60 + props.now.getMinutes();
   const showNow = (!props.date || props.date === localDate(props.now)) && minute >= start && minute <= end;
 
-  // 開いたときに一度だけ、今の時刻の辺りまで縦にスクロールする（開いたときに線が無ければ、後から線が出てもスクロールしない）
+  // 開いたときに一度だけ、今の時刻の辺りまで縦にスクロールする（開いたときに線が無ければ、後から線が出てもスクロールしない）。
+  // 縮尺を測る前は、線の位置が決まらないので待つ
   useEffect(() => {
-    if (scrolled.current) return;
+    if (scrolled.current || pxPerMinute === undefined) return;
     scrolled.current = true;
     if (nowRef.current) scrollToCenter(nowRef.current);
   });
 
+  if (pxPerMinute === undefined) return null;
   return (
     <>
       <div className="schedule-board">
         <div className="schedule-timeline" style={{ minWidth: `calc(3.5rem + ${columns * COLUMN_MIN_WIDTH}px)` }}>
           <div className="schedule-hours" aria-hidden="true">
             {hours.map((m) => (
-              <span key={m} className="schedule-hour" style={{ top: (m - start) * PX_PER_MINUTE }}>
+              <span key={m} className="schedule-hour" style={{ top: (m - start) * pxPerMinute }}>
                 {formatMinute(m)}
               </span>
             ))}
           </div>
           <ol
             className="schedule-grid readonly"
-            style={{ height: (end - start) * PX_PER_MINUTE, backgroundSize: `100% ${30 * PX_PER_MINUTE}px` }}
+            style={{ height: (end - start) * pxPerMinute, backgroundSize: `100% ${30 * pxPerMinute}px` }}
           >
             {items.map((item) => {
               const status = statuses.get(item.itemId) ?? "none";
               const labels = STATUS_LABEL[status];
               const label = labels && t(...labels);
-              const height = item.durationMinutes * PX_PER_MINUTE;
+              const height = item.durationMinutes * pxPerMinute;
               const column = item.column ?? 0;
               return (
                 <li
                   key={item.itemId}
                   className="schedule-board-slot"
                   style={{
-                    top: (item.startMinute - start) * PX_PER_MINUTE,
+                    top: (item.startMinute - start) * pxPerMinute,
                     height,
                     left: `${(column / columns) * 100}%`,
                     width: `${100 / columns}%`,
@@ -122,7 +132,7 @@ function ScheduleBoard(props: {
               );
             })}
             {showNow && (
-              <div className="schedule-now-line" style={{ top: (minute - start) * PX_PER_MINUTE }} aria-hidden="true">
+              <div className="schedule-now-line" style={{ top: (minute - start) * pxPerMinute }} aria-hidden="true">
                 <span ref={nowRef} className="schedule-now-anchor" />
               </div>
             )}

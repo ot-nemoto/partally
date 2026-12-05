@@ -22,11 +22,15 @@ import { PageTitle } from "../../components/PageTitle";
 import { ScheduleBlockDetail } from "../../components/ScheduleTimeline";
 import { useFreshList } from "../../hooks/useFreshList";
 import { useOnReload } from "../../hooks/useReload";
+import { MIN_PX_PER_MINUTE, useScheduleScale } from "../../hooks/useScheduleScale";
 import { tr, useT } from "../../i18n";
 import { SchedulePreviewDialog } from "./schedule/SchedulePreviewDialog";
 
-/** タイムラインの 1 分の高さ（px）。1 時間 = 120px、10 分 = 20px */
-const PX_PER_MINUTE = 2;
+/**
+ * 下の端をドラッグして長さを変えられる、最も短い項目の長さ（分）。10 分以下の項目は、指で触れる範囲が持ち手に
+ * かかって移動できなくなるので、持ち手を出さない（長さは編集ダイアログで変える）
+ */
+const RESIZE_MIN_DURATION = 15;
 /** ドラッグ・新しい項目の時刻の刻み（分） */
 const SNAP = SCHEDULE_MIN_DURATION;
 /** 項目が無いときに見せる時間帯 */
@@ -53,6 +57,8 @@ interface Drag {
   /** 時間軸（列を並べる所）の左端と幅 */
   gridLeft: number;
   gridWidth: number;
+  /** つかんだときの 1 分の高さ（px）。ドラッグの途中で縮尺が変わっても、動かした量を同じ時間に読む */
+  pxPerMinute: number;
   moved: boolean;
 }
 
@@ -89,6 +95,8 @@ export function AdminSchedule() {
   const [drag, setDrag] = useState<Drag>();
   /** 時間帯を手で広げた分（分） */
   const [extra, setExtra] = useState({ before: 0, after: 0 });
+  // タイムラインの 1 分の高さ（px）。画面からヘッダーとタイトルの行を除いた所に 3 時間分が入る大きさ（useScheduleScale）
+  const pxPerMinute = useScheduleScale() ?? MIN_PX_PER_MINUTE;
 
   // 保存・削除の直後に取り直した一覧が古くても、保存したものを出し、削除したものを出さない
   const { saved, removed, merge, apply } = useFreshList(itemIdOf);
@@ -172,7 +180,7 @@ export function AdminSchedule() {
    */
   function moved(item: ScheduleItemDto, d: Drag): ScheduleItemDto {
     if (d.itemId !== item.itemId || !d.moved) return item;
-    const delta = snap(d.dy / PX_PER_MINUTE);
+    const delta = snap(d.dy / d.pxPerMinute);
     if (d.mode === "move") {
       // 横は、指・ポインタがどの列の上にあるかで決める（列を超えて動かせる）
       // 動かしている間は右に空いた列を 1 つ見せ、そこに置くと新しい列になる
@@ -218,6 +226,7 @@ export function AdminSchedule() {
       x: e.clientX,
       gridLeft: grid?.left ?? 0,
       gridWidth: grid?.width || 1,
+      pxPerMinute,
       moved: false,
     });
   }
@@ -260,7 +269,7 @@ export function AdminSchedule() {
     const top = rect.top;
     const column = clamp(Math.floor(((e.clientX - rect.left) / (rect.width || 1)) * columnCount), 0, columnCount - 1);
     const minute = clamp(
-      Math.floor((rangeStart + (e.clientY - top) / PX_PER_MINUTE) / SNAP) * SNAP,
+      Math.floor((rangeStart + (e.clientY - top) / pxPerMinute) / SNAP) * SNAP,
       0,
       DAY_MINUTES - SNAP,
     );
@@ -349,7 +358,7 @@ export function AdminSchedule() {
           <div className="schedule-timeline">
             <div className="schedule-hours" aria-hidden="true">
               {hours.map((m) => (
-                <span key={m} className="schedule-hour" style={{ top: (m - rangeStart) * PX_PER_MINUTE }}>
+                <span key={m} className="schedule-hour" style={{ top: (m - rangeStart) * pxPerMinute }}>
                   {formatMinute(m)}
                 </span>
               ))}
@@ -357,8 +366,8 @@ export function AdminSchedule() {
             <div
               className="schedule-grid"
               style={{
-                height: (rangeEnd - rangeStart) * PX_PER_MINUTE,
-                backgroundSize: `100% ${30 * PX_PER_MINUTE}px`,
+                height: (rangeEnd - rangeStart) * pxPerMinute,
+                backgroundSize: `100% ${30 * pxPerMinute}px`,
               }}
               onPointerDown={onGridPointerDown}
               onPointerUp={onGridPointerUp}
@@ -378,14 +387,14 @@ export function AdminSchedule() {
               )}
               {shownList.map((shown) => {
                 const item = list.find((i) => i.itemId === shown.itemId)!;
-                const height = shown.durationMinutes * PX_PER_MINUTE;
+                const height = shown.durationMinutes * pxPerMinute;
                 return (
                   <button
                     type="button"
                     key={item.itemId}
                     className={`schedule-block${shown.hidden ? " hidden-item" : ""}${drag?.itemId === item.itemId && drag.moved ? " dragging" : ""}${height < 24 ? " tiny" : height < 44 ? " short" : ""}`}
                     style={{
-                      top: (shown.startMinute - rangeStart) * PX_PER_MINUTE,
+                      top: (shown.startMinute - rangeStart) * pxPerMinute,
                       height,
                       left: `${(shown.column / shownColumns) * 100}%`,
                       width: `calc(${100 / shownColumns}% - 4px)`,
@@ -407,11 +416,8 @@ export function AdminSchedule() {
                     <span className="schedule-block-title">{item.title}</span>
                     {/* 下の端の持ち手の分を空ける */}
                     <ScheduleBlockDetail detail={item.detail} height={height} reserved={8} />
-                    {/*
-                      下の端をドラッグすると長さが変わる。とても短い項目は、指で触れる範囲が持ち手にかかって
-                      移動できなくなるので出さない（長さは編集ダイアログで変える）
-                    */}
-                    {height >= 24 && (
+                    {/* 下の端をドラッグすると長さが変わる。短い項目には出さない（RESIZE_MIN_DURATION） */}
+                    {shown.durationMinutes >= RESIZE_MIN_DURATION && (
                       <span
                         className="schedule-resize"
                         aria-hidden="true"
