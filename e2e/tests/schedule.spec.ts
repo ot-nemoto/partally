@@ -80,6 +80,15 @@ const adminBlock = (page: Page, itemTitle: string) => block(page.locator(".sched
 /** 項目に付いた「いま」「つぎ」 */
 const badge = (b: Locator) => b.locator(".schedule-badge");
 
+/**
+ * タイムラインの 1 分の高さ（px）。縮尺は画面の高さで変わる（3 時間分が入る大きさ）ので、時間軸の目盛り（1 時間ごと）の間隔から読む
+ */
+async function pxPerMinute(page: Page): Promise<number> {
+  return page
+    .locator(".schedule-hour")
+    .evaluateAll((els) => (els[1]!.getBoundingClientRect().top - els[0]!.getBoundingClientRect().top) / 60);
+}
+
 /** <input type="time"> の値（HH:MM） */
 const timeValue = (minute: number) =>
   `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
@@ -129,9 +138,10 @@ test.describe("管理画面のタイムライン", () => {
       return undefined;
     });
     expect(dy, "左端の列の、画面に見えている所に空きが無い").toBeDefined();
+    const px = await pxPerMinute(adm);
     await adm.mouse.click(box!.x + 5, box!.y + dy!);
-    // 1 分 = 2px。押した時刻を 5 分刻みに切り捨てた時刻に作る
-    const minute = Math.floor((rangeStart + dy! / 2) / 5) * 5;
+    // 押した時刻を 5 分刻みに切り捨てた時刻に作る
+    const minute = Math.floor((rangeStart + dy! / px) / 5) * 5;
     const dialog = adm.locator("dialog[open]");
     await expect(dialog.getByRole("heading", { name: "項目を追加" })).toBeVisible();
     await expect(dialog.getByLabel("開始", { exact: true })).toHaveValue(timeValue(minute));
@@ -201,14 +211,15 @@ test.describe("管理画面のタイムライン", () => {
     const b = adminBlock(adm, moving);
     await expect(b).toBeVisible();
 
-    // 上下：60px 下へ（1 分 = 2px）で 30 分遅くなる
-    await drag(adm, b, { dy: 60 });
+    // 上下：30 分の高さだけ下へ動かすと 30 分遅くなる
+    const px = await pxPerMinute(adm);
+    await drag(adm, b, { dy: 30 * px });
     await expect.poll(async () => (await mustGetItem(moving)).startMinute).toBe(3 * 60 + 30);
     expect((await mustGetItem(moving)).durationMinutes).toBe(60);
 
-    // 下の端：40px 下へで 20 分長くなる
+    // 下の端：20 分の高さだけ下へで 20 分長くなる
     await expect(b).toHaveAccessibleName(/^3:30〜4:30 /);
-    await drag(adm, b.locator(".schedule-resize"), { dy: 40 });
+    await drag(adm, b.locator(".schedule-resize"), { dy: 20 * px });
     await expect.poll(async () => (await mustGetItem(moving)).durationMinutes).toBe(80);
     expect((await mustGetItem(moving)).startMinute).toBe(3 * 60 + 30);
 
@@ -332,13 +343,16 @@ test("P2 参加者のスケジュールは、横にスクロールでき、今�
   await createItem({ title: past, startMinute: 8 * 60 });
   await createItem({ title: current, startMinute: 20 * 60, durationMinutes: 60 });
   await createItem({ title: soon, startMinute: now + 1 });
-  // 30 分（48px）では詳細の 1 行が入らないので、詳細があることだけを出す
-  await createItem({ title: short, startMinute: 21 * 60, detail: "持ち物はスマホだけです。" });
+  // 15 分（下限の縮尺で 60px）では詳細の 1 行が入らないので、詳細があることだけを出す
+  await createItem({ title: short, startMinute: 21 * 60, durationMinutes: 15, detail: "持ち物はスマホだけです。" });
   await updateSettings(admin, { scheduleVisible: true });
   const a = await participant(browser, admin, "予定 見る");
   await a.page.clock.install({ time: todayAt(now, 45) });
+  // 縮尺は画面の高さで変わる（3 時間分が入る大きさ）。画面を低くして下限（1 分 = 4px）にそろえ、項目の高さを決まった値にする
+  await a.page.setViewportSize({ width: 390, height: 600 });
   await a.page.goto("/standings");
   await expect(block(a.page, current)).toBeVisible();
+  expect(await pxPerMinute(a.page)).toBe(4);
 
   // 列が収まらないので、横にスクロールできる（画面全体は横にはみ出さない）
   const board = a.page.locator(".schedule-board");
