@@ -1,4 +1,6 @@
 :root {
+  /* 設定（Setting）の項目の幅。フォーム・タイトルの行・イベントの終了のカードでそろえる */
+  --settings-width: 36rem;
   --bg: #faf7f2;
   --surface: #ffffff;
   --text: #1f2328;
@@ -1318,12 +1320,12 @@ button.more {
 }
 
 .settings-form {
-  max-width: 36rem;
+  max-width: var(--settings-width);
 }
 
 /* 設定のタイトルの行は、項目の幅にそろえる */
 .settings-bar {
-  max-width: 36rem;
+  max-width: var(--settings-width);
 }
 
 .settings-status {
@@ -3026,7 +3028,9 @@ table.import-table td.nowrap {
   text-align: center;
 }
 
+/* 押すとすぐ反映する操作なので保存のフォームの外に置くが、幅はフォームの中のカードにそろえる */
 .settings.event-end {
+  max-width: var(--settings-width);
   margin-top: 1rem;
 }
 
