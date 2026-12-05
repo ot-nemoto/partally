@@ -18,6 +18,7 @@ import {
   GAME_FORMATS,
   type GameFormat,
   type GameStatus,
+  isScheduleColor,
   type PhotoStatus,
   type Settings,
   TIE_BREAK_KEYS,
@@ -44,6 +45,7 @@ import {
   type PrizeRecord,
   type Repository,
   type RoundRecord,
+  type ScheduleItemChanges,
   type ScheduleItemRecord,
   type ScheduleLayoutChange,
   TokenNotAvailableError,
@@ -797,24 +799,29 @@ export class DynamoRepository implements Repository {
 
   async updateScheduleItem(
     itemId: string,
-    changes: Pick<ScheduleItemRecord, "title" | "detail" | "startMinute" | "durationMinutes" | "column" | "hidden">,
+    changes: ScheduleItemChanges,
     updatedAt: string,
   ) {
     // 列・見せるかは、省いたら今のまま
     const column = changes.column === undefined ? "" : ", #column = :column";
     const hidden = changes.hidden === undefined ? "" : ", #hidden = :hidden";
+    // 色は、省いたら今のまま、"" なら消す（標準に戻す）
+    const setColor = changes.color !== undefined && changes.color !== "";
+    const color = setColor ? ", #color = :color" : "";
+    const removeColor = changes.color === "" ? " REMOVE #color" : "";
     try {
       const { Attributes } = await this.client.send(
         new UpdateCommand({
           TableName: this.tableName,
           Key: keys.scheduleItem(itemId),
-          UpdateExpression: `SET #title = :title, #detail = :detail, startMinute = :start, durationMinutes = :duration, updatedAt = :updatedAt${column}${hidden}`,
+          UpdateExpression: `SET #title = :title, #detail = :detail, startMinute = :start, durationMinutes = :duration, updatedAt = :updatedAt${column}${hidden}${color}${removeColor}`,
           ConditionExpression: "attribute_exists(PK)",
           ExpressionAttributeNames: {
             "#title": "title",
             "#detail": "detail",
             ...(changes.column === undefined ? {} : { "#column": "column" }),
             ...(changes.hidden === undefined ? {} : { "#hidden": "hidden" }),
+            ...(changes.color === undefined ? {} : { "#color": "color" }),
           },
           ExpressionAttributeValues: {
             ":title": changes.title,
@@ -824,6 +831,7 @@ export class DynamoRepository implements Repository {
             ":updatedAt": updatedAt,
             ...(changes.column === undefined ? {} : { ":column": changes.column }),
             ...(changes.hidden === undefined ? {} : { ":hidden": changes.hidden }),
+            ...(setColor ? { ":color": changes.color } : {}),
           },
           ReturnValues: "ALL_NEW",
         }),
@@ -1545,6 +1553,7 @@ function toScheduleItemRecord(item: Record<string, unknown>): ScheduleItemRecord
     durationMinutes: Number(item.durationMinutes ?? 0),
     ...(item.column === undefined || item.column === null ? {} : { column: Number(item.column) }),
     ...(item.hidden === true ? { hidden: true } : {}),
+    ...(isScheduleColor(item.color) ? { color: item.color } : {}),
     createdAt: item.createdAt as string,
     updatedAt: item.updatedAt as string,
   };

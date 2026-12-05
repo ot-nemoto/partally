@@ -711,6 +711,35 @@ describe("DynamoRepository", () => {
       });
       expect((await repo.listScheduleItems())[0]).toHaveProperty("hidden", true);
     });
+
+    it("色は、送れば保存し、\"\" なら消し、省けば変えない。決まっていない色は読まない", async () => {
+      ddb.on(UpdateCommand).resolves({ Attributes: { itemId: "S1", title: "x", color: "blue" } });
+      const base = { title: "x", detail: "", startMinute: 0, durationMinutes: 5 };
+      expect((await repo.updateScheduleItem("S1", { ...base, color: "blue" }, "t")).color).toBe("blue");
+      await repo.updateScheduleItem("S1", { ...base, color: "" }, "t");
+      await repo.updateScheduleItem("S1", base, "t");
+      const [set, removed, kept] = ddb.commandCalls(UpdateCommand).map((c) => c.args[0].input);
+      expect(set).toMatchObject({
+        UpdateExpression: expect.stringMatching(/, #color = :color$/),
+        ExpressionAttributeNames: { "#color": "color" },
+        ExpressionAttributeValues: { ":color": "blue" },
+      });
+      expect(removed!.UpdateExpression).toMatch(/ REMOVE #color$/);
+      expect(removed!.ExpressionAttributeNames).toHaveProperty("#color", "color");
+      expect(removed!.ExpressionAttributeValues).not.toHaveProperty(":color");
+      expect(kept!.UpdateExpression).not.toContain("#color");
+      expect(kept!.ExpressionAttributeNames).not.toHaveProperty("#color");
+
+      ddb.on(QueryCommand).resolves({
+        Items: [
+          { PK: "SCHEDULE#S1", SK: "META", itemId: "S1", title: "a", color: "green", createdAt: "t", updatedAt: "t" },
+          { PK: "SCHEDULE#S2", SK: "META", itemId: "S2", title: "b", color: "pink", createdAt: "t", updatedAt: "t" },
+        ],
+      });
+      const [green, unknown] = await repo.listScheduleItems();
+      expect(green).toHaveProperty("color", "green");
+      expect(unknown).not.toHaveProperty("color");
+    });
   });
 
   describe("ゲーム", () => {

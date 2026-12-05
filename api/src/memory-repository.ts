@@ -19,6 +19,7 @@ import {
   type PrizeRecord,
   type Repository,
   type RoundRecord,
+  type ScheduleItemChanges,
   type ScheduleItemRecord,
   type ScheduleLayoutChange,
   TokenNotAvailableError,
@@ -334,12 +335,16 @@ export class MemoryRepository implements Repository {
 
   async updateScheduleItem(
     itemId: string,
-    changes: Pick<ScheduleItemRecord, "title" | "detail" | "startMinute" | "durationMinutes" | "column" | "hidden">,
+    changes: ScheduleItemChanges,
     updatedAt: string,
   ) {
     const item = this.scheduleItems.get(itemId);
     if (!item) throw new NotFoundError();
-    Object.assign(item, clone(changes), { updatedAt });
+    const { color, ...rest } = changes;
+    Object.assign(item, clone(rest), { updatedAt });
+    // 色は、省いたら今のまま、"" なら消す（標準に戻す）
+    if (color === "") delete item.color;
+    else if (color !== undefined) item.color = color;
     return clone(item);
   }
 

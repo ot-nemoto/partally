@@ -61,10 +61,12 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
     const body = await parseBody(c, scheduleItemRequestSchema);
     if (!body.ok) return body.response;
     const timestamp = now().toISOString();
-    // 列を省いたら左端の列に置く（重なれば、すぐ右に列を足して移す）
+    // 列を省いたら左端の列に置く（重なれば、すぐ右に列を足して移す）。色の "" は標準（色を持たない）
+    const { color, ...data } = body.data;
     const item: ScheduleItemRecord = {
       itemId: newId(),
-      ...body.data,
+      ...data,
+      ...(color ? { color } : {}),
       column: body.data.column ?? 0,
       createdAt: timestamp,
       updatedAt: timestamp,
@@ -107,7 +109,7 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
     const body = await parseBody(c, scheduleItemRequestSchema);
     if (!body.ok) return body.response;
     try {
-      // 列・見せるかを省いたら今のまま
+      // 列・見せるか・色を省いたら今のまま
       const item = await repo.updateScheduleItem(c.req.param("itemId"), body.data, now().toISOString());
       const { columns, placed } = await settleLayout({ placed: item });
       return c.json({ item: toScheduleItemDto(placed!, columns.get(item.itemId) ?? 0) });

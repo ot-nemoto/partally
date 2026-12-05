@@ -1,4 +1,4 @@
-import type { GAME_FORMATS, POINT_KEYS, TIE_BREAK_KEYS } from "./schemas.js";
+import type { GAME_FORMATS, POINT_KEYS, ScheduleColor, TIE_BREAK_KEYS } from "./schemas.js";
 
 export type UserStatus = "active" | "unbound";
 export type TokenStatus = "unbound" | "bound";
@@ -327,6 +327,8 @@ export interface ScheduleItemDto {
   column: number;
   /** 参加者に見せない（列ごとにそろう）。参加者に返す一覧には、見せない項目は入らない */
   hidden: boolean;
+  /** 項目の色。標準（テーマの色）なら無い */
+  color?: ScheduleColor;
 }
 
 /** スケジュール（開始時刻の早い順）とイベントの日付 */
