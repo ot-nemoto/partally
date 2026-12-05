@@ -281,6 +281,38 @@ test.describe("管理画面のタイムライン", () => {
     await expect.poll(async () => (await mustGetItem(colored)).color).toBeUndefined();
   });
 
+  test("P1 列の「×」で、確かめてからその列の項目をまとめて削除でき、右の列が詰まる", async ({ browser }) => {
+    // 消す列に 2 件（取り込んだ列のつもり）、その右の列に 1 件を置く
+    const first = title("E2E 消す列の 1");
+    const second = title("E2E 消す列の 2");
+    const right = title("E2E 右の列");
+    const a = await createItem({ title: first, startMinute: 5 * 60 });
+    await createItem({ title: second, startMinute: 6 * 60, column: a.column });
+    const r = await createItem({ title: right, startMinute: 5 * 60 });
+    expect(r.column).toBe(a.column + 1);
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/schedule");
+    await expect(adminBlock(adm, first)).toBeVisible();
+    const remove = adm.getByRole("button", { name: `列 ${a.column + 1} の項目をすべて削除`, exact: true });
+
+    // キャンセルすると消えない
+    await remove.click();
+    const confirm = adm.locator("dialog.confirm-dialog[open]");
+    await expect(confirm).toContainText(`列 ${a.column + 1} の項目（2 件）をすべて削除します。`);
+    await confirm.getByRole("button", { name: "キャンセル" }).click();
+    await expect(confirm).toHaveCount(0);
+    expect(await getItem(first)).toBeDefined();
+
+    // OK で、その列の項目だけが消え、右の列が 1 つ左へ詰まる
+    await remove.click();
+    await acceptConfirm(adm);
+    await expect(adminBlock(adm, first)).toHaveCount(0);
+    await expect(adminBlock(adm, second)).toHaveCount(0);
+    await expect(adminBlock(adm, right)).toBeVisible();
+    expect([await getItem(first), await getItem(second)]).toEqual([undefined, undefined]);
+    expect((await mustGetItem(right)).column).toBe(a.column);
+  });
+
   test("P1 列を見せない設定にすると、その列の項目は参加者に出ない", async ({ browser }) => {
     // 参加者の時刻は 2:17。見せない列にする項目が 2:12、見せる項目が 2:14 に始まる（どちらも「いま」）
     const now = 2 * 60 + 17;
