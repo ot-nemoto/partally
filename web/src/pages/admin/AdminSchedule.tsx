@@ -57,6 +57,8 @@ interface Drag {
   /** 時間軸（列を並べる所）の左端と幅 */
   gridLeft: number;
   gridWidth: number;
+  /** つかんだときの 1 分の高さ（px）。ドラッグの途中で縮尺が変わっても、動かした量を同じ時間に読む */
+  pxPerMinute: number;
   moved: boolean;
 }
 
@@ -178,7 +180,7 @@ export function AdminSchedule() {
    */
   function moved(item: ScheduleItemDto, d: Drag): ScheduleItemDto {
     if (d.itemId !== item.itemId || !d.moved) return item;
-    const delta = snap(d.dy / pxPerMinute);
+    const delta = snap(d.dy / d.pxPerMinute);
     if (d.mode === "move") {
       // 横は、指・ポインタがどの列の上にあるかで決める（列を超えて動かせる）
       // 動かしている間は右に空いた列を 1 つ見せ、そこに置くと新しい列になる
@@ -224,6 +226,7 @@ export function AdminSchedule() {
       x: e.clientX,
       gridLeft: grid?.left ?? 0,
       gridWidth: grid?.width || 1,
+      pxPerMinute,
       moved: false,
     });
   }

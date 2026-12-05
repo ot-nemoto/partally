@@ -19,7 +19,7 @@ const FIXED_BARS = ".tabbar, .admin-header, .title-bar";
 /**
  * スケジュールの時間軸の 1 分の高さ（px）。時間軸を見る場所に 3 時間分が入る大きさにする（下限あり）。
  * 見る場所は、viewport を渡せばその枠（管理画面のプレビューのスマホの枠）、渡さなければ画面から固定の行を除いた所。
- * 画面や枠の大きさが変わったら（向きを変えたとき、枠が開いたときなど）計算し直す。
+ * 画面の幅（向きを変えたときなど）、固定の行、枠の大きさが変わったら計算し直す。
  * 測る前（最初の描画、枠がまだ見えていない間）は undefined
  */
 export function useScheduleScale(viewport?: RefObject<HTMLElement | null>): number | undefined {
@@ -28,12 +28,15 @@ export function useScheduleScale(viewport?: RefObject<HTMLElement | null>): numb
   // （子の useLayoutEffect は、親の ref が付く前に動く）
   useLayoutEffect(() => {
     if (viewport) return;
-    return watchScale(() => window.innerHeight - fixedBarsHeight(), setScale);
+    // 固定の行は、文字の読み込み・言語の切り替え・折り返しで高さが変わるので、大きさが変わるたびにも測り直す
+    const bars = [...document.querySelectorAll<HTMLElement>(FIXED_BARS)];
+    return watchScale(() => window.innerHeight - fixedBarsHeight(), setScale, bars);
   }, [viewport]);
   useEffect(() => {
     if (!viewport) return;
     // 枠は、ダイアログが開くまで高さが 0 なので、枠の大きさが変わるたびにも測り直す
-    return watchScale(() => viewport.current?.clientHeight ?? 0, setScale, viewport.current);
+    const frame = viewport.current;
+    return watchScale(() => frame?.clientHeight ?? 0, setScale, frame ? [frame] : []);
   }, [viewport]);
   return scale;
 }
@@ -46,24 +49,28 @@ function fixedBarsHeight(): number {
 }
 
 /**
- * 見る場所の高さから縮尺を決め、画面（frame を渡せばその枠も）の大きさが変わるたびに決め直す。
+ * 見る場所の高さから縮尺を決め、画面の幅、または observed の要素の大きさが変わるたびに決め直す。
+ * 画面の高さだけが変わったとき（スマホでスクロールしてアドレスバーが出入りしたとき、キーボードが出たとき）は
+ * 決め直さない（スクロールの途中で時間軸の大きさが変わらないように）。
  * 高さが 0 以下（まだ見えていない）のときは決めない。戻り値で見張るのをやめる
  */
-function watchScale(
-  viewHeight: () => number,
-  setScale: (scale: number) => void,
-  frame?: HTMLElement | null,
-): () => void {
+function watchScale(viewHeight: () => number, setScale: (scale: number) => void, observed: Element[]): () => void {
   const measure = () => {
     const height = viewHeight();
     if (height > 0) setScale(schedulePxPerMinute(height));
   };
+  let width = window.innerWidth;
+  const onResize = () => {
+    if (window.innerWidth === width) return;
+    width = window.innerWidth;
+    measure();
+  };
   measure();
-  window.addEventListener("resize", measure);
-  const observer = frame ? new ResizeObserver(measure) : undefined;
-  if (frame) observer?.observe(frame);
+  window.addEventListener("resize", onResize);
+  const observer = new ResizeObserver(measure);
+  for (const el of observed) observer.observe(el);
   return () => {
-    window.removeEventListener("resize", measure);
-    observer?.disconnect();
+    window.removeEventListener("resize", onResize);
+    observer.disconnect();
   };
 }

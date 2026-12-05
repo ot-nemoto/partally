@@ -138,10 +138,12 @@ test.describe("管理画面のタイムライン", () => {
       return undefined;
     });
     expect(dy, "左端の列の、画面に見えている所に空きが無い").toBeDefined();
+    // 押した時刻を 5 分刻みに切り捨てた時刻に作る。縮尺は 1px の端数を持つので、5 分の境目の近くを押すと
+    // ブラウザによっては隣の時刻になる。見つけた所を含む 5 分の枠の真ん中を押す（項目は 5 分刻みに置くので、
+    // 空いた所を含む枠は真ん中も空いている）
     const px = await pxPerMinute(adm);
-    await adm.mouse.click(box!.x + 5, box!.y + dy!);
-    // 押した時刻を 5 分刻みに切り捨てた時刻に作る
     const minute = Math.floor((rangeStart + dy! / px) / 5) * 5;
+    await adm.mouse.click(box!.x + 5, box!.y + (minute - rangeStart + 2.5) * px);
     const dialog = adm.locator("dialog[open]");
     await expect(dialog.getByRole("heading", { name: "項目を追加" })).toBeVisible();
     await expect(dialog.getByLabel("開始", { exact: true })).toHaveValue(timeValue(minute));
