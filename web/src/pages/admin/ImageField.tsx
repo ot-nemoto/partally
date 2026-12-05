@@ -47,9 +47,25 @@ const VARIANTS = {
   },
 } as const;
 
+/** 画像として受け取るファイルか（HEIC は種類が空のことがあるので名前でも見る） */
+function isImageFile(file: File): boolean {
+  return file.type.startsWith("image/") || /\.hei[cf]$/i.test(file.name);
+}
+
+/** クリップボード・ドラッグの中の、最初の画像のファイル */
+function imageFileOf(data: DataTransfer | null): File | undefined {
+  if (!data) return undefined;
+  return Array.from(data.files).find(isImageFile);
+}
+
+/** 貼り付けのキー（Mac・iPhone・iPad は ⌘） */
+const PASTE_KEY = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘+V" : "Ctrl+V";
+
 /**
  * 画像を選ぶ・変える・外す（景品・ゲームで共通）。選んだ画像は端末で縮小・JPEG にしてから持つ
- * （アップロードは保存のとき。ImageUploads を使う）
+ * （アップロードは保存のとき。ImageUploads を使う）。
+ * ファイルを選ぶほかに、欄にフォーカスして貼り付け（Ctrl+V）、「貼り付け」ボタン（クリップボードを読む）、
+ * 画像ファイルのドラッグ＆ドロップでも入れられる（#330）。貼り付けは欄ごとに受けるので、ほかの欄には入らない
  */
 export function ImageField(props: {
   label: string;
@@ -66,11 +82,20 @@ export function ImageField(props: {
   const v = VARIANTS[props.variant ?? "game"];
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState<string>();
+  const [dragging, setDragging] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const t = useT();
 
+  const busy = processing || props.disabled;
+
   async function pick(file: File | undefined) {
     if (!file) return;
+    if (!isImageFile(file)) {
+      setError(
+        t("画像のファイルではありません。画像を選んでください。", "That isn’t an image file. Please choose an image."),
+      );
+      return;
+    }
     setProcessing(true);
     props.onProcessing?.(true);
     setError(undefined);
@@ -92,8 +117,81 @@ export function ImageField(props: {
     }
   }
 
+  /** 「貼り付け」ボタン：クリップボードの画像を読む。読めないブラウザ・許可されないときは、キーでの貼り付けを案内する */
+  async function pasteFromClipboard() {
+    setError(undefined);
+    const noImage = t(
+      "クリップボードに画像がありません。画像をコピーしてから貼り付けてください。",
+      "There’s no image on the clipboard. Copy an image first.",
+    );
+    const useKey = t(
+      `クリップボードを読めませんでした。この欄を押してから ${PASTE_KEY} で貼り付けてください。`,
+      `The clipboard couldn’t be read. Click this field and press ${PASTE_KEY} to paste.`,
+    );
+    if (!navigator.clipboard?.read) {
+      setError(useKey);
+      return;
+    }
+    let items: ClipboardItems;
+    try {
+      items = await navigator.clipboard.read();
+    } catch {
+      setError(useKey);
+      return;
+    }
+    for (const item of items) {
+      const type = item.types.find((type) => type.startsWith("image/"));
+      if (!type) continue;
+      const blob = await item.getType(type);
+      await pick(new File([blob], `pasted.${type.split("/")[1] ?? "png"}`, { type }));
+      return;
+    }
+    setError(noImage);
+  }
+
+  const classes = ["field", v.field, "image-drop-field", dragging ? "dragging" : ""].filter(Boolean).join(" ");
   return (
-    <div className={v.field ? `field ${v.field}` : "field"}>
+    // 欄を押す（フォーカスする）と貼り付け（Ctrl+V）を受け、ファイルを落とすと受け取る
+    // biome-ignore lint/a11y/useSemanticElements: fieldset は枠・余白の見た目が変わるので、div に名前を付けて欄のまとまりにする
+    <div
+      className={classes}
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: 貼り付けを受けるために、欄そのものにフォーカスできるようにする
+      tabIndex={0}
+      role="group"
+      aria-label={props.label}
+      onPaste={(e) => {
+        if (busy) return;
+        const file = imageFileOf(e.clipboardData);
+        e.preventDefault();
+        if (file) void pick(file);
+        else
+          setError(
+            t(
+              "クリップボードに画像がありません。画像をコピーしてから貼り付けてください。",
+              "There’s no image on the clipboard. Copy an image first.",
+            ),
+          );
+      }}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes("Files")) return;
+        // ファイルを落としても、ブラウザがそのファイルを開かないようにする
+        e.preventDefault();
+        e.dataTransfer.dropEffect = busy ? "none" : "copy";
+        if (!busy) setDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        setDragging(false);
+        if (busy) return;
+        const files = Array.from(e.dataTransfer.files);
+        if (files.length === 0) return;
+        void pick(files.find(isImageFile) ?? files[0]);
+      }}
+    >
       <span>{props.label}</span>
       <div className={v.body}>
         {image.url ? (
@@ -107,7 +205,7 @@ export function ImageField(props: {
           <button
             type="button"
             onClick={() => fileRef.current?.click()}
-            disabled={processing || props.disabled}
+            disabled={busy}
             aria-label={
               image.url
                 ? t(`${props.label}を変える`, `Change ${props.label}`)
@@ -119,6 +217,18 @@ export function ImageField(props: {
               : image.url
                 ? t("画像を変える", "Change image")
                 : t("画像を選ぶ", "Choose image")}
+          </button>
+          <button
+            type="button"
+            onClick={() => void pasteFromClipboard()}
+            disabled={busy}
+            aria-label={t(`${props.label}に貼り付け`, `Paste ${props.label}`)}
+            title={t(
+              `コピーした画像を入れます（この欄を押して ${PASTE_KEY} でも貼り付けられます）`,
+              `Paste a copied image (you can also click this field and press ${PASTE_KEY})`,
+            )}
+          >
+            {t("貼り付け", "Paste")}
           </button>
           <input
             ref={fileRef}
@@ -143,6 +253,14 @@ export function ImageField(props: {
           )}
         </div>
       </div>
+      {props.variant !== "choice" && (
+        <span className="muted small">
+          {t(
+            `コピーした画像は、この欄を押して ${PASTE_KEY} で貼り付けられます。画像ファイルをドラッグして落としても入れられます。`,
+            `Click this field and press ${PASTE_KEY} to paste a copied image, or drag and drop an image file here.`,
+          )}
+        </span>
+      )}
       {error && <span className="error small">{error}</span>}
     </div>
   );
