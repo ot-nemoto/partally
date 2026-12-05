@@ -21,6 +21,14 @@
   --series-8: #e34948;
   --series-9: #9a6b3f;
   --series-10: #0e9bb0;
+  /* スケジュールの項目に選べる色（標準はテーマの色 --accent）。枠と、薄く混ぜた背景に使う */
+  --schedule-orange: #ea580c;
+  --schedule-yellow: #ca8a04;
+  --schedule-green: #16a34a;
+  --schedule-cyan: #0891b2;
+  --schedule-blue: #2563eb;
+  --schedule-purple: #9333ea;
+  --schedule-gray: #6b7280;
   color-scheme: light dark;
 }
 
@@ -36,6 +44,13 @@
     --danger: #f87171;
     --error-bg: #3b1d1d;
     --notice-bg: #3a2f12;
+    --schedule-orange: #fb923c;
+    --schedule-yellow: #facc15;
+    --schedule-green: #4ade80;
+    --schedule-cyan: #22d3ee;
+    --schedule-blue: #60a5fa;
+    --schedule-purple: #c084fc;
+    --schedule-gray: #9ca3af;
     /* グラフの系列色（暗い背景向けに明るさをそろえた同じ 10 色） */
     --series-1: #3987e5;
     --series-2: #d95926;
@@ -2395,10 +2410,10 @@ table.import-table td.nowrap {
   margin: 0 2px;
   padding: 0.25rem 0.5rem;
   overflow: hidden;
-  border: 1px solid var(--accent);
+  border: 1px solid var(--schedule-item);
   border-left-width: 4px;
   border-radius: 0.375rem;
-  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  background: color-mix(in srgb, var(--schedule-item) 12%, var(--surface));
   color: var(--text);
   line-height: 1.3;
   text-align: left;
@@ -2408,6 +2423,40 @@ table.import-table td.nowrap {
   cursor: grab;
   touch-action: none;
   user-select: none;
+}
+
+/* 項目の色（編集画面で選ぶ。選ばなければテーマの色）。項目と、色の見本（編集画面・取り込みの一覧）に使う */
+.schedule-block,
+.schedule-swatch {
+  --schedule-item: var(--accent);
+}
+
+.schedule-color-orange {
+  --schedule-item: var(--schedule-orange);
+}
+
+.schedule-color-yellow {
+  --schedule-item: var(--schedule-yellow);
+}
+
+.schedule-color-green {
+  --schedule-item: var(--schedule-green);
+}
+
+.schedule-color-cyan {
+  --schedule-item: var(--schedule-cyan);
+}
+
+.schedule-color-blue {
+  --schedule-item: var(--schedule-blue);
+}
+
+.schedule-color-purple {
+  --schedule-item: var(--schedule-purple);
+}
+
+.schedule-color-gray {
+  --schedule-item: var(--schedule-gray);
 }
 
 .schedule-block.dragging {
@@ -2554,6 +2603,39 @@ table.import-table td.nowrap {
   font-weight: 600;
 }
 
+/* 項目の色の見本 */
+.schedule-swatch {
+  display: inline-block;
+  flex: none;
+  width: 0.75rem;
+  height: 0.75rem;
+  border: 1px solid var(--schedule-item);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--schedule-item) 40%, var(--surface));
+  vertical-align: -0.1em;
+}
+
+/* 編集画面の色の選択。見本を大きくして並べ、選んだ色に輪を付ける */
+.schedule-durations.schedule-colors button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  min-width: 0;
+  padding: 0;
+}
+
+.schedule-colors .schedule-swatch {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.schedule-durations.schedule-colors button.on {
+  border-color: var(--text);
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--text);
+}
+
 .schedule-duration-custom {
   display: flex;
   align-items: center;
@@ -2653,8 +2735,8 @@ table.import-table td.nowrap {
 }
 
 .schedule-board .schedule-block.now {
-  background: color-mix(in srgb, var(--accent) 24%, var(--surface));
-  box-shadow: inset 0 0 0 1px var(--accent);
+  background: color-mix(in srgb, var(--schedule-item) 24%, var(--surface));
+  box-shadow: inset 0 0 0 1px var(--schedule-item);
 }
 
 /* 今の時刻の線 */

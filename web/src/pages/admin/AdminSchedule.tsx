@@ -4,9 +4,11 @@ import {
   formatMinute,
   formatScheduleRange,
   placedScheduleHidden,
+  SCHEDULE_COLORS,
   SCHEDULE_DETAIL_MAX_LENGTH,
   SCHEDULE_MIN_DURATION,
   SCHEDULE_TITLE_MAX_LENGTH,
+  type ScheduleColor,
   type ScheduleColumnRequest,
   type ScheduleItemDto,
   type ScheduleItemRequest,
@@ -19,7 +21,7 @@ import { api, errorMessage } from "../../api";
 import { confirmDialog } from "../../components/ConfirmDialog";
 import { Modal } from "../../components/Modal";
 import { PageTitle } from "../../components/PageTitle";
-import { ScheduleBlockDetail } from "../../components/ScheduleTimeline";
+import { SCHEDULE_COLOR_LABELS, ScheduleBlockDetail, scheduleColorClass } from "../../components/ScheduleTimeline";
 import { useFreshList } from "../../hooks/useFreshList";
 import { useOnReload } from "../../hooks/useReload";
 import { MIN_PX_PER_MINUTE, useScheduleScale } from "../../hooks/useScheduleScale";
@@ -392,7 +394,7 @@ export function AdminSchedule() {
                   <button
                     type="button"
                     key={item.itemId}
-                    className={`schedule-block${shown.hidden ? " hidden-item" : ""}${drag?.itemId === item.itemId && drag.moved ? " dragging" : ""}${height < 24 ? " tiny" : height < 44 ? " short" : ""}`}
+                    className={`schedule-block${scheduleColorClass(shown.color)}${shown.hidden ? " hidden-item" : ""}${drag?.itemId === item.itemId && drag.moved ? " dragging" : ""}${height < 24 ? " tiny" : height < 44 ? " short" : ""}`}
                     style={{
                       top: (shown.startMinute - rangeStart) * pxPerMinute,
                       height,
@@ -472,6 +474,8 @@ function ScheduleItemDialog(props: {
   const [detail, setDetail] = useState(item?.detail ?? "");
   const [startMinute, setStartMinute] = useState(props.editing.startMinute);
   const [durationMinutes, setDurationMinutes] = useState(props.editing.durationMinutes);
+  /** "" は標準（テーマの色） */
+  const [color, setColor] = useState<ScheduleColor | "">(item?.color ?? "");
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
 
@@ -492,7 +496,15 @@ function ScheduleItemDialog(props: {
     setSaving(true);
     setError(undefined);
     // 新しく作るときは押した所の列に置く。直すときは列を送らない（今の列のまま）
-    const body: ScheduleItemRequest = { title, detail, startMinute, durationMinutes, column: props.editing.column };
+    // 色は "" を送ると標準に戻る
+    const body: ScheduleItemRequest = {
+      title,
+      detail,
+      startMinute,
+      durationMinutes,
+      column: props.editing.column,
+      color,
+    };
     try {
       const res = item
         ? await api<ScheduleItemResponse>("PUT", `/admin/schedule/${item.itemId}`, body)
@@ -587,6 +599,22 @@ function ScheduleItemDialog(props: {
             />
             {t("分", "min")}
           </label>
+        </fieldset>
+        <fieldset className="schedule-durations schedule-colors">
+          <legend>{t("色", "Color")}</legend>
+          {(["", ...SCHEDULE_COLORS] as const).map((c) => (
+            <button
+              key={c || "default"}
+              type="button"
+              className={color === c ? "on" : undefined}
+              aria-pressed={color === c}
+              aria-label={c ? t(...SCHEDULE_COLOR_LABELS[c]) : t("標準", "Default")}
+              title={c ? t(...SCHEDULE_COLOR_LABELS[c]) : t("標準", "Default")}
+              onClick={() => setColor(c)}
+            >
+              <span className={`schedule-swatch${scheduleColorClass(c)}`} aria-hidden="true" />
+            </button>
+          ))}
         </fieldset>
         <label className="field">
           <span>{t("詳細（任意）", "Details (optional)")}</span>
