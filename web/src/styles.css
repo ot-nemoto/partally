@@ -1613,6 +1613,23 @@ textarea {
   gap: 0.5rem;
 }
 
+/* 画像の欄（ゲーム・景品）。押すと貼り付けを受け、ファイルを重ねている間は枠を出す（#330） */
+.image-drop-field {
+  border-radius: 0.5rem;
+  outline: 2px dashed transparent;
+  outline-offset: 4px;
+}
+
+.image-drop-field:focus-visible,
+.image-drop-field:focus {
+  outline-color: var(--border);
+}
+
+.image-drop-field.dragging {
+  outline-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
 /* 一覧に出す状態の切り替え（複数選べる）。タイトルの行に置き、押されているものを強調する */
 .status-filter {
   display: flex;
