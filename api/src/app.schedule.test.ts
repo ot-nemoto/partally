@@ -293,6 +293,31 @@ describe("API", () => {
       expect((await user("PUT", "/api/admin/schedule/columns/0", { hidden: true })).status).toBe(401);
     });
 
+    it("列の項目をまとめて削除でき、右の列が詰まる。ほかの列の項目は残る。項目の無い列は 404", async () => {
+      const admin = await t.adminClient();
+      const post = (title: string, startMinute: number, column: number) =>
+        admin("POST", "/api/admin/schedule", { title, detail: "", startMinute, durationMinutes: 30, column });
+      // 列 0：A、列 1：B・C（取り込んだ列のつもり）、列 2：D
+      await post("A", 0, 0);
+      await post("B", 0, 1);
+      await post("C", 60, 1);
+      await post("D", 0, 2);
+      const res = await admin("DELETE", "/api/admin/schedule/columns/1");
+      expect(res.status).toBe(200);
+      const columnsOf = (items: any[]) => Object.fromEntries(items.map((i) => [i.title, i.column]));
+      expect(columnsOf(res.body.items)).toEqual({ A: 0, D: 1 });
+      expect(res.body.date).toBe("");
+      expect(columnsOf((await admin("GET", "/api/admin/schedule")).body.items)).toEqual({ A: 0, D: 1 });
+
+      expect((await admin("DELETE", "/api/admin/schedule/columns/2")).status).toBe(404);
+      expect((await admin("DELETE", "/api/admin/schedule/columns/x")).status).toBe(404);
+      expect((await admin("DELETE", "/api/admin/schedule/columns/50")).status).toBe(404);
+      const user = createClient(t.app);
+      await user("POST", "/api/auth/register", { token: await t.issueToken(), name: "参加者", pin: "1234" });
+      expect((await user("DELETE", "/api/admin/schedule/columns/0")).status).toBe(401);
+      expect(columnsOf((await admin("GET", "/api/admin/schedule")).body.items)).toEqual({ A: 0, D: 1 });
+    });
+
     it("参加者には見せる設定のときだけ、日付と一緒に返す", async () => {
       const admin = await t.adminClient();
       await admin("POST", "/api/admin/schedule", { title: "開場", detail: "", startMinute: 1080, durationMinutes: 15 });

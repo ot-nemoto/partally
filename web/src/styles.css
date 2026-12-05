@@ -2832,6 +2832,35 @@ table.import-table td.nowrap {
   color: var(--muted);
 }
 
+/* 列の見せる／見せないと、列の項目の削除を横に並べる */
+.schedule-column-head {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+}
+
+.schedule-column-head .schedule-column-toggle {
+  flex: 1;
+}
+
+.schedule-column-delete {
+  flex: none;
+  width: 1.5rem;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--danger);
+  font-size: 0.8rem;
+  line-height: 1;
+}
+
+.schedule-column-delete:hover:not(:disabled) {
+  border-color: var(--danger);
+}
+
 /* 見せない列は斜線、項目は点線で薄く */
 .schedule-column-shade {
   position: absolute;

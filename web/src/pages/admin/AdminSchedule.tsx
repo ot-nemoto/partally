@@ -167,6 +167,29 @@ export function AdminSchedule() {
     }
   }
 
+  /** 列の項目をまとめて削除する（間違って取り込んだ列を消すときなど）。確かめてから消し、サーバの内容にする */
+  async function deleteColumn(column: number) {
+    const targets = (items ?? []).filter((i) => i.column === column);
+    if (targets.length === 0) return;
+    if (
+      !(await confirmDialog(
+        tr(
+          `列 ${column + 1} の項目（${targets.length} 件）をすべて削除します。よろしいですか？`,
+          `Delete all ${targets.length === 1 ? "1 item" : `${targets.length} items`} in column ${column + 1}?`,
+        ),
+      ))
+    )
+      return;
+    try {
+      const res = await api<ScheduleResponse>("DELETE", `/admin/schedule/columns/${column}`);
+      for (const i of targets) removed(i.itemId);
+      setItems(merge(res.items));
+    } catch (e) {
+      alert(errorMessage(e));
+      await load();
+    }
+  }
+
   const list = items ?? [];
   // 見せる時間帯は、項目の前後に 1 時間の余白を取り、時間の区切りにそろえる
   const first = list.length ? Math.min(...list.map((i) => i.startMinute)) : DEFAULT_RANGE.start;
@@ -313,8 +336,8 @@ export function AdminSchedule() {
       </PageTitle>
       <p className="muted small">
         {t(
-          "空いている所を押すと、その時刻・列に項目を作ります。項目を上下にドラッグすると開始時刻、左右にドラッグすると列、下の端をドラッグすると長さが変わります（5 分刻み。10 分以下の項目の長さは編集で変えます）。同じ列で時間が重なると、すぐ右に列を足して移し、何もない列は消えます。項目を押すと編集できます。列の上のボタンで、列ごとに参加者に見せるかを切り替えられます（見せない列は斜線。項目は置いた列に合わせます）。スケジュール全体を参加者に見せるかは Setting で決めます。",
-          "Click an empty spot to add an item at that time and column. Drag an item up/down to change its start time, left/right to change its column, and its bottom edge to change its length (in 5-minute steps; change items of 10 minutes or less in the editor). When items overlap in a column, the item moves to a new column right next to it, and empty columns disappear. Click an item to edit it. Use the buttons above the columns to show or hide each column for participants (hidden columns are striped; an item follows the column it’s placed in). Whether participants see the schedule at all is set in Setting.",
+          "空いている所を押すと、その時刻・列に項目を作ります。項目を上下にドラッグすると開始時刻、左右にドラッグすると列、下の端をドラッグすると長さが変わります（5 分刻み。10 分以下の項目の長さは編集で変えます）。同じ列で時間が重なると、すぐ右に列を足して移し、何もない列は消えます。項目を押すと編集できます。列の上のボタンで、列ごとに参加者に見せるかを切り替えられます（見せない列は斜線。項目は置いた列に合わせます）。横の「×」で、その列の項目をまとめて削除できます（間違って取り込んだ列を消すときなど）。スケジュール全体を参加者に見せるかは Setting で決めます。",
+          "Click an empty spot to add an item at that time and column. Drag an item up/down to change its start time, left/right to change its column, and its bottom edge to change its length (in 5-minute steps; change items of 10 minutes or less in the editor). When items overlap in a column, the item moves to a new column right next to it, and empty columns disappear. Click an item to edit it. Use the buttons above the columns to show or hide each column for participants (hidden columns are striped; an item follows the column it’s placed in). The “×” next to it deletes all items in that column (for example, a column imported by mistake). Whether participants see the schedule at all is set in Setting.",
         )}
       </p>
       {error && <p className="error">{error}</p>}
@@ -336,23 +359,34 @@ export function AdminSchedule() {
                   // biome-ignore lint/suspicious/noArrayIndexKey: 列の番号そのもの
                   <span key={c} />
                 ) : (
-                  <button
-                    // biome-ignore lint/suspicious/noArrayIndexKey: 列の番号そのもの
-                    key={c}
-                    type="button"
-                    className={`schedule-column-toggle${hidden ? " off" : ""}`}
-                    aria-pressed={!hidden}
-                    aria-label={t(`列 ${c + 1} を参加者に見せる`, `Show column ${c + 1} to participants`)}
-                    title={
-                      hidden
-                        ? t("参加者に見せていません（押すと見せる）", "Hidden from participants (click to show)")
-                        : t("参加者に見せています（押すと見せない）", "Shown to participants (click to hide)")
-                    }
-                    disabled={drag?.moved}
-                    onClick={() => void toggleColumn(c, !hidden)}
-                  >
-                    {hidden ? t("見せない", "Hidden") : t("見せる", "Shown")}
-                  </button>
+                  // biome-ignore lint/suspicious/noArrayIndexKey: 列の番号そのもの
+                  <div key={c} className="schedule-column-head">
+                    <button
+                      type="button"
+                      className={`schedule-column-toggle${hidden ? " off" : ""}`}
+                      aria-pressed={!hidden}
+                      aria-label={t(`列 ${c + 1} を参加者に見せる`, `Show column ${c + 1} to participants`)}
+                      title={
+                        hidden
+                          ? t("参加者に見せていません（押すと見せる）", "Hidden from participants (click to show)")
+                          : t("参加者に見せています（押すと見せない）", "Shown to participants (click to hide)")
+                      }
+                      disabled={drag?.moved}
+                      onClick={() => void toggleColumn(c, !hidden)}
+                    >
+                      {hidden ? t("見せない", "Hidden") : t("見せる", "Shown")}
+                    </button>
+                    <button
+                      type="button"
+                      className="schedule-column-delete"
+                      aria-label={t(`列 ${c + 1} の項目をすべて削除`, `Delete all items in column ${c + 1}`)}
+                      title={t("この列の項目をすべて削除", "Delete all items in this column")}
+                      disabled={drag?.moved}
+                      onClick={() => void deleteColumn(c)}
+                    >
+                      ×
+                    </button>
+                  </div>
                 ),
               )}
             </div>

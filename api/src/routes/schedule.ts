@@ -22,9 +22,10 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
    * 一覧の索引は結果整合で、直前に書いた項目がまだ出ないことがあるので、書いた項目は手で入れ替え、消した項目は除く。
    * 決めた列（項目ごと）と、見せるかを決め直した placed を返す
    */
-  async function settleLayout(change: { placed?: ScheduleItemRecord; removedId?: string }) {
+  async function settleLayout(change: { placed?: ScheduleItemRecord; removedIds?: string[] }) {
     const listed = await repo.listScheduleItems();
-    const others = listed.filter((i) => i.itemId !== change.placed?.itemId && i.itemId !== change.removedId);
+    const removed = new Set(change.removedIds);
+    const others = listed.filter((i) => i.itemId !== change.placed?.itemId && !removed.has(i.itemId));
     const items = change.placed ? [...others, change.placed] : others;
     const columns = arrangeScheduleColumns(items, change.placed?.itemId);
     const hidden = change.placed && placedScheduleHidden(items, change.placed.itemId);
@@ -40,7 +41,7 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
       });
     }
     if (changes.length > 0) await repo.setScheduleLayout(changes);
-    return { columns, placed: change.placed && { ...change.placed, hidden } };
+    return { items, columns, placed: change.placed && { ...change.placed, hidden } };
   }
 
   // 参加者に見せるスケジュール。見せない設定のときは無いものとして扱う
@@ -105,6 +106,27 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
     return c.json({ items: sortSchedule(items), date: settings.scheduleDate });
   });
 
+  // 列の項目をまとめて削除する（間違って取り込んだ列を消すときなど）。列は今の並びでの番号。
+  // 何もなくなった列を詰め、スケジュール全体を返す（列を見せるかの切り替えと同じ形）。項目の無い列は 404
+  app.delete("/admin/schedule/columns/:column", async (c) => {
+    const column = Number(c.req.param("column"));
+    if (!Number.isInteger(column) || column < 0 || column >= SCHEDULE_COLUMNS_MAX) return fail(c, 404, "not_found");
+    const [listed, settings] = await Promise.all([repo.listScheduleItems(), repo.getSettings()]);
+    const columns = arrangeScheduleColumns(listed);
+    const targets = listed.filter((i) => columns.get(i.itemId) === column);
+    if (targets.length === 0) return fail(c, 404, "not_found");
+    for (const item of targets) {
+      try {
+        await repo.deleteScheduleItem(item.itemId);
+      } catch (e) {
+        // ほかの画面で先に消された項目は、消えているとみなす
+        if (!(e instanceof NotFoundError)) throw e;
+      }
+    }
+    const { items } = await settleLayout({ removedIds: targets.map((i) => i.itemId) });
+    return c.json({ items: sortSchedule(items), date: settings.scheduleDate });
+  });
+
   app.put("/admin/schedule/:itemId", async (c) => {
     const body = await parseBody(c, scheduleItemRequestSchema);
     if (!body.ok) return body.response;
@@ -128,7 +150,7 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
       throw e;
     }
     // 何もなくなった列を詰める
-    await settleLayout({ removedId: itemId });
+    await settleLayout({ removedIds: [itemId] });
     return c.json({});
   });
 }
