@@ -167,7 +167,10 @@ export function AdminSchedule() {
     }
   }
 
-  /** 列の項目をまとめて削除する（間違って取り込んだ列を消すときなど）。確かめてから消し、サーバの内容にする */
+  /**
+   * 列の項目をまとめて削除する（間違って取り込んだ列を消すときなど）。確かめてから消し、サーバの内容にする。
+   * サーバへは確認で件数を見せた項目を送り、その項目だけを消してもらう（サーバの一覧は保存の直後に遅れて、列の中身が画面とずれることがあるため）
+   */
   async function deleteColumn(column: number) {
     const targets = (items ?? []).filter((i) => i.column === column);
     if (targets.length === 0) return;
@@ -181,7 +184,9 @@ export function AdminSchedule() {
     )
       return;
     try {
-      const res = await api<ScheduleResponse>("DELETE", `/admin/schedule/columns/${column}`);
+      const res = await api<ScheduleResponse>("DELETE", `/admin/schedule/columns/${column}`, {
+        itemIds: targets.map((i) => i.itemId),
+      });
       for (const i of targets) removed(i.itemId);
       setItems(merge(res.items));
     } catch (e) {

@@ -257,6 +257,19 @@ export const scheduleColumnRequestSchema = z.object({ hidden: z.boolean() });
 
 export type ScheduleColumnRequest = z.infer<typeof scheduleColumnRequestSchema>;
 
+/** 一度に消せるスケジュールの項目の数（列の削除で送る項目の数の上限） */
+export const SCHEDULE_COLUMN_DELETE_MAX = 1000;
+
+/**
+ * スケジュールの列の項目をまとめて削除する。消すのは、画面が確認で見せた項目（itemIds）だけ。
+ * サーバの一覧は保存の直後に遅れることがあり、列を決め直すと確認した項目とずれるため
+ */
+export const scheduleColumnDeleteRequestSchema = z.object({
+  itemIds: z.array(z.string().min(1).max(100)).min(1).max(SCHEDULE_COLUMN_DELETE_MAX),
+});
+
+export type ScheduleColumnDeleteRequest = z.infer<typeof scheduleColumnDeleteRequestSchema>;
+
 export const GAME_NAME_MAX_LENGTH = 50;
 export const GAME_DESCRIPTION_MAX_LENGTH = 500;
 export const GAME_SLOT_NAME_MAX_LENGTH = 30;

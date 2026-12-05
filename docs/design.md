@@ -529,7 +529,7 @@ sequenceDiagram
 | PUT | `/api/admin/schedule/{itemId}` | 項目を直す（作るときと同じ形。タイムラインのドラッグでも使う。`column`・`hidden`・`color` を省くと今のまま。`color` を `""` にすると標準に戻す（属性を消す））。重なり・空いた列・見せるかの扱いは作るときと同じ |
 | PUT | `/api/admin/schedule/columns/{column}` | 列を参加者に見せるか `{hidden}`。今の並びでその列にある項目をまとめて切り替え（列を持たない項目は、ほかの列も含めて今の列を保存する）、スケジュール全体を返す（`GET` と同じ形）。項目の無い列は 404 |
 | DELETE | `/api/admin/schedule/{itemId}` | 項目を削除（何もなくなった列は詰める） |
-| DELETE | `/api/admin/schedule/columns/{column}` | 今の並びでその列にある項目をまとめて削除し、何もなくなった列を詰めて、スケジュール全体を返す（`GET` と同じ形）。項目の無い列・範囲外（0〜49 以外）は 404 |
+| DELETE | `/api/admin/schedule/columns/{column}` | 列の項目をまとめて削除 `{itemIds}`（画面が確認で件数を見せた、その列の項目。1〜1000 件）。消すのは送った項目だけで、サーバでは列から選び直さない（一覧の索引は結果整合で、保存の直後は列の中身が画面とずれるため）。何もなくなった列を詰めて、スケジュール全体を返す（`GET` と同じ形）。送った項目がどれも無い・列が範囲外（0〜49 以外）は 404 |
 | GET | `/api/admin/event` | イベントの終了の状態 `{endedAt?}` |
 | POST | `/api/admin/event/end` | イベントを終了する（今の時刻と、全員の写真・お気に入りの数を残す）。既に終了しているか、開催中のゲーム・ラウンドがあれば 409 |
 | POST | `/api/admin/event/reopen` | イベントの終了を取り消す（終了した後の分も数える）。`homeRankVisible`・`homePrizeVisible` をオフに戻す |

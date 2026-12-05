@@ -2,6 +2,7 @@ import {
   arrangeScheduleColumns,
   placedScheduleHidden,
   SCHEDULE_COLUMNS_MAX,
+  scheduleColumnDeleteRequestSchema,
   scheduleColumnRequestSchema,
   scheduleItemRequestSchema,
   visibleSchedule,
@@ -106,24 +107,27 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
     return c.json({ items: sortSchedule(items), date: settings.scheduleDate });
   });
 
-  // 列の項目をまとめて削除する（間違って取り込んだ列を消すときなど）。列は今の並びでの番号。
-  // 何もなくなった列を詰め、スケジュール全体を返す（列を見せるかの切り替えと同じ形）。項目の無い列は 404
+  // 列の項目をまとめて削除する（間違って取り込んだ列を消すときなど）。消すのは、画面が確認で件数を見せた項目（itemIds）だけ。
+  // 一覧の索引は結果整合で、保存の直後は列を決め直すと画面とずれる（確認していない項目を消してしまう）ので、サーバでは列から選び直さない。
+  // 何もなくなった列を詰め、スケジュール全体を返す（列を見せるかの切り替えと同じ形）。送った項目がどれも無ければ 404
   app.delete("/admin/schedule/columns/:column", async (c) => {
     const column = Number(c.req.param("column"));
     if (!Number.isInteger(column) || column < 0 || column >= SCHEDULE_COLUMNS_MAX) return fail(c, 404, "not_found");
-    const [listed, settings] = await Promise.all([repo.listScheduleItems(), repo.getSettings()]);
-    const columns = arrangeScheduleColumns(listed);
-    const targets = listed.filter((i) => columns.get(i.itemId) === column);
-    if (targets.length === 0) return fail(c, 404, "not_found");
-    for (const item of targets) {
+    const body = await parseBody(c, scheduleColumnDeleteRequestSchema);
+    if (!body.ok) return body.response;
+    const itemIds = [...new Set(body.data.itemIds)];
+    let deleted = 0;
+    for (const itemId of itemIds) {
       try {
-        await repo.deleteScheduleItem(item.itemId);
+        await repo.deleteScheduleItem(itemId);
+        deleted++;
       } catch (e) {
         // ほかの画面で先に消された項目は、消えているとみなす
         if (!(e instanceof NotFoundError)) throw e;
       }
     }
-    const { items } = await settleLayout({ removedIds: targets.map((i) => i.itemId) });
+    if (deleted === 0) return fail(c, 404, "not_found");
+    const [{ items }, settings] = await Promise.all([settleLayout({ removedIds: itemIds }), repo.getSettings()]);
     return c.json({ items: sortSchedule(items), date: settings.scheduleDate });
   });
 
