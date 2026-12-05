@@ -2553,7 +2553,7 @@ table.import-table td.nowrap {
   width: 24px;
   height: 3px;
   border-radius: 2px;
-  background: var(--accent);
+  background: var(--schedule-item);
   opacity: 0.5;
   content: "";
   transform: translateX(-50%);

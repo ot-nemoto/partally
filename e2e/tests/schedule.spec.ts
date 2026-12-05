@@ -49,6 +49,7 @@ type Item = {
   durationMinutes: number;
   column: number;
   hidden: boolean;
+  color?: string;
 };
 
 /** 消す項目として覚えた、実行ごとに変わるタイトル */
@@ -236,6 +237,48 @@ test.describe("管理画面のタイムライン", () => {
     await expect.poll(async () => (await mustGetItem(moving)).column).toBe((await mustGetItem(anchor)).column);
     const moved = await mustGetItem(moving);
     expect([moved.startMinute, moved.durationMinutes]).toEqual([3 * 60 + 30, 80]);
+  });
+
+  test("P1 編集で色を選ぶと、管理画面と参加者の画面でその色になり、ドラッグしても変わらず、標準に戻せる", async ({
+    browser,
+  }) => {
+    const colored = title("E2E 色");
+    await createItem({ title: colored, startMinute: 4 * 60, durationMinutes: 30 });
+    await updateSettings(admin, { scheduleVisible: true });
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/schedule");
+    const b = adminBlock(adm, colored);
+    await expect(b).not.toHaveClass(/schedule-color-/);
+
+    // 編集で「緑」を選んで保存する（今の色は「標準」）
+    await b.click();
+    const dialog = adm.locator("dialog[open]");
+    await expect(dialog.getByRole("button", { name: "標準", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await dialog.getByRole("button", { name: "緑", exact: true }).click();
+    await expect(dialog.getByRole("button", { name: "緑", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await dialog.getByRole("button", { name: "保存" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(b).toHaveClass(/schedule-color-green/);
+    await expect.poll(async () => (await mustGetItem(colored)).color).toBe("green");
+
+    // ドラッグで動かしても色は変わらない
+    await drag(adm, b, { dy: 30 * (await pxPerMinute(adm)) });
+    await expect.poll(async () => (await mustGetItem(colored)).startMinute).toBe(4 * 60 + 30);
+    expect((await mustGetItem(colored)).color).toBe("green");
+    await expect(b).toHaveClass(/schedule-color-green/);
+
+    // 参加者の画面でも同じ色
+    const a = await participant(browser, admin, "色 見る");
+    await a.page.goto("/standings");
+    await expect(block(a.page, colored)).toHaveClass(/schedule-color-green/);
+
+    // 標準に戻す
+    await b.click();
+    await dialog.getByRole("button", { name: "標準", exact: true }).click();
+    await dialog.getByRole("button", { name: "保存" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(b).not.toHaveClass(/schedule-color-/);
+    await expect.poll(async () => (await mustGetItem(colored)).color).toBeUndefined();
   });
 
   test("P1 列を見せない設定にすると、その列の項目は参加者に出ず、「つぎ」は見せる項目だけで決まる", async ({
