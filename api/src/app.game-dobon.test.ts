@@ -72,10 +72,22 @@ describe("API", () => {
         gameAwards: [{ gameName: game.name, slotName: "ドボン", points: 0 }],
       });
       expect((await me(c.request)).user).toMatchObject({ gamePoints: 5 });
+      // 終了より後に届いた答えは、点数にも回答数にも数えない
+      const late = await participant("遅刻");
+      await t.repo.putGameAnswer({
+        gameId: game.gameId,
+        userId: late.userId,
+        choiceIds: [h10, h5],
+        answeredAt: new Date(Date.parse(confirmed.body.game.confirmedAt) + 1).toISOString(),
+      });
+      expect((await me(late.request)).user).toMatchObject({ gamePoints: 0, gameAwards: [] });
+      const listed = (await admin("GET", "/api/admin/games")).body.games.find((g: any) => g.gameId === game.gameId);
+      expect(listed.answerCount).toBe(3);
+      expect(listed.choices.map((ch: any) => ch.answerCount)).toEqual([2, 2, 1, 0]);
 
       // 幹事の回答の一覧に、選んだ選択肢が出る
       const answers = (await admin("GET", `/api/admin/games/${game.gameId}/answers`)).body.answers;
-      expect(answers.map((x: any) => x.choiceIds)).toEqual([[h10, h5], [h10, m1], [h5]]);
+      expect(answers.map((x: any) => x.choiceIds)).toEqual([[h10, h5], [h10, m1], [h5], [h10, h5]]);
 
       // 参加者のゲームの結果：当たり・自分の選んだもの・結果（見せる設定にする）
       const { settings } = (await admin("GET", "/api/admin/settings")).body;
