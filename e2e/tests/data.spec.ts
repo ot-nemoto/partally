@@ -461,6 +461,9 @@ test("P2 取り込みが途中で止まると、どこで止まったかと理�
   );
   await dialog.getByRole("button", { name: "閉じる" }).click();
   await expect(dialog).toHaveCount(0);
+  // 閉じた後も、取り込めたようには見せない
+  await expect(adm.getByText("取り込みは途中で止まりました。取り込めたものだけ入っています。")).toBeVisible();
+  await expect(adm.getByText("取り込みました。", { exact: true })).toHaveCount(0);
   expect(await prizesNamed(first)).toHaveLength(1);
   expect(await prizesNamed(second)).toEqual([]);
 });
