@@ -80,6 +80,7 @@ export function toScheduleItemDto(item: ScheduleItemRecord, column: number): Sch
     column,
     hidden: item.hidden === true,
     ...(item.color ? { color: item.color } : {}),
+    ...(item.columnName ? { columnName: item.columnName } : {}),
   };
 }
 

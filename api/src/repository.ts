@@ -84,6 +84,8 @@ export interface ScheduleItemRecord {
   hidden?: boolean;
   /** 項目の色。無ければ標準（テーマの色） */
   color?: ScheduleColor;
+  /** 置いた列の名前（列ごとに付け、同じ列の項目はそろえる）。無ければ名前なし */
+  columnName?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -92,12 +94,18 @@ export interface ScheduleItemRecord {
 export type ScheduleItemChanges = Pick<
   ScheduleItemRecord,
   "title" | "detail" | "startMinute" | "durationMinutes" | "column" | "hidden"
-> & { color?: ScheduleColor | "" };
+> & {
+  color?: ScheduleColor | "";
+  /** 省いたら今のまま、"" なら消す */
+  columnName?: string;
+};
 
 export interface ScheduleLayoutChange {
   itemId: string;
   column?: number;
   hidden?: boolean;
+  /** 列の名前。"" なら消す */
+  columnName?: string;
 }
 
 export interface GameSlot {

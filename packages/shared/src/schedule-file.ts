@@ -25,6 +25,8 @@ export interface ScheduleFileItem {
   hidden?: boolean;
   /** 項目の色。標準（テーマの色）の項目と、色を持つ前に書き出したファイルには無い */
   color?: ScheduleColor;
+  /** 置いた列の名前（列ごとにそろう）。名前の無い列の項目と、列の名前を持つ前に書き出したファイルには無い */
+  columnName?: string;
 }
 
 export interface ScheduleFile {
@@ -71,7 +73,7 @@ export function readScheduleFile(text: string): ScheduleFileResult {
 export function scheduleManifest(schedule: ScheduleFile): { date?: string; items: ScheduleFileItem[] } {
   const items = [...schedule.items]
     .sort((a, b) => a.startMinute - b.startMinute)
-    .map(({ title, detail, startMinute, durationMinutes, column, hidden, color }) => ({
+    .map(({ title, detail, startMinute, durationMinutes, column, hidden, color, columnName }) => ({
       title,
       detail,
       startMinute,
@@ -79,6 +81,7 @@ export function scheduleManifest(schedule: ScheduleFile): { date?: string; items
       ...(column === undefined ? {} : { column }),
       ...(hidden ? { hidden: true } : {}),
       ...(color ? { color } : {}),
+      ...(columnName ? { columnName } : {}),
     }));
   return { ...(schedule.date ? { date: schedule.date } : {}), items };
 }
@@ -110,10 +113,16 @@ export function parseSchedule(raw: unknown): ScheduleFileResult {
       column: item.column ?? undefined,
       hidden: item.hidden ?? undefined,
       color: item.color ?? undefined,
+      columnName: item.columnName ?? undefined,
     });
     if (!parsed.success) return fail(`${label}（${String(item.title ?? "")}）: ${issueText(parsed.error.issues)}`);
-    const { hidden, color, ...rest } = parsed.data;
-    items.push({ ...rest, ...(hidden ? { hidden: true } : {}), ...(color ? { color } : {}) });
+    const { hidden, color, columnName, ...rest } = parsed.data;
+    items.push({
+      ...rest,
+      ...(hidden ? { hidden: true } : {}),
+      ...(color ? { color } : {}),
+      ...(columnName ? { columnName } : {}),
+    });
   }
   items.sort((a, b) => a.startMinute - b.startMinute);
   return { ok: true, ...(date ? { date } : {}), items };

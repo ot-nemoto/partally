@@ -259,6 +259,77 @@ describe("API", () => {
       expect((await state()).D).toEqual([1, false]);
     });
 
+    it("列に名前を付けられ、置いた項目は列の名前に合わせ、列が詰まっても名前がついてくる。参加者には見せる列の名前だけ返す", async () => {
+      const admin = await t.adminClient();
+      const post = async (title: string, startMinute: number, column: number) =>
+        (await admin("POST", "/api/admin/schedule", { title, detail: "", startMinute, durationMinutes: 30, column }))
+          .body.item;
+      const state = async () =>
+        Object.fromEntries(
+          (await admin("GET", "/api/admin/schedule")).body.items.map((i: any) => [i.title, [i.column, i.columnName]]),
+        );
+      const a = await post("A", 18 * 60, 0);
+      await post("B", 18 * 60, 1);
+      await post("C", 18 * 60, 2);
+
+      // 列 1・列 2 に名前を付ける（そろえて保存する）。空にすると消える
+      const res = await admin("PUT", "/api/admin/schedule/columns/1", { name: " ﾒｲﾝ 会場 " });
+      expect(res.status).toBe(200);
+      expect(res.body.items.find((i: any) => i.title === "B").columnName).toBe("メイン 会場");
+      await admin("PUT", "/api/admin/schedule/columns/2", { name: "控室" });
+      await admin("PUT", "/api/admin/schedule/columns/0", { name: "仮" });
+      await admin("PUT", "/api/admin/schedule/columns/0", { name: "" });
+      expect(await state()).toEqual({ A: [0, undefined], B: [1, "メイン 会場"], C: [2, "控室"] });
+      // 名前だけ変えても、見せるかは変わらない
+      expect((await admin("GET", "/api/admin/schedule")).body.items.every((i: any) => i.hidden === false)).toBe(true);
+
+      // 名前のある列に作ると、その名前になる。重なって右に足した列へ移っても名前は置いた列のまま
+      const d = await post("D", 19 * 60, 1);
+      expect(d.columnName).toBe("メイン 会場");
+      await post("E", 18 * 60 + 10, 1);
+      expect(await state()).toEqual({
+        A: [0, undefined],
+        B: [1, "メイン 会場"],
+        D: [1, "メイン 会場"],
+        E: [2, "メイン 会場"],
+        C: [3, "控室"],
+      });
+
+      // 列 0 が空になって詰まっても、名前は列についてくる
+      await admin("DELETE", `/api/admin/schedule/${a.itemId}`);
+      expect(await state()).toEqual({
+        B: [0, "メイン 会場"],
+        D: [0, "メイン 会場"],
+        E: [1, "メイン 会場"],
+        C: [2, "控室"],
+      });
+      // 名前のある列へ動かすと、その列の名前になる（空いた列は詰まる）
+      const e = (await admin("GET", "/api/admin/schedule")).body.items.find((i: any) => i.title === "E");
+      await admin("PUT", `/api/admin/schedule/${e.itemId}`, {
+        title: "E",
+        detail: "",
+        startMinute: 21 * 60,
+        durationMinutes: 30,
+        column: 2,
+      });
+      expect((await state()).E).toEqual([1, "控室"]);
+
+      // 参加者には、見せない列の名前は返らない
+      await admin("PUT", "/api/admin/schedule/columns/1", { hidden: true });
+      await admin("PUT", "/api/admin/settings", { ...DEFAULT_SETTINGS, scheduleVisible: true });
+      const user = createClient(t.app);
+      await user("POST", "/api/auth/register", { token: await t.issueToken(), name: "参加者", pin: "1234" });
+      const shown = (await user("GET", "/api/schedule")).body.items;
+      expect(Object.fromEntries(shown.map((i: any) => [i.title, [i.column, i.columnName]]))).toEqual({
+        B: [0, "メイン 会場"],
+        D: [0, "メイン 会場"],
+      });
+
+      // 何も変えない・長すぎる名前は 400
+      expect((await admin("PUT", "/api/admin/schedule/columns/0", {})).status).toBe(400);
+      expect((await admin("PUT", "/api/admin/schedule/columns/0", { name: "あ".repeat(21) })).status).toBe(400);
+    });
+
     it("列を持つ前に作った項目があっても、列を切り替えたときにほかの列の並びは変わらない", async () => {
       const admin = await t.adminClient();
       const ts = "2026-01-01T00:00:00.000Z";

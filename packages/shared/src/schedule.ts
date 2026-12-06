@@ -39,7 +39,7 @@ export function localDate(now: Date): string {
 }
 
 type TimedItem = Pick<ScheduleItemDto, "itemId" | "startMinute" | "durationMinutes">;
-type PlacedItem = TimedItem & { column?: number; hidden?: boolean };
+type PlacedItem = TimedItem & { column?: number; hidden?: boolean; columnName?: string };
 
 /**
  * 時間が重なる項目を横に並べる列を、時刻から決める（列を持つ前に作った項目の並べ方）。重なり合う項目のまとまりごとに、
@@ -123,6 +123,25 @@ export function placedScheduleHidden(items: PlacedItem[], placedId: string): boo
   const others = items.filter((i) => i.itemId !== placedId && columns.get(i.itemId) === column);
   if (others.length === 0) return placed?.hidden === true;
   return others.some((i) => i.hidden === true);
+}
+
+/**
+ * placedId の項目（作った・動かした項目）の列の名前を決める。名前は列ごとにそろえるので、
+ * 置いた列（column。重なりで右へ移す前）にほかの項目があれば、その列の名前に合わせる。
+ * ほかの項目が無ければ、その項目の今の名前のまま。名前が無ければ undefined
+ */
+export function placedScheduleColumnName(items: PlacedItem[], placedId: string): string | undefined {
+  const columns = storedColumns(items);
+  const placed = items.find((i) => i.itemId === placedId);
+  const column = columns.get(placedId);
+  const others = items.filter((i) => i.itemId !== placedId && columns.get(i.itemId) === column);
+  if (others.length === 0) return placed?.columnName || undefined;
+  return others.find((i) => i.columnName)?.columnName;
+}
+
+/** 列の名前（列の項目の名前。名前の無い列なら undefined） */
+export function scheduleColumnName(items: { column: number; columnName?: string }[], column: number) {
+  return items.find((i) => i.column === column && i.columnName)?.columnName;
 }
 
 /**

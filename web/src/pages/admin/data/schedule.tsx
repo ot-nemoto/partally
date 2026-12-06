@@ -15,7 +15,7 @@ export async function importScheduleItem(item: ScheduleFileItem): Promise<void> 
   await api<ScheduleItemResponse>("POST", "/admin/schedule", item);
 }
 
-/** 取り込む項目の一覧（時刻・列（参加者に見せない列か）・タイトル・詳細の 1 行目） */
+/** 取り込む項目の一覧（時刻・列（列の名前・参加者に見せない列か）・タイトル・詳細の 1 行目） */
 export function SchedulePreview(props: { items: ScheduleFileItem[] }) {
   const t = useT();
   return (
@@ -35,6 +35,7 @@ export function SchedulePreview(props: { items: ScheduleFileItem[] }) {
             <td className="nowrap">{formatScheduleRange(item)}</td>
             <td className="num nowrap">
               {(item.column ?? 0) + 1}
+              {item.columnName && <span className="small">{t(`「${item.columnName}」`, ` “${item.columnName}”`)}</span>}
               {item.hidden && <span className="muted small">{t("（見せない）", " (hidden)")}</span>}
             </td>
             <td>

@@ -2800,6 +2800,31 @@ table.import-table td.nowrap {
   width: 2.5rem;
 }
 
+/* 参加者の画面の列の名前。左の時刻の列（2.5rem）の分を空けて、列の上に並べる */
+.schedule-board-heads {
+  display: flex;
+  margin-bottom: 0.25rem;
+}
+
+.schedule-board-heads::before {
+  content: "";
+  flex: none;
+  width: 2.5rem;
+}
+
+.schedule-board-head {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 2px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .schedule-board .schedule-hour {
   right: 0.375rem;
   font-size: 0.75rem;
@@ -2881,11 +2906,35 @@ table.import-table td.nowrap {
   color: var(--muted);
 }
 
-/* 列の見せる／見せないと、列の項目の削除を横に並べる */
+/* 列の名前を上の行に、列の見せる／見せないと、列の項目の削除を下の行に並べる */
 .schedule-column-head {
   display: flex;
+  flex-wrap: wrap;
   gap: 2px;
   min-width: 0;
+}
+
+.schedule-column-name {
+  flex: 1 0 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 0.1rem 0.25rem;
+  overflow: hidden;
+  border: none;
+  background: none;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.schedule-column-name.unnamed {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.schedule-column-name:hover:not(:disabled) {
+  text-decoration: underline;
 }
 
 .schedule-column-head .schedule-column-toggle {
