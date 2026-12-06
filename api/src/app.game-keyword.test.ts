@@ -167,6 +167,11 @@ describe("API", () => {
       expect(removed.status).toBe(409);
       expect(removed.body.message).toContain("合言葉は外せません");
       expect((await put({ keyword: "ケーキ" })).body.game.keyword).toBe("ケーキ");
+      // 終了した後も外せない
+      const ranks = [{ from: 1, to: 1, points: 10 }];
+      expect((await put({ keyword: "ケーキ", ranks })).status).toBe(200);
+      expect((await admin("POST", `/api/admin/games/${game.gameId}/confirm`)).status).toBe(200);
+      expect((await put({ ranks })).status).toBe(409);
     });
   });
 });
