@@ -101,7 +101,10 @@ export function toGameDto(
 ): GameDto {
   const answers = countedAnswers(game, allAnswers);
   const counts = new Map<string, number>();
-  for (const a of answers) if (a.choiceId) counts.set(a.choiceId, (counts.get(a.choiceId) ?? 0) + 1);
+  // 選択肢ごとに選んだ人数（ドボンは 1 人がいくつも選ぶので、選んだ選択肢ごとに数える）
+  for (const a of answers) {
+    for (const id of a.choiceId ? [a.choiceId] : (a.choiceIds ?? [])) counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
   return {
     gameId: game.gameId,
     ...(roundId ? { roundId } : {}),
@@ -134,7 +137,7 @@ export function toGameDto(
 /** 参加者に返す開催中のゲーム。点数（何をしたら何点か）・正解・合言葉・誰がどの枠に入ったかは含めない（CurrentGameDto） */
 export function toCurrentGameDto(
   game: GameRecord,
-  answer: Pick<GameAnswerRecord, "choiceId" | "value" | "targetUserId" | "text" | "entry"> | undefined,
+  answer: Pick<GameAnswerRecord, "choiceId" | "choiceIds" | "value" | "targetUserId" | "text" | "entry"> | undefined,
   imageUrlOf: ImageUrlOf,
 ): CurrentGameDto {
   return {
@@ -145,6 +148,7 @@ export function toCurrentGameDto(
     imageUrl: imageUrlOf(game.imageId),
     choices: game.choices.map(({ choiceId, text, imageId }) => ({ choiceId, text, imageUrl: imageUrlOf(imageId) })),
     myChoiceId: answer?.choiceId,
+    myChoiceIds: answer?.choiceIds,
     myValue: answer?.value,
     myTargetUserId: answer?.targetUserId,
     // 合言葉そのものは返さず、正解したかだけ返す

@@ -107,7 +107,7 @@ export interface GameSlot {
   userIds: string[];
 }
 
-/** クイズ形式の選択肢 */
+/** クイズ・ドボンの選択肢（ドボンは点数が 0 の選択肢が外れ） */
 export interface GameChoice {
   choiceId: string;
   text: string;
@@ -202,6 +202,8 @@ export interface GameAnswerRecord {
   userId: string;
   /** クイズで選んだ選択肢 */
   choiceId?: string;
+  /** ドボンで選んだ選択肢（1 つ以上） */
+  choiceIds?: string[];
   /** 数値予想で答えた数 */
   value?: number;
   /** 投票で選んだ人 */

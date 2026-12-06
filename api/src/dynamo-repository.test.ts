@@ -933,6 +933,16 @@ describe("DynamoRepository", () => {
       expect(ddb.commandCalls(TransactWriteCommand)).toHaveLength(0);
     });
 
+    it("ドボンの答えは、選んだ選択肢の一覧のまま保存し、読み戻す", async () => {
+      ddb.on(PutCommand).resolves({});
+      await repo.putGameAnswer({ gameId: "G1", userId: "u1", choiceIds: ["A", "C"], answeredAt: "t1" });
+      expect(ddb.commandCalls(PutCommand)[0]!.args[0].input.Item).toMatchObject({ choiceIds: ["A", "C"] });
+      ddb.on(GetCommand).resolves({
+        Item: { PK: "USER#u1", SK: "GANSWER#G1", gameId: "G1", userId: "u1", choiceIds: ["A", "C"], answeredAt: "t1" },
+      });
+      expect(await repo.getGameAnswer("u1", "G1")).toMatchObject({ choiceIds: ["A", "C"], choiceId: undefined });
+    });
+
     it("読んだときの答えを渡すと、変わっていないときだけ保存する（変わっていたら InvalidStateError）", async () => {
       ddb.on(PutCommand).resolves({});
       const answer = { gameId: "G1", userId: "u1", text: "かぎ", answeredAt: "2026-01-01T00:02:00.000Z" };

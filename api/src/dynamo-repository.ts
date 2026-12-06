@@ -1517,6 +1517,7 @@ function toGameAnswerRecord(item: Record<string, unknown>): GameAnswerRecord {
     gameId: item.gameId as string,
     userId: item.userId as string,
     choiceId: item.choiceId as string | undefined,
+    choiceIds: Array.isArray(item.choiceIds) ? (item.choiceIds as unknown[]).map(String) : undefined,
     value: item.value === undefined ? undefined : Number(item.value),
     targetUserId: item.targetUserId as string | undefined,
     text: item.text as string | undefined,
