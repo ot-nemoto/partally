@@ -164,6 +164,22 @@ test.describe("ゲーム共通", () => {
     await expect(a.page.getByRole("button", { name: "沖縄", exact: true })).toBeDisabled();
     await expect(a.page.locator(".game-done-stamp")).toBeVisible();
     await expect(a.page.getByRole("button", { name: "決定" })).toHaveCount(0);
+
+    // 幹事の「回答者を見る」に、選択肢ごとの点数・人数と、選んだ人が出る
+    await card.getByRole("button", { name: "回答者を見る" }).click();
+    const answers = adm.locator("dialog.game-dialog[open]");
+    const chosen = answers.locator(".quiz-result", { hasText: "北海道" });
+    await expect(chosen).toContainText("10 点・1 人");
+    await expect(chosen).toContainText(a.user.name);
+    await expect(answers.locator(".quiz-result", { hasText: "沖縄" })).toContainText("0 点・0 人");
+    await answers.getByRole("button", { name: "閉じる" }).click();
+
+    // 答えがある（開催した）クイズは、選択肢を足したり消したりできず、案内が出る
+    await card.getByRole("button", { name: "編集" }).click();
+    const form = adm.locator("dialog.game-dialog[open]");
+    await expect(form).toContainText("答えがある・開催した後は、選択肢の追加・削除はできません。");
+    await expect(form.getByRole("button", { name: "選択肢を追加" })).toHaveCount(0);
+    await expect(form.getByRole("button", { name: /^選択肢 \d+ を削除$/ })).toHaveCount(0);
   });
 
   test("P1 終了を取り消すとポイントが消え、もう一度終了すると、その時刻で入り直す", async ({ browser }) => {
@@ -259,8 +275,17 @@ test.describe("ラウンド", () => {
     await items.nth(0).getByRole("button", { name: "決定" }).click();
     await expect(items.nth(0).locator(".game-done-stamp")).toBeVisible();
     await expect(items.nth(1).getByRole("button", { name: "決定" })).toBeVisible();
+
+    // 画面から中断すると全問が下書きに戻り、開始し直しても答えは残る
+    await rCard.getByRole("button", { name: "中断" }).click();
+    await acceptConfirm(adm);
+    await expect(rCard.locator(".status")).toHaveText("下書き");
+    expect([(await getGame(q1.gameId)).status, (await getGame(q2.gameId)).status]).toEqual(["draft", "draft"]);
+    await rCard.getByRole("button", { name: "開始" }).click();
+    await acceptConfirm(adm);
+    await expect(rCard.locator(".status")).toHaveText("開催中");
     await a.page.goto("/");
-    await expect(banner).toContainText(`${round.name}・2 問中 1 問回答済み`);
+    await expect(banner).toContainText(`${round.name}・2 問中 1 問回答済み`, { timeout: 15_000 });
     await banner.click();
     await items.nth(1).getByRole("button", { name: "北海道", exact: true }).click();
     await items.nth(1).getByRole("button", { name: "決定" }).click();
@@ -274,6 +299,13 @@ test.describe("ラウンド", () => {
     expect([g1.status, g2.status]).toEqual(["confirmed", "confirmed"]);
     expect(g1.confirmedAt).toBe(g2.confirmedAt);
     expect(await homePoints(a.page)).toBe(15);
+
+    // 画面から終了を取り消すと、全問が下書きに戻り、入ったポイントが消える
+    await rCard.getByRole("button", { name: "終了を取り消す" }).click();
+    await acceptConfirm(adm);
+    await expect(rCard.locator(".status")).toHaveText("下書き");
+    expect([(await getGame(q1.gameId)).status, (await getGame(q2.gameId)).status]).toEqual(["draft", "draft"]);
+    expect(await homePoints(a.page)).toBe(0);
   });
 
   test("P1 ラウンドの管理画面で、作る・ゲームの出し入れ・並べ替え・削除ができ、消しても中のゲームは残る", async ({
@@ -399,6 +431,32 @@ test.describe("ラウンド", () => {
     await expect(rc.getByRole("button", { name: "開始" })).toBeDisabled();
     await expect(rc.locator(".game-problem")).toContainText(`「${name}」: 選択肢を 2 個以上入れてから開始してください`);
     await expect(rc.locator(".game-problem")).toContainText(`「${keyword.name}」: 合言葉を入れてから開始してください`);
+  });
+
+  test("P2 枠の無い結果入力と、点数の範囲の無い投票は、開始できるが終了が押せず、理由がカードに出る", async ({
+    browser,
+  }) => {
+    const result = await createGame({ format: "result", name: "枠の無い大会" });
+    const vote = await createGame({ format: "vote", name: "範囲の無い投票" });
+    const { page: adm } = await adminPage(browser);
+    for (const [game, reason] of [
+      [result, "枠を追加してから終了してください"],
+      [vote, "点数の範囲を追加してから終了してください"],
+    ] as const) {
+      // 枠・範囲が無くても開始は押せる（点数は開始した後に決めてよい）
+      await adm.goto("/admin/games");
+      const card = gameCard(adm, game.name);
+      const start = card.getByRole("button", { name: "開始" });
+      await expect(start).toBeEnabled();
+      await expect(card.locator(".game-problem")).toHaveCount(0);
+      await start.click();
+      await expect(card.locator(".status")).toHaveText("開催中");
+      const end = card.getByRole("button", { name: "終了" });
+      await expect(end).toBeDisabled();
+      await expect(end).toHaveAccessibleDescription(new RegExp(reason));
+      await expect(card.locator(".game-problem")).toContainText(reason);
+      await admin.post(`/admin/games/${game.gameId}/stop`);
+    }
   });
 });
 
@@ -612,6 +670,14 @@ test.describe("形式別", () => {
     await b.page.goto("/");
     await expect(awardOf(b.page, game.name)).toContainText("1 位（予想 42）");
     await expect(awardOf(b.page, game.name)).toContainText("+10");
+
+    // 幹事の「回答者を見る」に、近い順の順位・答え・差・点数が出る
+    const answers = await openAnswers(adm, game.name);
+    await expect(answers).toContainText("正解: 43");
+    const rows = answers.locator(".game-number-answers tbody tr");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(0).locator("td")).toHaveText(["1 位", "42", "1", new RegExp(b.user.name), "10 点"]);
+    await expect(rows.nth(1).locator("td")).toHaveText(["2 位", "40", "3", new RegExp(a.user.name), "5 点"]);
   });
 
   test("P1 投票：名前・二つ名で絞り込めて自分は選べず、参加者には票が見えず、幹事には集計が見える", async ({
@@ -802,6 +868,14 @@ test.describe("形式別", () => {
     await form.locator("label.game-format-panel", { hasText: "ドボン" }).click();
     await expect(form).toContainText("点数を 0 にした選択肢が外れです");
     await form.getByLabel("名前", { exact: true }).fill(name);
+    // 当たり（1 点以上）か外れ（0 点）が 1 つも無いと、知らせが出る（初めは 10・0・0 点）
+    const note = form.locator("p", { hasText: "外れを 1 つでも選んだ人は 0 点になります" });
+    const pointsOf = (i: number) => form.locator(".game-form-slot").nth(i).getByLabel("点数");
+    await expect(note).not.toContainText("がありません");
+    await pointsOf(0).fill("0");
+    await expect(note).toContainText("当たり（1 点以上の選択肢）がありません。");
+    for (const i of [0, 1, 2]) await pointsOf(i).fill("1");
+    await expect(note).toContainText("外れ（0 点の選択肢）がありません。");
     const rows = [
       ["田中さん", "10"],
       ["鈴木さん", "0"],
@@ -811,6 +885,7 @@ test.describe("形式別", () => {
       await form.getByRole("textbox", { name: new RegExp(`^選択肢 ${i + 1}`) }).fill(text!);
       await form.locator(".game-form-slot").nth(i).getByLabel("点数").fill(points!);
     }
+    await expect(note).not.toContainText("がありません");
     await form.getByRole("button", { name: "保存" }).click();
     await expect(form).toHaveCount(0);
     const card = gameCard(adm, name);
@@ -818,6 +893,9 @@ test.describe("形式別", () => {
     await card.getByRole("button", { name: "開始" }).click();
     await expect(card.locator(".status")).toHaveText("開催中");
 
+    // 開催中のお知らせは、クイズと同じ「問題が出ています」
+    await a.page.goto("/");
+    await expect(a.page.locator(".quiz-banner")).toContainText("問題が出ています");
     // a は当たりを 2 つ選ぶ。選ぶ・外すを切り替えられ、決定した後は選び直せない
     await a.page.goto("/game");
     await expect(a.page.locator(".game-dobon-note")).toContainText("外れを 1 つでも選ぶと 0 点");

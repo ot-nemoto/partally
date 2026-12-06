@@ -159,7 +159,7 @@ test("P0-6 クイズを開始すると参加者にお知らせが出て、決定
   await banner.click();
   await a.page.getByRole("button", { name: "北海道", exact: true }).click();
   await a.page.getByRole("button", { name: "決定" }).click();
-  await expect(a.page.locator(".game-done-stamp")).toBeVisible();
+  await expect(a.page.locator(".game-done-stamp")).toHaveText("対応済み");
   await expect(a.page.getByRole("button", { name: "沖縄", exact: true })).toBeDisabled();
 
   await card.locator("header").getByRole("button", { name: "終了" }).click();
@@ -172,6 +172,10 @@ test("P0-6 クイズを開始すると参加者にお知らせが出て、決定
     .toBe("confirmed");
   await a.page.goto("/");
   await expect(a.page.locator(".points-value")).toHaveText("10");
+  // ホームの内訳に、ゲームの名前・選んだ選択肢・点数が出る
+  const award = a.page.locator(".game-awards li", { hasText: quizName });
+  await expect(award).toContainText("北海道");
+  await expect(award).toContainText("+10");
 });
 
 test("P0-7 結果入力のゲームを管理画面で作って人を選び、開始・終了すると、選んだ人のホームに「優勝 +30」が出る", async ({
