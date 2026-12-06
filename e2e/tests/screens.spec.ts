@@ -192,7 +192,7 @@ test("P2 名前・ゲームの説明・景品名に入れた HTML は、文字�
   await injected(adm);
 });
 
-test("P1 「データの扱い」は、ログインしていなくても案内・QR の登録・ホームから開け、英語にも切り替わる", async ({
+test("P2 「データの扱い」は、ログインしていなくても案内・QR の登録・ホームから開け、英語にも切り替わる", async ({
   browser,
 }) => {
   const heading = (page: Page) => page.getByRole("heading", { level: 1 });

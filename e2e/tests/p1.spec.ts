@@ -271,7 +271,7 @@ test.describe("HEIC の写真", () => {
     await expect(page.locator(".error")).toHaveCount(0);
 
     // ギャラリーで元の大きさのまま表示されることを確かめる（変換に失敗すると取り込まれない）。
-    // 公開の方法はほかのテストの設定のままなので、確認待ちなら承認する
+    // 公開の方法は既定値（承認してから公開。useDefaultSettings）なので、確認待ちなら承認する
     const [photo] = (await (await page.request.get("/api/photos/mine")).json()).photos;
     expect(["pending", "approved"]).toContain(photo.status);
     if (photo.status === "pending") await admin.post(`/admin/photos/${photo.photoId}/approve`);
