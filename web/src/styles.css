@@ -2189,6 +2189,12 @@ table.game-number-answers td.game-voters {
   margin: 0.25rem 0 0;
 }
 
+/* 景品の説明は、書いたとおりに改行する */
+.prize-description {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* 景品の画像は形がまちまちなので、枠に収めて余白は背景で埋める */
 .prize-image {
   display: flex;
@@ -2376,7 +2382,7 @@ table.import-table td.nowrap {
 .prize-list-item {
   display: grid;
   grid-template-columns: 6rem 1fr;
-  grid-template-rows: auto 1fr;
+  grid-template-rows: auto auto 1fr;
   gap: 0.25rem 1rem;
   align-items: start;
   margin-bottom: 0.5rem;
@@ -2384,7 +2390,7 @@ table.import-table td.nowrap {
 }
 
 .prize-list-item .prize-image {
-  grid-row: 1 / 3;
+  grid-row: 1 / 4;
   aspect-ratio: 1;
 }
 
@@ -2392,6 +2398,10 @@ table.import-table td.nowrap {
   margin: 0;
   font-size: 1.05rem;
   overflow-wrap: anywhere;
+}
+
+.prize-list-item .prize-description {
+  margin: 0;
 }
 
 .prize-positions {

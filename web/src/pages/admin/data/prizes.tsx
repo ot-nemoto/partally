@@ -14,6 +14,7 @@ export async function exportPrizes(): Promise<PrizeArchiveItem[]> {
   for (const p of prizes) {
     items.push({
       name: p.name,
+      ...(p.description ? { description: p.description } : {}),
       quantity: p.quantity,
       positions: p.positions,
       image: p.imageUrl ? await fetchImage(p.imageUrl, p.name) : undefined,
@@ -29,13 +30,14 @@ export async function importPrize(item: PrizeArchiveItem): Promise<void> {
     : undefined;
   await api<PrizeResponse>("POST", "/admin/prizes", {
     name: item.name,
+    description: item.description,
     quantity: item.quantity,
     positions: item.positions,
     imageId,
   });
 }
 
-/** 取り込む景品の一覧（画像・名前・数量・渡す順位） */
+/** 取り込む景品の一覧（画像・名前（説明の 1 行目）・数量・渡す順位） */
 export function PrizePreview(props: { items: PrizeArchiveItem[] }) {
   const t = useT();
   const { items } = props;
@@ -72,7 +74,11 @@ export function PrizePreview(props: { items: PrizeArchiveItem[] }) {
                 </span>
               )}
             </td>
-            <td>{p.name}</td>
+            <td>
+              {p.name}
+              {/* 説明は 1 行目だけ添える（取り込む前に、説明が入っているかを見分けられるように） */}
+              {p.description && <div className="muted small">{p.description.split("\n")[0]}</div>}
+            </td>
             <td className="num">{p.quantity}</td>
             <td>
               {p.positions.length > 0 ? (

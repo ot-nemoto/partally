@@ -161,6 +161,8 @@ export const updateSettingsRequestSchema = z.object({
 export type UpdateSettingsRequest = z.infer<typeof updateSettingsRequestSchema>;
 
 export const PRIZE_NAME_MAX_LENGTH = 50;
+/** 景品の説明（任意）の長さ */
+export const PRIZE_DESCRIPTION_MAX_LENGTH = 200;
 export const PRIZE_QUANTITY_MAX = 100;
 /** 割り当てられる順位の上限（参加者は 80 名程度の想定） */
 export const PRIZE_POSITION_MAX = 1000;
@@ -176,6 +178,12 @@ export const GAME_CHOICE_IMAGE_MAX_EDGE = 600;
 export const prizeRequestSchema = z
   .object({
     name: normalized(PRIZE_NAME_MAX_LENGTH),
+    /** 説明。書いたとおり（前後の空白だけ除く）。省くか空なら説明なし */
+    description: z
+      .string()
+      .transform((s) => s.trim())
+      .pipe(z.string().max(PRIZE_DESCRIPTION_MAX_LENGTH))
+      .optional(),
     quantity: z.number().int().min(1).max(PRIZE_QUANTITY_MAX),
     positions: z.array(z.number().int().min(1).max(PRIZE_POSITION_MAX)).max(PRIZE_QUANTITY_MAX),
     /** 画像のアップロード URL を発行したときの ID。省くと画像なし */

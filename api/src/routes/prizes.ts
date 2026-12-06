@@ -27,6 +27,8 @@ export function registerPrizeRoutes(app: Hono<Env>, ctx: AppContext) {
     const prize: PrizeRecord = {
       prizeId: newId(),
       name: body.data.name,
+      // 空の説明は持たない
+      description: body.data.description || undefined,
       quantity: body.data.quantity,
       positions: [...body.data.positions].sort((a, b) => a - b),
       imageId: body.data.imageId,
@@ -58,6 +60,7 @@ export function registerPrizeRoutes(app: Hono<Env>, ctx: AppContext) {
         prize.prizeId,
         {
           name: body.data.name,
+          description: body.data.description || undefined,
           quantity: body.data.quantity,
           positions: [...body.data.positions].sort((a, b) => a - b),
           imageId: body.data.imageId,

@@ -279,6 +279,8 @@ export interface ParticipantRankingResponse extends RankingResponse {
 export interface PrizeDto {
   prizeId: string;
   name: string;
+  /** 説明。無ければ無い */
+  description?: string;
   quantity: number;
   positions: number[];
   /** 画像の ID。更新で同じ画像のままにするときはこれを送る */
