@@ -213,8 +213,9 @@ export function GameFormDialog(props: {
       ranks: ranked ? ranks.map(({ from, to, points }) => ({ from, to, points })) : [],
       correctNumber: numberGame && !Number.isNaN(correctNumber) ? correctNumber : undefined,
       voterPoints: voteGame ? voterPoints : undefined,
-      // 空なら、まだ決めていない（合言葉が無いと開始できない）
-      keyword: keywordGame && keyword.trim() !== "" ? keyword : undefined,
+      // 空なら、まだ決めていない（合言葉が無いと開始できない）。開始した後は外せないので、空白だけでもそのまま送り、
+      // 「外せません」ではなく「文字を入れてください」で断られるようにする
+      keyword: keywordGame && (keywordRequired || keyword.trim() !== "") ? keyword : undefined,
       // 開いた後にほかで直されていたら、上書きせずに知らせる
       baseUpdatedAt: game?.updatedAt,
     };

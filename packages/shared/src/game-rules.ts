@@ -3,8 +3,12 @@ import { ordinalRange } from "./ordinal.js";
  * ゲームの決まり（形式によらない部分と、形式ごとの集計）。API と画面の両方で使う。
  * 数値予想の順位付け・投票の集計・合言葉の比べ方・抽選の並べ替え・確定の条件など
  */
-import { GAME_CHOICES_MIN, type GameAnswerRequest } from "./schemas.js";
+import type { GameAnswerRequest } from "./schemas.js";
 import type { GameFormat } from "./types.js";
+
+/** クイズ・ドボンの選択肢の数。保存は 0〜MAX 個、開始するには MIN 個以上（gameStartProblem） */
+export const GAME_CHOICES_MIN = 2;
+export const GAME_CHOICES_MAX = 10;
 
 /** 形式ごとの決まり。形式を足すときは、ここと API の点数の数え方（api/src/scoring.ts の GAME_SCORING）を足す */
 export interface GameFormatRule {
