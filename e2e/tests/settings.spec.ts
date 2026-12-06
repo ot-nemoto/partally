@@ -251,6 +251,35 @@ test.describe("参加者への公開", () => {
     expect((await a.page.request.put(`/api/game/${quiz.gameId}/answer`, { data: { choiceId } })).ok()).toBe(true);
     await admin.post(`/admin/games/${quiz.gameId}/confirm`);
     const result = await award(a.user.userId, 30, "E2E の結果の大会");
+    // ドボン（外れを選んでドボン）・合言葉（正解していない）・抽選（参加していない）
+    const { game: dobon } = await admin.post("/admin/games", {
+      format: "dobon",
+      name: unique("E2E の結果のドボン"),
+      choices: [
+        { text: "当たり", points: 10 },
+        { text: "外れ", points: 0 },
+      ],
+    });
+    await admin.post(`/admin/games/${dobon.gameId}/open`);
+    const choiceIds = dobon.choices.map((c: { choiceId: string }) => c.choiceId);
+    expect((await a.page.request.put(`/api/game/${dobon.gameId}/answer`, { data: { choiceIds } })).ok()).toBe(true);
+    await admin.post(`/admin/games/${dobon.gameId}/confirm`);
+    const ranks = [{ from: 1, to: 1, points: 10 }];
+    const { game: keyword } = await admin.post("/admin/games", {
+      format: "keyword",
+      name: unique("E2E の結果の合言葉"),
+      keyword: "パーティー",
+      ranks,
+    });
+    const { game: lottery } = await admin.post("/admin/games", {
+      format: "lottery",
+      name: unique("E2E の結果の抽選"),
+      ranks,
+    });
+    for (const g of [keyword, lottery]) {
+      await admin.post(`/admin/games/${g.gameId}/open`);
+      await admin.post(`/admin/games/${g.gameId}/confirm`);
+    }
     await updateSettings(admin, { gameResultsVisible: true });
 
     await a.page.goto("/standings");
@@ -266,7 +295,13 @@ test.describe("参加者への公開", () => {
     await expect(card(result).locator(".game-result-rows")).toHaveText("あなた優勝");
     await expect(card(result).locator(".game-result-awards")).toContainText("優勝");
     await expect(card(result).locator(".game-result-awards")).toContainText(a.user.name);
-    for (const name of [quiz.name, result]) {
+    // 形式ごとの見出しと、自分の結果（答えていないときの文言は形式で変わる）
+    await expect(card(dobon.name).locator(".game-result-rows")).toHaveText(/^当たり当たりあなた当たり・外れ\s*ドボン$/);
+    await expect(card(keyword.name).locator(".game-result-rows")).toHaveText(
+      "正解パーティーあなた正解できませんでした",
+    );
+    await expect(card(lottery.name).locator(".game-result-rows")).toHaveText("あなた参加していません");
+    for (const name of [quiz.name, result, dobon.name, keyword.name, lottery.name]) {
       await expect(card(name)).not.toContainText(/\+\s*\d|\d+\s*点/);
       await expect(card(name)).not.toContainText("ポイントには数えていません");
     }
