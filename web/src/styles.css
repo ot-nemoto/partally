@@ -1574,6 +1574,20 @@ textarea {
   object-fit: cover;
 }
 
+/* ドボンの遊び方の案内と、選んでいる数（参加者のゲームの画面） */
+.game-dobon-note {
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  background: var(--notice-bg);
+  font-size: 0.9rem;
+}
+
+.game-dobon-count {
+  margin: 0.5rem 0 0;
+  text-align: center;
+}
+
 /* 作る・編集の画面の画像の欄 */
 .game-image-field-body {
   display: flex;

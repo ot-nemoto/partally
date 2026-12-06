@@ -7,6 +7,7 @@ import {
   gameConfirmProblem,
   gameFormatLabel,
   hasGameAnswers,
+  hasGameChoices,
   hasGameRanks,
   type RoundDto,
   type RoundsResponse,
@@ -315,7 +316,7 @@ export function AdminGames() {
           <h2 className="game-name">{g.name}</h2>
           {g.imageUrl && <img className="game-image" src={g.imageUrl} alt="" loading="lazy" />}
           {g.description && <p className="quiz-text game-description">{g.description}</p>}
-          {g.format === "quiz" ? (
+          {hasGameChoices(g) ? (
             <ul className="quiz-admin-choices">
               {g.choices.map((ch) => (
                 <li key={ch.choiceId}>
@@ -323,7 +324,9 @@ export function AdminGames() {
                     {ch.imageUrl && <img className="game-choice-thumb" src={ch.imageUrl} alt="" loading="lazy" />}
                     {ch.text}
                   </span>
-                  <span className="muted small">{t(`${ch.points} 点`, pts(ch.points))}</span>
+                  <span className="muted small">
+                    {g.format === "dobon" && ch.points === 0 ? t("外れ", "Miss") : t(`${ch.points} 点`, pts(ch.points))}
+                  </span>
                   <span className="num">{t(`${ch.answerCount} 人`, people(ch.answerCount))}</span>
                 </li>
               ))}
@@ -493,6 +496,11 @@ function confirmNote(g: GameDto): string {
       return tr(
         `終了すると答えの受付が終わり、選んだ答えの点数（${g.answerCount} 人）がポイントに入ります。`,
         `Answers close, and the points of each chosen answer (${people(g.answerCount)}) are awarded.`,
+      );
+    case "dobon":
+      return tr(
+        `終了すると答えの受付が終わり、外れを選んでいない人（${g.answerCount} 人のうち）に、選んだ当たりの点数の合計がポイントに入ります。外れを選んだ人は 0 点です。`,
+        `Answers close. Those who picked no misses (of ${people(g.answerCount)}) get the total points of their hits; those who picked a miss get 0.`,
       );
     case "number":
       return tr(

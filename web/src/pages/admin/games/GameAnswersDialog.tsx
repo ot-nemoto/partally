@@ -1,4 +1,6 @@
 import {
+  dobonResult,
+  dobonResultLabel,
   formatRankRange,
   type GameAnswersResponse,
   type GameDto,
@@ -14,7 +16,7 @@ import { Modal } from "../../../components/Modal";
 import { formatRecentTime } from "../../../format";
 import { people, pts, useLang, useT } from "../../../i18n";
 
-/** 参加者が答える形式（クイズ・数値予想・投票・合言葉・抽選）で、だれが何を答えたか */
+/** 参加者が答える形式（クイズ・ドボン・数値予想・投票・合言葉・抽選）で、だれが何を答えたか */
 export function GameAnswersDialog(props: { game: GameDto; onClose: () => void }) {
   const t = useT();
   const [data, setData] = useState<GameAnswersResponse>();
@@ -54,8 +56,11 @@ export function GameAnswersDialog(props: { game: GameDto; onClose: () => void })
         {data?.game.format === "vote" && counted && <VoteAnswers game={data.game} answers={counted} />}
         {data?.game.format === "keyword" && counted && <KeywordAnswers game={data.game} answers={counted} />}
         {data?.game.format === "lottery" && counted && <LotteryAnswers game={data.game} answers={counted} />}
+        {data?.game.format === "dobon" && counted && <DobonAnswers game={data.game} answers={counted} />}
         {data?.game.choices.map((ch) => {
-          const names = (counted ?? []).filter((a) => a.choiceId === ch.choiceId);
+          const names = (counted ?? []).filter((a) => a.choiceId === ch.choiceId || a.choiceIds?.includes(ch.choiceId));
+          // ドボンの 0 点の選択肢は外れ
+          const miss = data.game.format === "dobon" && ch.points === 0;
           return (
             <section key={ch.choiceId} className="quiz-result">
               <h3 className="game-choice-label">
@@ -63,7 +68,9 @@ export function GameAnswersDialog(props: { game: GameDto; onClose: () => void })
                 {ch.text}
                 <span className="muted small">
                   {" "}
-                  {t(`${ch.points} 点・${names.length} 人`, `${pts(ch.points)} · ${people(names.length)}`)}
+                  {miss
+                    ? t(`外れ・${names.length} 人`, `Miss · ${people(names.length)}`)
+                    : t(`${ch.points} 点・${names.length} 人`, `${pts(ch.points)} · ${people(names.length)}`)}
                 </span>
               </h3>
               {names.length > 0 ? (
@@ -83,6 +90,53 @@ export function GameAnswersDialog(props: { game: GameDto; onClose: () => void })
         </div>
       </div>
     </Modal>
+  );
+}
+
+/** ドボンで、だれが何を選んだかと、その結果（当たり N 個・ドボン）と点数。点数の高い順 */
+function DobonAnswers(props: { game: GameDto; answers: GameAnswersResponse["answers"] }) {
+  const t = useT();
+  const lang = useLang();
+  const { game } = props;
+  const rows = props.answers
+    .filter((a): a is typeof a & { choiceIds: string[] } => (a.choiceIds?.length ?? 0) > 0)
+    .map((a) => ({
+      answer: a,
+      picked: game.choices.filter((ch) => a.choiceIds.includes(ch.choiceId)).map((ch) => ch.text),
+      result: dobonResult(game.choices, a.choiceIds),
+    }))
+    .sort((a, b) => b.result.points - a.result.points);
+  if (rows.length === 0) return <p className="muted small">{t("まだ答えがありません。", "No answers yet.")}</p>;
+  const busted = rows.filter((r) => r.result.busted).length;
+  return (
+    <>
+      <p className="muted small">
+        {t(
+          `${rows.length} 人が答え、${busted} 人がドボン（外れを選んだ）です。`,
+          `${people(rows.length)} answered; ${busted} went bust (picked a miss).`,
+        )}
+      </p>
+      <table className="game-number-answers game-dobon-answers">
+        <thead>
+          <tr>
+            <th>{t("名前", "Name")}</th>
+            <th>{t("選んだもの", "Picked")}</th>
+            <th>{t("結果", "Result")}</th>
+            <th>{t("点数", "Points")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(({ answer, picked, result }) => (
+            <tr key={answer.userId} className={result.busted ? "muted" : undefined}>
+              <td>{answer.displayName ?? t("（不明なユーザ）", "(unknown user)")}</td>
+              <td>{picked.join(t("、", ", "))}</td>
+              <td>{dobonResultLabel(result, lang)}</td>
+              <td className="num">{result.points}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
   );
 }
 

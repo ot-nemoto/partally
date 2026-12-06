@@ -1,14 +1,16 @@
 import { GAME_FORMATS, GAME_NUMBER_MAX, GAME_NUMBER_MIN, type GameFormat } from "@partally/shared";
 import type { Lang } from "../../../i18n";
 
-/** 形式を選ぶパネルの並び（参加者が答える形式を先に、結果入力を最後に） */
+/** 形式を選ぶパネルの並び（参加者が答える形式を先に、結果入力を最後に。ドボンは選択肢から選ぶクイズの隣） */
+const ORDER_RANK: Partial<Record<GameFormat, number>> = { quiz: 0, dobon: 1, result: 99 };
 export const FORMAT_ORDER: GameFormat[] = [...GAME_FORMATS].sort(
-  (a, b) => Number(a === "result") - Number(b === "result"),
+  (a, b) => (ORDER_RANK[a] ?? 50) - (ORDER_RANK[b] ?? 50) || GAME_FORMATS.indexOf(a) - GAME_FORMATS.indexOf(b),
 );
 
 /** 形式のアイコン（形式を選ぶパネルとカードに出す） */
 export const FORMAT_ICON: Record<GameFormat, string> = {
   quiz: "❓",
+  dobon: "💣",
   number: "🔢",
   vote: "🗳️",
   keyword: "🔑",
@@ -40,6 +42,16 @@ const FORMAT_TEXT: Record<GameFormat, FormatText> = {
     description: "例: 幹事の出身地は？",
     imageLabel: "問題の画像（任意）",
     note: "正解は 10 点、惜しい答えは 5 点のように、選択肢ごとに点数を決められます。参加者には点数は見せません。",
+  },
+  dobon: {
+    summary: "当たりを全部選ぶ",
+    about:
+      "参加者が選択肢をいくつでも選び、当たりだけなら選んだ点数の合計、外れを 1 つでも選ぶと 0 点（ドボン）になります",
+    name: "例: 今月誕生日の人は？",
+    descriptionLabel: "問題文",
+    description: "例: この中から、今月誕生日の人を全員選んでください",
+    imageLabel: "問題の画像（任意）",
+    note: "点数を 0 にした選択肢が外れです。当たりの選択肢には、それぞれ点数を決めます（当たりを多く選ぶほど点数が増えます）。参加者には点数と、どれが外れかは見せません。",
   },
   number: {
     summary: "数を予想する",
@@ -97,6 +109,16 @@ const FORMAT_TEXT_EN: Record<GameFormat, FormatText> = {
     description: "e.g. Where is the organizer from?",
     imageLabel: "Question image (optional)",
     note: "You can set points for each answer, such as 10 for the right one and 5 for a close one. Participants don’t see the points.",
+  },
+  dobon: {
+    summary: "Pick all the hits",
+    about:
+      "Participants pick as many answers as they like. Picking only hits gives the total of their points; picking even one miss gives 0 (bust)",
+    name: "e.g. Whose birthday is this month?",
+    descriptionLabel: "Question",
+    description: "e.g. Pick everyone whose birthday is this month",
+    imageLabel: "Question image (optional)",
+    note: "Answers with 0 points are misses. Set points for each hit (the more hits picked, the more points). Participants don’t see the points or which answers are misses.",
   },
   number: {
     summary: "Guess a number",
