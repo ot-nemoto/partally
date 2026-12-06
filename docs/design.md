@@ -226,12 +226,12 @@ SSM Parameter Store の標準パラメータは無料。Lambda のコールド�
 | `description` | string | 説明（クイズ・ドボン・数値予想なら問題文。前後の空白だけ除く、0〜500 文字、改行可。無いアイテムは空として読む） |
 | `imageId` | string? | 問題（ゲーム本体）の画像。景品と同じ置き場（`prizes/<imageId>.jpg`）に置く。無ければ画像なし |
 | `status` | `draft` \| `open` \| `confirmed` | 下書き（ポイントに入らない）／開催中（参加者に知らせる。同時に 1 つだけ）／終了 |
-| `choices` | list | クイズ・ドボンの選択肢 `{choiceId, text, points, imageId?}` の配列（2〜10 個、text は 1〜100 文字、points は 0〜100。ドボンは points が 0 の選択肢が外れ）。ほかの形式では空 |
+| `choices` | list | クイズ・ドボンの選択肢 `{choiceId, text, points, imageId?}` の配列（0〜10 個。開始するには 2 個以上。text は 1〜100 文字、points は 0〜100。ドボンは points が 0 の選択肢が外れ）。ほかの形式では空 |
 | `slots` | list | 結果入力の枠 `{slotId, name, points, userIds}` の配列（0〜20 個、name は 1〜30 文字、points は 0〜100）。1 人は 1 つの枠にだけ入る。ほかの形式では空 |
 | `ranks` | list | 数値予想・投票・合言葉・抽選の順位の範囲 `{from, to, points}` の配列（0〜20 個、順位は 1〜1000 で from ≤ to、範囲は重ならない、points は 0〜100）。from の小さい順に保存する。ほかの形式では空（無いアイテムは空として読む） |
 | `correctNumber` | number? | 数値予想の正解の数（0〜100 の整数）。終了までに入れる（無いと終了できない） |
 | `voterPoints` | number | 投票で、投票した人に入る点数（0〜100。0 なら入らない）。ほかの形式では 0（無いアイテムは 0 として読む） |
-| `keyword` | string? | 合言葉（前後の空白を除いて 1〜50 文字）。合言葉の形式では必須、ほかの形式では無い。参加者には返さない |
+| `keyword` | string? | 合言葉（前後の空白を除いて 1〜50 文字）。合言葉の形式だけ。省けるが、無いと開始できない。開催中・終了後は外せない（409）。参加者には返さない |
 | `drawOrder` | list? | 抽選で、終了したときに無作為に決めた参加者の順番（userId の配列。紐づけを解除した人は除く。Fisher–Yates、乱数は `crypto.randomInt`）。終了の直前の参加を取りこぼさないよう、参加者（GSI・結果整合）を 1 秒空けて 2 回読んで合わせ、終了の時刻は 2 回目の読み取りの直前に決める（待っている間の参加も数える）。終了を取り消すと消え、開始し直してもう一度終了すると引き直す |
 | `openedAt` | string? | 最後に開催した時刻 |
 | `confirmedAt` | string? | 終了した時刻。終了を取り消すと消える |
@@ -504,9 +504,9 @@ sequenceDiagram
 | GET | `/api/admin/games` | ゲームの一覧（作成順、結果入力以外は回答数（合言葉は正解した人数、抽選は参加した人数）、抽選は終了後の順番 `drawOrder`、クイズ・ドボンは選択肢ごとの回答数も付く。ドボンは選んだ選択肢ごとに数える）。回答数 `answerCount` と選択肢ごとの人数は、ポイントの計算と同じ数え方（終了より後に届いた答え・今の合言葉に合わない答え・終了した抽選で抽選に入らなかった人を数えない）。保存されている答えの数は `storedAnswerCount` |
 | GET | `/api/admin/games/{gameId}/answers` | 結果入力以外のゲームと、答えた人の一覧（選んだ選択肢（ドボンは `choiceIds`）か、答えた数か、選んだ人とその表示名か、正解した言葉か、抽選への参加） |
 | POST | `/api/admin/games/image-upload` | ゲームの画像（問題・選択肢）を 1 枚、受け口へアップロードする署名付き POST と `imageId` を発行（景品と同じ受け口・置き場） |
-| POST | `/api/admin/games` | ゲームを作る `{format, name, description?, imageId?, choices?: [{text, points, imageId?}], slots?: [{name, points, userIds}], ranks?: [{from, to, points}], correctNumber?, voterPoints?, keyword?}`（下書き）。`imageId` は受け口にアップロード済みであること（無い・ほかで使った画像は 400 `image_not_uploaded`、同じ画像を 2 か所は 400）。保存時に配信する領域へ移す。クイズは選択肢 2〜10 個で枠なし、結果入力は選択肢なし（枠は空でもよい）、数値予想・投票・合言葉は選択肢・枠なし（`ranks` は数値予想・投票・合言葉だけ、`correctNumber` は数値予想だけ、`voterPoints` は投票だけ、`keyword` は合言葉だけで必須。範囲の逆転・重なりは 400）。同じ人が 2 つの枠に入る・登録されていない人や紐づけを解除した人を新しく選ぶと 400 |
+| POST | `/api/admin/games` | ゲームを作る `{format, name, description?, imageId?, choices?: [{text, points, imageId?}], slots?: [{name, points, userIds}], ranks?: [{from, to, points}], correctNumber?, voterPoints?, keyword?}`（下書き）。`imageId` は受け口にアップロード済みであること（無い・ほかで使った画像は 400 `image_not_uploaded`、同じ画像を 2 か所は 400）。保存時に配信する領域へ移す。クイズ・ドボンは選択肢 0〜10 個で枠なし（2 個に満たないと開始できない）、結果入力は選択肢なし（枠は空でもよい）、数値予想・投票・合言葉は選択肢・枠なし（`ranks` は数値予想・投票・合言葉だけ、`correctNumber` は数値予想だけ、`voterPoints` は投票だけ、`keyword` は合言葉だけで省ける。範囲の逆転・重なりは 400）。同じ人が 2 つの枠に入る・登録されていない人や紐づけを解除した人を新しく選ぶと 400 |
 | PUT | `/api/admin/games/{gameId}` | 名前・説明・選択肢・枠・選んだ人・順位の範囲・正解の数・投票した人の点数・合言葉を直す（作るときと同じ形。既存の選択肢・枠は `choiceId`・`slotId` を付けて送る）。開催中・終了済みでも直せる。差し替えた・外した画像は消す（保存できなかったときは、新しく移した画像を消す）。形式を変えると 400。クイズ・ドボンの選択肢の増減は、答えが無い下書きの間だけ（それ以外は 409）。終了した結果入力から枠を、終了した数値予想から正解の数か順位の範囲を、終了した投票・合言葉・抽選から順位の範囲を全部外すと 409。画面が持っている `updatedAt` を `baseUpdatedAt` で送ると、ほかで直されていたとき（保存済みと違うとき）は上書きせず 409 |
-| POST | `/api/admin/games/{gameId}/open` | 開催。下書きでない・別のゲームかラウンドが開催中・ラウンドに入っているゲームなら 409（開始・中断・終了・取り消しのどれも、ラウンドに入っているゲームは 409） |
+| POST | `/api/admin/games/{gameId}/open` | 開催。下書きでない・別のゲームかラウンドが開催中・ラウンドに入っているゲーム・開始の条件（`gameStartProblem`: クイズ・ドボンは選択肢 2 個以上、合言葉は合言葉）を満たさないなら 409（開始・中断・終了・取り消しのどれも、ラウンドに入っているゲームは 409） |
 | POST | `/api/admin/games/{gameId}/stop` | 中断して下書きに戻す（結果入力以外の答えは残る）。開催中でなければ 409 |
 | POST | `/api/admin/games/{gameId}/confirm` | 終了（その時刻でポイントが入る）。開催中からだけ。下書き・終了済み・結果入力で枠が 1 つも無い・数値予想で正解の数か順位の範囲が無い・投票・合言葉・抽選で順位の範囲が無いときは 409。抽選は、終了するときに参加した人の順番を決めて保存する |
 | POST | `/api/admin/games/{gameId}/unconfirm` | 終了を取り消して下書きに戻す（ポイントも消える）。終了していなければ 409 |
@@ -516,7 +516,7 @@ sequenceDiagram
 | PUT | `/api/admin/rounds/{roundId}` | 名前とゲーム（出し入れ・並べ替え）を直す。ゲームを変えるのは下書きのときだけ（違えば 409。名前だけなら直せる） |
 | PUT | `/api/admin/rounds/order` | ラウンドの並び `{roundIds}`（全ラウンドを 1 回ずつ。違えば 400） |
 | DELETE | `/api/admin/rounds/{roundId}` | ラウンドを消す（中のゲームは残る）。開始中は 409 |
-| POST | `/api/admin/rounds/{roundId}/open` | 開始（中の全問を開催）。下書きでない・空・ほかが開催中なら 409 |
+| POST | `/api/admin/rounds/{roundId}/open` | 開始（中の全問を開催）。下書きでない・空・ほかが開催中なら 409。開始できないゲームがあれば、ゲームごとの理由を添えて 409 |
 | POST | `/api/admin/rounds/{roundId}/stop` | 中断（全問を下書きに戻す） |
 | POST | `/api/admin/rounds/{roundId}/confirm` | 終了（全問を同じ時刻に終了。抽選は順番を決める）。終了できない問題があれば、問題ごとの理由を添えて 409 |
 | POST | `/api/admin/rounds/{roundId}/unconfirm` | 終了の取り消し（全問を下書きに戻す） |
