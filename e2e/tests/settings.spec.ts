@@ -780,7 +780,7 @@ test.describe("ポイントの設定", () => {
 });
 
 test.describe("景品", () => {
-  test("P1 景品の名前・画像を変え、画像を外し、削除できる。参加者には上位の景品から並び、順位の無い景品は出ない", async ({
+  test("P1 景品の名前・説明・画像を変え、画像を外し、削除できる。参加者には上位の景品から並び（説明も出る）、順位の無い景品は出ない", async ({
     browser,
   }) => {
     const firstName = unique("E2E 1 位の景品");
@@ -810,16 +810,20 @@ test.describe("景品", () => {
       await expect(dialog).toHaveCount(0, { timeout: 20_000 });
     };
 
-    // 名前を変え、画像を付ける
+    // 名前を変え、説明（改行を含む）と画像を付ける
+    const description = "55 型のテレビ\n後日配送します";
     await edit(firstName);
     await expect(dialog.locator(".prize-image.placeholder")).toHaveText("🎁");
     await dialog.getByLabel("名前").fill(renamed);
+    await dialog.getByLabel("説明（任意）").fill(description);
     await dialog
       .locator("input[type=file]")
       .setInputFiles({ name: "first.jpg", mimeType: "image/jpeg", buffer: await jpeg(adm, "#2980b9") });
     await expect(dialog.getByRole("img", { name: "選んだ画像" })).toBeVisible();
     await save();
     await expect(card(renamed).locator("img.prize-image")).toBeVisible();
+    await expect(card(renamed).locator(".prize-description")).toHaveText(description);
+    await expect(card(secondName).locator(".prize-description")).toHaveCount(0);
     await expect(card(firstName)).toHaveCount(0);
     const firstImage = await imageOf();
     expect(firstImage).toBeTruthy();
@@ -853,6 +857,9 @@ test.describe("景品", () => {
     expect(names.indexOf(renamed)).toBeLessThan(names.indexOf(secondName));
     expect(names).not.toContain(unassigned);
     await expect(items.filter({ hasText: renamed }).locator(".prize-image.placeholder")).toHaveText("🎁");
+    // 説明は書いたとおりに改行して出る。説明の無い景品には出ない
+    await expect(items.filter({ hasText: renamed }).locator(".prize-description")).toHaveText(description);
+    await expect(items.filter({ hasText: secondName }).locator(".prize-description")).toHaveCount(0);
 
     // 削除すると、管理画面からも参加者の画面からも消える
     await card(secondName).getByRole("button", { name: "削除" }).click();

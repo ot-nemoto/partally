@@ -1016,11 +1016,27 @@ describe("DynamoRepository", () => {
       expect(await repo.listPrizes()).toEqual([prize]);
     });
 
+    it("説明のある更新は説明を保存し、画像は消す", async () => {
+      ddb.on(UpdateCommand).resolves({ Attributes: { ...prize, description: "メモ" } });
+      const updated = await repo.updatePrize(
+        "P1",
+        { name: "テレビ", description: "メモ", quantity: 2, positions: [1] },
+        "t",
+      );
+      expect(updated.description).toBe("メモ");
+      const input = ddb.commandCalls(UpdateCommand)[0]!.args[0].input;
+      expect(input.UpdateExpression).toMatch(/description = :description/);
+      expect(input.UpdateExpression).toMatch(/ REMOVE imageId$/);
+      expect(input.ExpressionAttributeValues).toMatchObject({ ":description": "メモ" });
+    });
+
     it("画像を外す更新は imageId を消し、無い景品の更新・削除は NotFoundError", async () => {
       ddb.on(UpdateCommand).resolves({ Attributes: { ...prize, imageId: undefined, name: "テレビ" } });
       const updated = await repo.updatePrize("P1", { name: "テレビ", quantity: 2, positions: [1] }, "t");
       expect(updated.imageId).toBeUndefined();
-      expect(ddb.commandCalls(UpdateCommand)[0]!.args[0].input.UpdateExpression).toMatch(/ REMOVE imageId$/);
+      expect(ddb.commandCalls(UpdateCommand)[0]!.args[0].input.UpdateExpression).toMatch(
+        / REMOVE imageId, description$/,
+      );
 
       const failed = new ConditionalCheckFailedException({ message: "failed", $metadata: {} });
       ddb.on(UpdateCommand).rejects(failed);

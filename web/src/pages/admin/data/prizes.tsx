@@ -14,6 +14,7 @@ export async function exportPrizes(): Promise<PrizeArchiveItem[]> {
   for (const p of prizes) {
     items.push({
       name: p.name,
+      ...(p.description ? { description: p.description } : {}),
       quantity: p.quantity,
       positions: p.positions,
       image: p.imageUrl ? await fetchImage(p.imageUrl, p.name) : undefined,
@@ -29,6 +30,7 @@ export async function importPrize(item: PrizeArchiveItem): Promise<void> {
     : undefined;
   await api<PrizeResponse>("POST", "/admin/prizes", {
     name: item.name,
+    description: item.description,
     quantity: item.quantity,
     positions: item.positions,
     imageId,

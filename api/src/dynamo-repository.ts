@@ -730,7 +730,7 @@ export class DynamoRepository implements Repository {
 
   async updatePrize(
     prizeId: string,
-    changes: Pick<PrizeRecord, "name" | "quantity" | "positions" | "imageId">,
+    changes: Pick<PrizeRecord, "name" | "description" | "quantity" | "positions" | "imageId">,
     updatedAt: string,
   ) {
     const set = ["#name = :name", "quantity = :quantity", "positions = :positions", "updatedAt = :updatedAt"];
@@ -740,16 +740,21 @@ export class DynamoRepository implements Repository {
       ":positions": changes.positions,
       ":updatedAt": updatedAt,
     };
+    const remove: string[] = [];
     if (changes.imageId !== undefined) {
       set.push("imageId = :imageId");
       values[":imageId"] = changes.imageId;
-    }
+    } else remove.push("imageId");
+    if (changes.description !== undefined) {
+      set.push("description = :description");
+      values[":description"] = changes.description;
+    } else remove.push("description");
     try {
       const { Attributes } = await this.client.send(
         new UpdateCommand({
           TableName: this.tableName,
           Key: keys.prize(prizeId),
-          UpdateExpression: `SET ${set.join(", ")}${changes.imageId === undefined ? " REMOVE imageId" : ""}`,
+          UpdateExpression: `SET ${set.join(", ")}${remove.length > 0 ? ` REMOVE ${remove.join(", ")}` : ""}`,
           ConditionExpression: "attribute_exists(PK)",
           ExpressionAttributeNames: { "#name": "name" },
           ExpressionAttributeValues: values,
@@ -1452,6 +1457,7 @@ function toPrizeRecord(item: Record<string, unknown>): PrizeRecord {
   return {
     prizeId: item.prizeId as string,
     name: item.name as string,
+    description: item.description as string | undefined,
     quantity: Number(item.quantity ?? 0),
     positions: ((item.positions ?? []) as unknown[]).map(Number),
     imageId: item.imageId as string | undefined,

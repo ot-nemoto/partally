@@ -28,6 +28,8 @@ export const PRIZE_ARCHIVE_MAX_TOTAL_BYTES = ARCHIVE_MAX_TOTAL_BYTES;
 
 export interface PrizeArchiveItem {
   name: string;
+  /** 説明。無ければ説明なし */
+  description?: string;
   quantity: number;
   /** 渡す順位（小さい順） */
   positions: number[];
@@ -37,6 +39,8 @@ export interface PrizeArchiveItem {
 
 export interface ManifestPrize {
   name: string;
+  /** 説明。説明の無い景品と、説明を持つ前に書き出したファイルには無い */
+  description?: string;
   quantity: number;
   positions: number[];
   /** ZIP の中の画像のパス（prizes.json からの相対） */
@@ -53,7 +57,12 @@ interface Manifest {
 /** 景品の一覧を、ZIP の一覧の JSON に書く形にする */
 export function prizeManifest(prizes: PrizeArchiveItem[], addImage: AddImage): ManifestPrize[] {
   return prizes.map((p) => {
-    const entry: ManifestPrize = { name: p.name, quantity: p.quantity, positions: p.positions };
+    const entry: ManifestPrize = {
+      name: p.name,
+      ...(p.description ? { description: p.description } : {}),
+      quantity: p.quantity,
+      positions: p.positions,
+    };
     const image = addImage(p.image);
     if (image) entry.image = image;
     return entry;
@@ -106,10 +115,16 @@ export function parsePrizes(list: unknown[], file: (path: string) => Uint8Array 
   for (const [i, raw] of list.entries()) {
     const label = `${i + 1} 件目`;
     if (!isRecord(raw)) return fail(`${label}: 景品の形になっていません。`);
-    const parsed = prizeRequestSchema.safeParse({ name: raw.name, quantity: raw.quantity, positions: raw.positions });
+    const parsed = prizeRequestSchema.safeParse({
+      name: raw.name,
+      description: raw.description,
+      quantity: raw.quantity,
+      positions: raw.positions,
+    });
     if (!parsed.success) return fail(`${label}: ${issueText(parsed.error.issues)}`);
     const item: PrizeArchiveItem = {
       name: parsed.data.name,
+      ...(parsed.data.description ? { description: parsed.data.description } : {}),
       quantity: parsed.data.quantity,
       positions: [...parsed.data.positions].sort((a, b) => a - b),
     };

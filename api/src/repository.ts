@@ -63,6 +63,8 @@ export interface FavoriteRecord {
 export interface PrizeRecord {
   prizeId: string;
   name: string;
+  /** 説明。無ければ持たない */
+  description?: string;
   quantity: number;
   /** 渡す順位（小さい順） */
   positions: number[];
@@ -465,7 +467,7 @@ export interface Repository {
    */
   updatePrize(
     prizeId: string,
-    changes: Pick<PrizeRecord, "name" | "quantity" | "positions" | "imageId">,
+    changes: Pick<PrizeRecord, "name" | "description" | "quantity" | "positions" | "imageId">,
     updatedAt: string,
   ): Promise<PrizeRecord>;
   /** @throws NotFoundError */
