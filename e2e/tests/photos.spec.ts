@@ -297,7 +297,7 @@ test.describe("写真の投稿と公開", () => {
     await expect(galleryTile(b.page, removed)).toHaveCount(0);
   });
 
-  test("P1 みんなの写真と管理画面の写真で、「もっと見る」で続きが出る", async ({ browser }) => {
+  test("P2 みんなの写真と管理画面の写真で、「もっと見る」で続きが出る", async ({ browser }) => {
     test.setTimeout(240_000);
     await updateSettings(admin, { moderation: "post" });
     // 1 ページは 30 枚。短い間の上限（1 人 10 分に 30 回）に掛からないよう、2 人で 31 枚を送る
