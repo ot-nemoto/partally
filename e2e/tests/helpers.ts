@@ -29,7 +29,8 @@ const RUN_ID = Date.now().toString(36).slice(-5);
 export function unique(name: string): string {
   return `${name} ${RUN_ID}`;
 }
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? "admin";
+/** 管理者のパスワード（データの入った環境へ向けて流すときは環境変数で渡す） */
+export const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? "admin";
 
 /** スマホの画面の大きさ（参加者） */
 export const PHONE = { width: 390, height: 844 };

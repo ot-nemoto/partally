@@ -313,6 +313,8 @@ test("P0-10 画像付きの景品を順位に割り当てて公開すると、�
   const item = a.page.locator(".prize-list-item", { hasText: prizeName });
   await expect(item).toBeVisible();
   await expect(item.locator("img")).toBeVisible();
+  // 渡す順位は、続いている所を範囲にまとめて出す
+  await expect(item.locator(".prize-positions")).toHaveText("1 位・3 位・5〜10 位");
   await a.page.getByRole("tab", { name: "ランキング" }).click();
   await expect(a.page.locator(".ranking-table")).toContainText(prizeName);
 });

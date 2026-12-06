@@ -277,9 +277,20 @@ test.describe("写真の投稿と公開", () => {
     await expect.poll(async () => (await me(a.page)).points).toBe(a0.points + 2);
     expect((await me(b.page)).favoritesGiven).toBe(1);
     await a.page.goto("/mine");
-    await expect(a.page.locator(".photo-tile", { has: a.page.locator(`img[src*="${removed}"]`) })).toContainText(
-      "公開中",
-    );
+    const tile = a.page.locator(".photo-tile", { has: a.page.locator(`img[src*="${removed}"]`) });
+    await expect(tile).toContainText("公開中");
+    // 自分の写真を開くと、選ばれた数（♥）が出る。ポイントを伏せると出ない
+    const caption = a.page.locator(".lightbox-caption");
+    await tile.getByRole("button").click();
+    await expect(caption).toContainText("公開中 ・ ♥ 1");
+    await a.page.keyboard.press("Escape");
+    await updateSettings(admin, { showPoints: false });
+    await a.page.reload();
+    await tile.getByRole("button").click();
+    await expect(caption).toContainText("公開中");
+    await expect(caption).not.toContainText("♥");
+    await a.page.keyboard.press("Escape");
+    await updateSettings(admin, { showPoints: true });
 
     // 幹事が公開中の写真を削除すると、自分の写真から消え、お気に入りとポイントが戻る
     await adm.getByRole("button", { name: "公開中" }).click();
