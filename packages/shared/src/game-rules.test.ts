@@ -4,6 +4,7 @@ import {
   dobonResultLabel,
   formatRankRange,
   GAME_FORMAT_RULES,
+  gameStartProblem,
   hasGameAnswers,
   hasGameChoices,
   hasGameRanks,
@@ -184,5 +185,22 @@ describe("ドボン", () => {
     expect(gameAnswerRequestSchema.safeParse({ choiceIds: [] }).success).toBe(false);
     expect(gameAnswerRequestSchema.safeParse({ choiceIds: ["a", "a"] }).success).toBe(false);
     expect(gameAnswerRequestSchema.safeParse({ choiceIds: ["a"], choiceId: "a" }).success).toBe(false);
+  });
+
+  it("開始の条件: クイズ・ドボンは選択肢 2 個以上、合言葉は合言葉。ほかの形式は条件なし", () => {
+    const game = (format: (typeof GAME_FORMATS)[number], choices = 0, keyword?: string) => ({
+      format,
+      choices: Array.from({ length: choices }, () => ({})),
+      keyword,
+    });
+    expect(gameStartProblem(game("quiz", 1))).toBe("選択肢を 2 個以上入れてから開始してください");
+    expect(gameStartProblem(game("dobon", 0), "en")).toBe("Add at least 2 choices before starting");
+    expect(gameStartProblem(game("quiz", 2))).toBeUndefined();
+    expect(gameStartProblem(game("dobon", 2))).toBeUndefined();
+    expect(gameStartProblem(game("keyword"))).toBe("合言葉を入れてから開始してください");
+    expect(gameStartProblem(game("keyword", 0, "a"))).toBeUndefined();
+    for (const format of ["number", "vote", "lottery", "result"] as const) {
+      expect(gameStartProblem(game(format))).toBeUndefined();
+    }
   });
 });

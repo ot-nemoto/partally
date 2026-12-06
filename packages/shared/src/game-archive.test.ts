@@ -154,12 +154,12 @@ describe("ゲームの ZIP", () => {
     );
     expect(errorOf({ "games.json": manifest([], { version: 2 }) })).toContain("対応していない版");
     expect(errorOf({ "games.json": manifest([]) })).toContain("1 つも入っていません");
-    // クイズの選択肢が 1 つ、知らない形式、合言葉が無い、範囲が重なる
+    // 選択肢を付けられない形式に選択肢、知らない形式、合言葉を付けられない形式に合言葉、範囲が重なる
     expect(
-      errorOf({ "games.json": manifest([{ format: "quiz", name: "Q", choices: [{ text: "a", points: 1 }] }]) }),
+      errorOf({ "games.json": manifest([{ format: "result", name: "Q", choices: [{ text: "a", points: 1 }] }]) }),
     ).toContain("1 件目（Q）: choices");
     expect(errorOf({ "games.json": manifest([{ format: "bingo", name: "B" }]) })).toContain("format");
-    expect(errorOf({ "games.json": manifest([{ format: "keyword", name: "K" }]) })).toContain("keyword");
+    expect(errorOf({ "games.json": manifest([{ format: "vote", name: "K", keyword: "a" }]) })).toContain("keyword");
     expect(
       errorOf({
         "games.json": manifest([

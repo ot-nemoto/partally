@@ -399,17 +399,13 @@ export const gameRequestSchema = z
     correctNumber: gameNumber.optional(),
     /** 投票で、投票した人に入る点数。省くと 0（入らない） */
     voterPoints: points.optional(),
-    /** 合言葉（参加者には見せない）。合言葉の形式では必須 */
+    /** 合言葉（参加者には見せない）。合言葉の形式だけ。省くとまだ決めていない（開始できない） */
     keyword: keywordText.optional(),
     /**
      * 更新のとき、画面が持っているゲームの updatedAt。保存済みのものと違えば（ほかで直されていれば）上書きせず 409 にする。
      * 省くと確かめない
      */
     baseUpdatedAt: z.string().max(40).optional(),
-  })
-  .refine((v) => !hasGameChoices(v) || ((v.choices?.length ?? 0) >= GAME_CHOICES_MIN && !v.slots?.length), {
-    message: `クイズ・ドボンは選択肢を ${GAME_CHOICES_MIN}〜${GAME_CHOICES_MAX} 個にしてください`,
-    path: ["choices"],
   })
   .refine((v) => hasGameChoices(v) || !v.choices?.length, {
     message: "選択肢を付けられるのはクイズ・ドボンだけです",
@@ -427,8 +423,9 @@ export const gameRequestSchema = z
     message: "正解の数を付けられるのは数値予想だけです",
     path: ["correctNumber"],
   })
-  .refine((v) => (v.format === "keyword") === (v.keyword !== undefined), {
-    message: "合言葉の形式では合言葉を入れてください（ほかの形式には付けられません）",
+  // 合言葉は省ける（作りかけを保存できる）。無いと開始できない（gameStartProblem）
+  .refine((v) => v.format === "keyword" || v.keyword === undefined, {
+    message: "合言葉を付けられるのは合言葉の形式だけです",
     path: ["keyword"],
   })
   .refine((v) => v.keyword === undefined || normalizeKeyword(v.keyword) !== "", {

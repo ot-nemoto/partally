@@ -3,7 +3,7 @@ import { ordinalRange } from "./ordinal.js";
  * ゲームの決まり（形式によらない部分と、形式ごとの集計）。API と画面の両方で使う。
  * 数値予想の順位付け・投票の集計・合言葉の比べ方・抽選の並べ替え・確定の条件など
  */
-import type { GameAnswerRequest } from "./schemas.js";
+import { GAME_CHOICES_MIN, type GameAnswerRequest } from "./schemas.js";
 import type { GameFormat } from "./types.js";
 
 /** 形式ごとの決まり。形式を足すときは、ここと API の点数の数え方（api/src/scoring.ts の GAME_SCORING）を足す */
@@ -162,6 +162,31 @@ export function normalizeKeyword(input: string): string {
     .toLowerCase()
     .replace(/\s+/g, "")
     .replace(/[\u30a1-\u30f6]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x60));
+}
+
+/**
+ * ゲームを開始できない理由（参加者が答えられない）。開始できるなら undefined。
+ * 選択肢が 2 個に満たないクイズ・ドボン、合言葉の無い合言葉の形式は開始できない。
+ * 点数・枠・正解の数は開始した後に決めてよいので、ここでは見ない（確定のとき gameConfirmProblem で見る）
+ */
+export function gameStartProblem(
+  game: {
+    format: GameFormat;
+    choices: unknown[];
+    keyword?: string;
+  },
+  lang: "ja" | "en" = "ja",
+): string | undefined {
+  const en = lang === "en";
+  if (hasGameChoices(game) && game.choices.length < GAME_CHOICES_MIN) {
+    return en
+      ? `Add at least ${GAME_CHOICES_MIN} choices before starting`
+      : `選択肢を ${GAME_CHOICES_MIN} 個以上入れてから開始してください`;
+  }
+  if (game.format === "keyword" && game.keyword === undefined) {
+    return en ? "Enter the keyword before starting" : "合言葉を入れてから開始してください";
+  }
+  return undefined;
 }
 
 /**
