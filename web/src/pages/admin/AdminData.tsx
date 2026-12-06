@@ -222,6 +222,14 @@ export function AdminData() {
             setMessage(["取り込みました。", "Imported."]);
             void load();
           }}
+          onStopped={() => {
+            setImported(undefined);
+            setMessage([
+              "取り込みは途中で止まりました。取り込めたものだけ入っています。",
+              "The import stopped partway. Only what was imported before it stopped is in.",
+            ]);
+            void load();
+          }}
         />
       )}
     </section>

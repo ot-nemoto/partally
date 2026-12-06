@@ -33,7 +33,10 @@ export function DataImportDialog(props: {
   data: DataArchive;
   current: CurrentData;
   onClose: () => void;
+  /** すべて取り込めた */
   onDone: () => void;
+  /** 途中で止まった後に閉じた（そこまでに取り込んだものは入っている） */
+  onStopped: () => void;
 }) {
   const t = useT();
   const { data, current } = props;
@@ -309,7 +312,8 @@ export function DataImportDialog(props: {
     <Modal
       className="dialog import-dialog"
       label={t("インポート", "Import")}
-      onClose={props.onClose}
+      // 途中で止まった後は、どう閉じても止まったことを伝える（取り込めたものを見せるため、一覧も読み直す）
+      onClose={finished ? props.onStopped : props.onClose}
       closable={!running}
     >
       <div className="card">
@@ -426,7 +430,7 @@ export function DataImportDialog(props: {
         {error && <p className="error">{error}</p>}
         <div className="buttons">
           {finished ? (
-            <button type="button" className="primary" onClick={props.onDone}>
+            <button type="button" className="primary" onClick={props.onStopped}>
               {t("閉じる", "Close")}
             </button>
           ) : (
