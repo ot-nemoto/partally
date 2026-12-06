@@ -15,6 +15,7 @@ import {
   type GameFormat,
   type GameResponse,
   gameFormatLabel,
+  hasGameChoices,
   hasGameRanks,
   POINTS_MAX,
   rankUnit,
@@ -143,7 +144,9 @@ export function GameFormDialog(props: {
   );
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
-  const quiz = format === "quiz";
+  /** 選択肢から選ぶ形式（クイズ・ドボン）。選択肢の欄を出す */
+  const quiz = hasGameChoices({ format });
+  const dobonGame = format === "dobon";
   const numberGame = format === "number";
   const voteGame = format === "vote";
   const keywordGame = format === "keyword";
@@ -394,6 +397,29 @@ export function GameFormDialog(props: {
         {!ranked && (
           <fieldset className="game-form-slots">
             <legend>{t(`${label}と点数`, `${label}s and points`)}</legend>
+            {dobonGame && (
+              <p className="muted small">
+                {t(
+                  "点数を 0 にした選択肢が外れです。外れを 1 つでも選んだ人は 0 点になります。",
+                  "Answers with 0 points are misses. Anyone who picks even one miss gets 0 points.",
+                )}
+                {rows.length > 0 && rows.every((r) => r.points === 0) && (
+                  <strong className="error">
+                    {" "}
+                    {t(
+                      "当たり（1 点以上の選択肢）がありません。",
+                      "There are no hits (answers with 1 or more points).",
+                    )}
+                  </strong>
+                )}
+                {rows.length > 0 && rows.every((r) => r.points > 0) && (
+                  <strong className="error">
+                    {" "}
+                    {t("外れ（0 点の選択肢）がありません。", "There are no misses (answers with 0 points).")}
+                  </strong>
+                )}
+              </p>
+            )}
             {rows.map((r, i) => (
               <div key={r.key} className="game-form-slot">
                 <label className="field">

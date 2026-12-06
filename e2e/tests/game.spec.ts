@@ -747,6 +747,80 @@ test.describe("形式別", () => {
     expect((await mustGetGame(game.gameId)).drawOrder).toBeFalsy();
   });
 
+  test("P1 ドボン：選択肢をいくつでも選んで決定し、当たりだけなら点数の合計、外れを 1 つでも選ぶと 0 点（ドボン）になる", async ({
+    browser,
+  }) => {
+    const a = await participant(browser, admin, unique("ドボン 一郎"));
+    const b = await participant(browser, admin, unique("ドボン 二郎"));
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/games");
+    const name = unique("今月誕生日の人は").normalize("NFKC");
+
+    // 管理画面で、形式「ドボン」を選んで作る（点数 0 の選択肢が外れ）
+    await adm.getByRole("button", { name: "ゲームを作る" }).click();
+    const form = adm.locator("dialog.game-dialog[open]");
+    await form.locator("label.game-format-panel", { hasText: "ドボン" }).click();
+    await expect(form).toContainText("点数を 0 にした選択肢が外れです");
+    await form.getByLabel("名前", { exact: true }).fill(name);
+    const rows = [
+      ["田中さん", "10"],
+      ["鈴木さん", "0"],
+      ["佐藤さん", "5"],
+    ];
+    for (const [i, [text, points]] of rows.entries()) {
+      await form.getByRole("textbox", { name: new RegExp(`^選択肢 ${i + 1}`) }).fill(text!);
+      await form.locator(".game-form-slot").nth(i).getByLabel("点数").fill(points!);
+    }
+    await form.getByRole("button", { name: "保存" }).click();
+    await expect(form).toHaveCount(0);
+    const card = gameCard(adm, name);
+    await expect(card.locator(".game-format")).toContainText("ドボン");
+    await card.getByRole("button", { name: "開始" }).click();
+    await expect(card.locator(".status")).toHaveText("開催中");
+
+    // a は当たりを 2 つ選ぶ。選ぶ・外すを切り替えられ、決定した後は選び直せない
+    await a.page.goto("/game");
+    await expect(a.page.locator(".game-dobon-note")).toContainText("外れを 1 つでも選ぶと 0 点");
+    const decide = a.page.getByRole("button", { name: "決定" });
+    await expect(decide).toBeDisabled();
+    await a.page.getByRole("button", { name: "田中さん" }).click();
+    await a.page.getByRole("button", { name: "鈴木さん" }).click();
+    await a.page.getByRole("button", { name: "鈴木さん" }).click();
+    await a.page.getByRole("button", { name: "佐藤さん" }).click();
+    await expect(a.page.locator(".game-dobon-count")).toHaveText("2 個を選んでいます");
+    await decide.click();
+    await expect(a.page.locator(".game-done-stamp")).toBeVisible();
+    await expect(a.page.getByRole("button", { name: "田中さん" })).toBeDisabled();
+    await expect(a.page.getByRole("button", { name: "佐藤さん" })).toHaveAttribute("aria-pressed", "true");
+
+    // b は当たりと外れを選ぶ
+    await b.page.goto("/game");
+    await b.page.getByRole("button", { name: "田中さん" }).click();
+    await b.page.getByRole("button", { name: "鈴木さん" }).click();
+    await b.page.getByRole("button", { name: "決定" }).click();
+    await expect(b.page.locator(".game-done-stamp")).toBeVisible();
+
+    await card.getByRole("button", { name: "終了" }).click();
+    await acceptConfirm(adm);
+    await expect(card.locator(".status")).toHaveText("終了");
+
+    // a は 10 + 5 = 15 点、b はドボンで 0 点
+    await a.page.goto("/");
+    await expect(awardOf(a.page, name)).toContainText("当たり 2 個");
+    await expect(awardOf(a.page, name)).toContainText("+15");
+    await b.page.goto("/");
+    await expect(awardOf(b.page, name)).toContainText("ドボン");
+
+    // 幹事の回答者の一覧に、人ごとの選んだもの・結果と、選択肢ごとの人数（外れは「外れ」）が出る
+    await card.getByRole("button", { name: "回答者を見る" }).click();
+    const answers = adm.locator("dialog[open]");
+    await expect(answers.locator(".game-dobon-answers tbody tr")).toHaveCount(2);
+    await expect(answers.locator(".game-dobon-answers tbody tr").first()).toContainText("田中さん、佐藤さん");
+    await expect(answers.locator(".game-dobon-answers tbody tr").first()).toContainText("15");
+    await expect(answers.locator(".game-dobon-answers tbody tr").nth(1)).toContainText("ドボン");
+    await expect(answers.locator(".quiz-result", { hasText: "鈴木さん" })).toContainText("外れ・1 人");
+  });
+
   test("P2 画像付きのクイズ（問題と選択肢）では、選択肢が画像付きの大きいボタン（2 列）になる", async ({ browser }) => {
     const a = await participant(browser, admin, unique("画像 一郎"));
     const { page: adm } = await adminPage(browser);

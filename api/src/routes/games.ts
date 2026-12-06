@@ -84,7 +84,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     if (!body.ok) return body.response;
     const game = await repo.getGame(c.req.param("gameId") ?? "");
     if (!game) return fail(c, 404, "not_found");
-    const { choiceId, value, targetUserId, text, entry } = body.data;
+    const { choiceId, choiceIds, value, targetUserId, text, entry } = body.data;
     const userId = c.get("user").userId;
     // 形式ごとに決まった項目で答える（形式に合わない答えや、結果入力への答えは受け付けない）
     const field = GAME_FORMAT_RULES[game.format].answerField;
@@ -92,6 +92,9 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     if (!fits) return fail(c, 400, "bad_request", "このゲームには、その形では答えられません");
     if (game.status !== "open") return fail(c, 409, "game_closed");
     if (choiceId !== undefined && !game.choices.some((ch) => ch.choiceId === choiceId)) {
+      return fail(c, 400, "bad_request", "選択肢がありません");
+    }
+    if (choiceIds !== undefined && !choiceIds.every((id) => game.choices.some((ch) => ch.choiceId === id))) {
       return fail(c, 400, "bad_request", "選択肢がありません");
     }
     if (targetUserId !== undefined) {
@@ -124,6 +127,8 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       gameId: game.gameId,
       userId,
       choiceId,
+      // ドボンの選択肢は、選択肢の順にそろえて保存する
+      choiceIds: choiceIds && game.choices.map((ch) => ch.choiceId).filter((id) => choiceIds.includes(id)),
       value,
       targetUserId,
       text,
@@ -158,7 +163,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       const shown =
         game.format === "result"
           ? awards
-          : game.format === "quiz"
+          : game.format === "quiz" || game.format === "dobon"
             ? []
             : awards.filter((a) => a.points > 0 && a.slotName !== "投票");
       for (const a of shown) {
@@ -173,23 +178,33 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       const correct =
         game.format === "quiz"
           ? correctChoices.map((ch) => ch.text).join("・") || undefined
-          : game.format === "number"
-            ? game.correctNumber?.toString()
-            : game.format === "keyword"
-              ? game.keyword
-              : undefined;
+          : game.format === "dobon"
+            ? game.choices
+                .filter((ch) => ch.points > 0)
+                .map((ch) => ch.text)
+                .join("・") || undefined
+            : game.format === "number"
+              ? game.correctNumber?.toString()
+              : game.format === "keyword"
+                ? game.keyword
+                : undefined;
       const myAnswer =
         mine === undefined
           ? undefined
           : game.format === "quiz"
             ? game.choices.find((ch) => ch.choiceId === mine.choiceId)?.text
-            : game.format === "number"
-              ? mine.value?.toString()
-              : game.format === "vote"
-                ? mine.targetUserId && nameOf(mine.targetUserId)
-                : game.format === "keyword"
-                  ? mine.text
-                  : undefined;
+            : game.format === "dobon"
+              ? game.choices
+                  .filter((ch) => mine.choiceIds?.includes(ch.choiceId))
+                  .map((ch) => ch.text)
+                  .join("・") || undefined
+              : game.format === "number"
+                ? mine.value?.toString()
+                : game.format === "vote"
+                  ? mine.targetUserId && nameOf(mine.targetUserId)
+                  : game.format === "keyword"
+                    ? mine.text
+                    : undefined;
       return {
         gameId: game.gameId,
         name: game.name,
@@ -257,6 +272,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
             userId: a.userId,
             displayName: nameOf(a.userId),
             choiceId: a.choiceId,
+            choiceIds: a.choiceIds,
             value: a.value,
             targetUserId: a.targetUserId,
             targetDisplayName: nameOf(a.targetUserId),

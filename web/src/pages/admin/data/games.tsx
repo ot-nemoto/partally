@@ -181,6 +181,7 @@ export function GamePreview(props: { items: GameArchiveItem[] }) {
 function contentsOf(g: GameArchiveItem): string {
   switch (g.format) {
     case "quiz":
+    case "dobon":
       return tr(`選択肢 ${g.choices.length}`, `${g.choices.length} ${g.choices.length === 1 ? "choice" : "choices"}`);
     case "result":
       return tr(`枠 ${g.slots.length}`, `${g.slots.length} ${g.slots.length === 1 ? "slot" : "slots"}`);

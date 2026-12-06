@@ -14,6 +14,7 @@ import { NumberField } from "./NumberField";
 /** 参加者がゲームに送る答え */
 export type GameAnswerBody =
   | { choiceId: string }
+  | { choiceIds: string[] }
   | { value: number }
   | { targetUserId: string }
   | { text: string }
@@ -21,7 +22,7 @@ export type GameAnswerBody =
 
 /**
  * 開催中のゲームの画面の中身（参加者の画面と、管理画面のプレビューで共通）。
- * クイズは選択肢から選び、数値予想は数を入れ、投票は参加者から 1 人を選んで「決定」で送る（送った後は答え直せない）。
+ * クイズは選択肢から選び、ドボンは選択肢をいくつでも選び、数値予想は数を入れ、投票は参加者から 1 人を選んで「決定」で送る（送った後は答え直せない）。
  * 合言葉は言葉を入れて送り（正解するまで送り直せる）、抽選は参加する。答えたら「対応済み」のスタンプを出す。結果入力は名前と説明だけ。
  * 答えは onAnswer に渡す（参加者の画面は API に送り、プレビューは送らない）
  */
@@ -44,6 +45,8 @@ export function GameView(props: {
   const [value, setValue] = useState(Number.NaN);
   /** クイズで選んでいる選択肢（「決定」を押すまで送らない） */
   const [picked, setPicked] = useState<string>();
+  /** ドボンで選んでいる選択肢（押すたびに選ぶ・外す。「決定」を押すまで送らない） */
+  const [pickedMany, setPickedMany] = useState<string[]>([]);
 
   // 別のゲームに変わったら、入れている数と選んでいる選択肢を消す
   const gameId = game.gameId;
@@ -51,6 +54,7 @@ export function GameView(props: {
   useEffect(() => {
     setValue(Number.NaN);
     setPicked(undefined);
+    setPickedMany([]);
   }, [gameId]);
 
   return (
@@ -102,6 +106,62 @@ export function GameView(props: {
               disabled={sending !== undefined || picked === undefined}
               onClick={() => picked && onAnswer({ choiceId: picked }, picked)}
             />
+          )}
+        </>
+      ) : game.format === "dobon" ? (
+        <>
+          <p className="game-dobon-note">
+            {t(
+              "当たりをいくつでも選べます。外れを 1 つでも選ぶと 0 点（ドボン）です。",
+              "Pick as many hits as you like. Picking even one miss gives 0 points (bust).",
+            )}
+          </p>
+          <div className={game.choices.some((ch) => ch.imageUrl) ? "quiz-choices with-images" : "quiz-choices"}>
+            {game.choices.map((ch) => {
+              const answered = (game.myChoiceIds?.length ?? 0) > 0;
+              const selected = (answered ? (game.myChoiceIds ?? []) : pickedMany).includes(ch.choiceId);
+              return (
+                <button
+                  key={ch.choiceId}
+                  type="button"
+                  className={selected ? "quiz-choice selected" : "quiz-choice"}
+                  aria-pressed={selected}
+                  disabled={sending !== undefined || answered}
+                  onClick={() =>
+                    setPickedMany((prev) =>
+                      prev.includes(ch.choiceId) ? prev.filter((id) => id !== ch.choiceId) : [...prev, ch.choiceId],
+                    )
+                  }
+                >
+                  {ch.imageUrl && <img className="quiz-choice-image" src={ch.imageUrl} alt="" />}
+                  <span className="quiz-choice-text">
+                    <span className="quiz-check" aria-hidden="true">
+                      {selected ? "✓" : ""}
+                    </span>
+                    <span>{ch.text}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          {error && <p className="error">{error}</p>}
+          {game.myChoiceIds?.length ? (
+            <DoneStamp />
+          ) : (
+            <>
+              <p className="muted small game-dobon-count">
+                {t(`${pickedMany.length} 個を選んでいます`, `${pickedMany.length} selected`)}
+              </p>
+              <DecideButton
+                disabled={sending !== undefined || pickedMany.length === 0}
+                onClick={() =>
+                  onAnswer(
+                    { choiceIds: game.choices.map((ch) => ch.choiceId).filter((id) => pickedMany.includes(id)) },
+                    "dobon",
+                  )
+                }
+              />
+            </>
           )}
         </>
       ) : game.format === "lottery" ? (

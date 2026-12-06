@@ -55,13 +55,15 @@ export function GamePreviewDialog(props: { game: GameDto; members: UserDto[]; on
     const next: CurrentGameDto =
       "choiceId" in body
         ? { ...current, myChoiceId: body.choiceId }
-        : "value" in body
-          ? { ...current, myValue: body.value }
-          : "targetUserId" in body
-            ? { ...current, myTargetUserId: body.targetUserId }
-            : "entry" in body
-              ? { ...current, myEntry: true }
-              : { ...current, myKeywordCorrect: current.myKeywordCorrect || correct };
+        : "choiceIds" in body
+          ? { ...current, myChoiceIds: body.choiceIds }
+          : "value" in body
+            ? { ...current, myValue: body.value }
+            : "targetUserId" in body
+              ? { ...current, myTargetUserId: body.targetUserId }
+              : "entry" in body
+                ? { ...current, myEntry: true }
+                : { ...current, myKeywordCorrect: current.myKeywordCorrect || correct };
     setCurrent(next);
     return { game: next, correct };
   }
