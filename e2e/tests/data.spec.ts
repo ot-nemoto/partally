@@ -47,8 +47,8 @@ test.afterEach(async ({ browser }) => {
 
 type Game = { gameId: string; name: string; status: string; format: string; correctNumber?: number };
 type Round = { roundId: string; name: string; gameIds: string[] };
-type Prize = { prizeId: string; name: string; imageId?: string; positions: number[] };
-type Item = { itemId: string; title: string; hidden: boolean };
+type Prize = { prizeId: string; name: string; description?: string; imageId?: string; positions: number[] };
+type Item = { itemId: string; title: string; hidden: boolean; columnName?: string };
 
 const gamesNamed = async (name: string): Promise<Game[]> =>
   ((await admin.get("/admin/games")).games as Game[]).filter((g) => g.name === name);
@@ -76,7 +76,7 @@ async function rejectedMessage(adm: Page, file: { name: string; mimeType: string
   return message;
 }
 
-test("P1 ZIP に書き出したゲーム（ラウンドを含む）・景品（画像を含む）・スケジュール（見せない列と日付）・設定を、取り込むと戻せる", async ({
+test("P1 ZIP に書き出したゲーム（ラウンドを含む）・景品（画像・説明を含む）・スケジュール（見せない列・列の名前と日付）・設定を、取り込むと戻せる", async ({
   browser,
 }) => {
   const quizName = unique("E2E 移行のクイズ");
@@ -85,9 +85,11 @@ test("P1 ZIP に書き出したゲーム（ラウンドを含む）・景品（�
   const prizeName = unique("E2E 移行の景品");
   const itemTitle = unique("E2E 移行の見せない");
   titles.push(itemTitle);
+  const prizeDescription = "移行する説明\n2 行目";
+  const columnName = unique("E2E 移行の列").slice(0, 20);
   const date = "2026-12-20";
 
-  // 準備：ラウンドに入れた 2 問、画像付きの景品（画面から）、見せない列の項目、イベントの日付と設定
+  // 準備：ラウンドに入れた 2 問、画像・説明付きの景品（画面から）、名前のある見せない列の項目、イベントの日付と設定
   const { game: quiz } = await admin.post("/admin/games", {
     format: "quiz",
     name: quizName,
@@ -111,6 +113,7 @@ test("P1 ZIP に書き出したゲーム（ラウンドを含む）・景品（�
     durationMinutes: 30,
     column: 49,
     hidden: true,
+    columnName,
   });
   // ホームでの発表は、終了する前でも取り込みでオンになり得る（順位だけオン・景品はオフで、取り違えないことも確かめる）
   await updateSettings(admin, { uploadPoints: 7, rankingVisible: true, scheduleDate: date, homeRankVisible: true });
@@ -119,6 +122,7 @@ test("P1 ZIP に書き出したゲーム（ラウンドを含む）・景品（�
   await adm.getByRole("button", { name: "景品を登録" }).click();
   const prizeDialog = adm.locator("dialog[open]");
   await prizeDialog.getByLabel("名前").fill(prizeName);
+  await prizeDialog.getByLabel("説明（任意）").fill(prizeDescription);
   await prizeDialog.getByPlaceholder("例: 1, 3, 5-10").fill("1");
   await prizeDialog
     .locator("input[type=file]")
@@ -136,7 +140,7 @@ test("P1 ZIP に書き出したゲーム（ラウンドを含む）・景品（�
   expect(file.suggestedFilename()).toMatch(/^partally-data-.+\.zip$/);
   await expect(adm.getByText("ゲーム・景品・スケジュール・設定を書き出しました。")).toBeVisible();
 
-  // ZIP の中身：このテストで作ったものが、ラウンド・画像・見せない列・日付・設定ごと入っている
+  // ZIP の中身：このテストで作ったものが、ラウンド・画像・説明・見せない列・列の名前・日付・設定ごと入っている
   const contents = readArchive(new Uint8Array(readFileSync((await file.path())!)), DATA_ARCHIVE_MANIFEST);
   expect(contents.ok, contents.ok ? "" : contents.error).toBe(true);
   if (!contents.ok) return;
@@ -154,8 +158,9 @@ test("P1 ZIP に書き出したゲーム（ラウンドを含む）・景品（�
   const prizes = manifest.prizes.filter((p) => p.name === prizeName);
   expect(prizes).toHaveLength(1);
   expect(prizes[0]!.image).toBeTruthy();
+  expect(prizes[0]!.description).toBe(prizeDescription);
   const items = manifest.schedule.items.filter((i) => i.title === itemTitle);
-  expect(items.map((i) => i.hidden)).toEqual([true]);
+  expect(items.map((i) => [i.hidden, i.columnName])).toEqual([[true, columnName]]);
   expect(manifest.schedule.date).toBe(date);
   expect(manifest.settings.uploadPoints).toBe(7);
   expect([manifest.settings.homeRankVisible, manifest.settings.homePrizeVisible]).toEqual([true, false]);
@@ -188,6 +193,10 @@ test("P1 ZIP に書き出したゲーム（ラウンドを含む）・景品（�
   await expect(dialog.getByText("景品（1 件）", { exact: true })).toBeVisible();
   await expect(dialog.getByText("スケジュール（1 件）", { exact: true })).toBeVisible();
   await expect(dialog.getByRole("cell", { name: /（見せない）/ })).toBeVisible();
+  // 取り込む前の一覧に、景品の説明（1 行目）と列の名前が出る
+  await expect(dialog.getByRole("cell", { name: prizeName })).toContainText("移行する説明");
+  await expect(dialog.getByRole("cell", { name: prizeName })).not.toContainText("2 行目");
+  await expect(dialog.getByRole("cell", { name: /（見せない）/ })).toContainText(`「${columnName}」`);
   await dialog.getByRole("checkbox", { name: "設定", exact: true }).check();
   await expect(dialog.getByRole("row", { name: /^参加者への公開/ })).toContainText(
     "ホームの順位 見せる・ホームの景品 見せない",
@@ -211,11 +220,16 @@ test("P1 ZIP に書き出したゲーム（ラウンドを含む）・景品（�
   expect(importedNumber?.correctNumber).toBe(42);
   const rounds = ((await admin.get("/admin/rounds")).rounds as Round[]).filter((r) => r.name === roundName);
   expect(rounds.map((r) => r.gameIds)).toContainEqual([importedQuiz!.gameId, importedNumber!.gameId]);
-  // 景品は画像ごと、スケジュールは見せない列のまま追加される
+  // 景品は画像・説明ごと、スケジュールは見せない列・列の名前のまま追加される
   const importedPrizes = await prizesNamed(prizeName);
   expect(importedPrizes).toHaveLength(2);
-  for (const p of importedPrizes) expect([p.imageId ? "image" : "none", p.positions]).toEqual(["image", [1]]);
-  expect((await itemsTitled(itemTitle)).map((i) => i.hidden)).toEqual([true, true]);
+  for (const p of importedPrizes) {
+    expect([p.imageId ? "image" : "none", p.positions, p.description]).toEqual(["image", [1], prizeDescription]);
+  }
+  expect((await itemsTitled(itemTitle)).map((i) => [i.hidden, i.columnName])).toEqual([
+    [true, columnName],
+    [true, columnName],
+  ]);
   // 設定と日付も戻る
   const { settings } = await admin.get("/admin/settings");
   expect([settings.uploadPoints, settings.rankingVisible, settings.scheduleDate]).toEqual([7, true, date]);
