@@ -107,6 +107,19 @@ describe("API", () => {
       const empty = (await admin("POST", "/api/admin/rounds", { name: "空", gameIds: [] })).body.round;
       expect((await admin("POST", `/api/admin/rounds/${empty.roundId}/open`)).status).toBe(409);
 
+      // 開始できないゲーム（選択肢の無いクイズ・合言葉の無い合言葉）があれば、まとめて理由を添えて 409（下書きのまま）
+      const blank = (await admin("POST", "/api/admin/games", { format: "quiz", name: "作りかけ" })).body.game;
+      const noKeyword = (await admin("POST", "/api/admin/games", { format: "keyword", name: "宝探し" })).body.game;
+      const r3 = (await admin("POST", "/api/admin/rounds", { name: "R3", gameIds: [blank.gameId, noKeyword.gameId] }))
+        .body.round;
+      const blocked = await admin("POST", `/api/admin/rounds/${r3.roundId}/open`);
+      expect(blocked.status).toBe(409);
+      expect(blocked.body.message).toBe(
+        "「作りかけ」: 選択肢を 2 個以上入れてから開始してください\n「宝探し」: 合言葉を入れてから開始してください",
+      );
+      expect(await statuses(admin)).toMatchObject({ 作りかけ: "draft", 宝探し: "draft" });
+      await admin("DELETE", `/api/admin/rounds/${r3.roundId}`);
+
       // 終了できない問題があれば、理由を添えて 409（ゲームは開始中のまま）
       const number = (await admin("POST", "/api/admin/games", { format: "number", name: "数" })).body.game;
       await admin("PUT", `/api/admin/rounds/${r1.roundId}`, { name: "R1", gameIds: [q1.gameId, number.gameId] });

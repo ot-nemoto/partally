@@ -163,7 +163,10 @@ export function GameFormDialog(props: {
   const maxRows = quiz ? GAME_CHOICES_MAX : GAME_SLOTS_MAX;
   // 確定した結果入力は、最後の枠を消せない（入ったポイントが消えないように）
   const lastSlotLocked = format === "result" && game?.status === "confirmed";
-  const minRows = quiz ? GAME_CHOICES_MIN : lastSlotLocked ? 1 : 0;
+  // 選択肢は 0 個でも保存できる（作りかけ）。2 個に満たないと開始できない（gameStartProblem）
+  const minRows = lastSlotLocked ? 1 : 0;
+  // 開始した後の合言葉は外せない（サーバーも断る）
+  const keywordRequired = game !== undefined && game.status !== "draft" && game.keyword !== undefined;
 
   function update(key: string, changes: Partial<RowDraft>) {
     setRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...changes } : r)));
@@ -210,7 +213,9 @@ export function GameFormDialog(props: {
       ranks: ranked ? ranks.map(({ from, to, points }) => ({ from, to, points })) : [],
       correctNumber: numberGame && !Number.isNaN(correctNumber) ? correctNumber : undefined,
       voterPoints: voteGame ? voterPoints : undefined,
-      keyword: keywordGame ? keyword : undefined,
+      // 空なら、まだ決めていない（合言葉が無いと開始できない）。開始した後は外せないので、空白だけでもそのまま送り、
+      // 「外せません」ではなく「文字を入れてください」で断られるようにする
+      keyword: keywordGame && (keywordRequired || keyword.trim() !== "") ? keyword : undefined,
       // 開いた後にほかで直されていたら、上書きせずに知らせる
       baseUpdatedAt: game?.updatedAt,
     };
@@ -332,12 +337,12 @@ export function GameFormDialog(props: {
                   maxLength={GAME_KEYWORD_MAX_LENGTH}
                   placeholder={t("例: パーティー", "e.g. party")}
                   autoComplete="off"
-                  required
+                  required={keywordRequired}
                 />
                 <span className="muted small">
                   {t(
-                    "参加者には見せません。終了した後に直すと、今の合言葉に合う答えだけで数え直します。",
-                    "Not shown to participants. If you change it after ending, only answers that match the new keyword are counted.",
+                    "参加者には見せません。空のままでも保存できますが、合言葉が無いと開始できません。終了した後に直すと、今の合言葉に合う答えだけで数え直します。",
+                    "Not shown to participants. You can save without it, but the game can’t start until it has one. If you change it after ending, only answers that match the new keyword are counted.",
                   )}
                 </span>
               </label>
@@ -499,6 +504,14 @@ export function GameFormDialog(props: {
                 )}
               </div>
             ))}
+            {quiz && rows.length < GAME_CHOICES_MIN && (
+              <p className="muted small">
+                {t(
+                  `選択肢が ${GAME_CHOICES_MIN} 個に満たないままでも保存できますが、開始できません。`,
+                  `You can save with fewer than ${GAME_CHOICES_MIN} choices, but the game can’t start.`,
+                )}
+              </p>
+            )}
             {canChangeRows ? (
               <button
                 type="button"

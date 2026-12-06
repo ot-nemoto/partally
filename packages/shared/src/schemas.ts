@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { EPITHET_MAX_LENGTH } from "./epithet.js";
-import { hasGameChoices, hasGameRanks, normalizeKeyword } from "./game-rules.js";
+import { GAME_CHOICES_MAX, hasGameChoices, hasGameRanks, normalizeKeyword } from "./game-rules.js";
 import type { TieBreakKey } from "./types.js";
 
 export const NAME_MAX_LENGTH = 20;
@@ -275,8 +275,6 @@ export const GAME_DESCRIPTION_MAX_LENGTH = 500;
 export const GAME_SLOT_NAME_MAX_LENGTH = 30;
 export const GAME_SLOTS_MAX = 20;
 export const GAME_CHOICE_TEXT_MAX_LENGTH = 100;
-export const GAME_CHOICES_MIN = 2;
-export const GAME_CHOICES_MAX = 10;
 /** 1 つのゲームで選べる人数の上限（参加者は 80 名程度の想定） */
 export const GAME_MEMBERS_MAX = 1000;
 /** 数値予想で答えられる数の範囲（整数） */
@@ -340,7 +338,7 @@ const oneLine = (max: number) =>
 
 /**
  * ゲーム。形式は作るときに決め、後から変えない（更新で違う形式を送ると 400）。
- * - quiz: 選択肢（2〜10 個）ごとに点数を決める。slots は送らない
+ * - quiz: 選択肢（0〜10 個。開始するには 2 個以上）ごとに点数を決める。slots は送らない
  * - dobon: quiz と同じ形の選択肢を決める（点数が 0 の選択肢が外れ）。slots は送らない
  * - result: 枠（0〜20 個。名前だけで作り、枠は後から足せる）ごとに点数と人を決める。1 人は 1 つの枠にだけ入る。choices は送らない
  * - number: 点数の範囲（順位の始まりと終わり・点数。0〜20 個、重ねない）と、正解の数（確定までに入れる）を決める。choices・slots は送らない
@@ -399,17 +397,13 @@ export const gameRequestSchema = z
     correctNumber: gameNumber.optional(),
     /** 投票で、投票した人に入る点数。省くと 0（入らない） */
     voterPoints: points.optional(),
-    /** 合言葉（参加者には見せない）。合言葉の形式では必須 */
+    /** 合言葉（参加者には見せない）。合言葉の形式だけ。省くとまだ決めていない（開始できない） */
     keyword: keywordText.optional(),
     /**
      * 更新のとき、画面が持っているゲームの updatedAt。保存済みのものと違えば（ほかで直されていれば）上書きせず 409 にする。
      * 省くと確かめない
      */
     baseUpdatedAt: z.string().max(40).optional(),
-  })
-  .refine((v) => !hasGameChoices(v) || ((v.choices?.length ?? 0) >= GAME_CHOICES_MIN && !v.slots?.length), {
-    message: `クイズ・ドボンは選択肢を ${GAME_CHOICES_MIN}〜${GAME_CHOICES_MAX} 個にしてください`,
-    path: ["choices"],
   })
   .refine((v) => hasGameChoices(v) || !v.choices?.length, {
     message: "選択肢を付けられるのはクイズ・ドボンだけです",
@@ -427,8 +421,9 @@ export const gameRequestSchema = z
     message: "正解の数を付けられるのは数値予想だけです",
     path: ["correctNumber"],
   })
-  .refine((v) => (v.format === "keyword") === (v.keyword !== undefined), {
-    message: "合言葉の形式では合言葉を入れてください（ほかの形式には付けられません）",
+  // 合言葉は省ける（作りかけを保存できる）。無いと開始できない（gameStartProblem）
+  .refine((v) => v.format === "keyword" || v.keyword === undefined, {
+    message: "合言葉を付けられるのは合言葉の形式だけです",
     path: ["keyword"],
   })
   .refine((v) => v.keyword === undefined || normalizeKeyword(v.keyword) !== "", {

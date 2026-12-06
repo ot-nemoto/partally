@@ -331,7 +331,7 @@ test.describe("ラウンド", () => {
     }
   });
 
-  test("P2 終了できない問題を含むラウンドは、終了が止まって問題ごとの理由が出る", async ({ browser }) => {
+  test("P2 終了できない問題を含むラウンドは、終了が押せず、カードに問題ごとの理由が出る", async ({ browser }) => {
     const quiz = await createQuiz("終われるクイズ");
     const { game: number } = await admin.post("/admin/games", {
       format: "number",
@@ -346,19 +346,59 @@ test.describe("ラウンド", () => {
 
     const { page: adm } = await adminPage(browser);
     await adm.goto("/admin/games");
-    let message = "";
-    adm.once("dialog", (d) => {
-      message = d.message();
-      void d.accept();
+    const card = roundCard(adm, round.name);
+    const end = card.getByRole("button", { name: "終了" });
+    await expect(end).toBeDisabled();
+    // 理由はボタンの説明として結び付き、カードに文字で出る（終了できるゲームは出さない）
+    await expect(end).toHaveAccessibleDescription(/正解の数を入れてから終了してください/);
+    const problem = card.locator(".game-problem");
+    await expect(problem).toContainText("終了できないゲームがあります");
+    await expect(problem).toContainText(`「${number.name}」: 正解の数を入れてから終了してください`);
+    await expect(problem).not.toContainText(quiz.name);
+  });
+
+  test("P2 作りかけのゲーム（選択肢の無いクイズ・合言葉の無い合言葉）は保存できるが、開始が押せず、理由がカードに出る", async ({
+    browser,
+  }) => {
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/games");
+    // 選択肢を全部消しても保存できる（開始できないことを案内する）
+    const name = unique("作りかけクイズ");
+    await adm.getByRole("button", { name: "ゲームを作る" }).click();
+    const dialog = adm.locator(".game-dialog");
+    await dialog.getByLabel("名前").fill(name);
+    while ((await dialog.getByRole("button", { name: /^選択肢 \d+ を削除$/ }).count()) > 0) {
+      await dialog
+        .getByRole("button", { name: /^選択肢 \d+ を削除$/ })
+        .first()
+        .click();
+    }
+    await expect(dialog).toContainText("選択肢が 2 個に満たないままでも保存できますが、開始できません。");
+    await dialog.getByRole("button", { name: "保存" }).click();
+    await expect(dialog).toHaveCount(0);
+
+    const card = gameCard(adm, name);
+    const start = card.getByRole("button", { name: "開始" });
+    await expect(start).toBeDisabled();
+    await expect(start).toHaveAccessibleDescription(/選択肢を 2 個以上入れてから開始してください/);
+    await expect(card.locator(".game-problem")).toContainText("選択肢を 2 個以上入れてから開始してください");
+
+    // 合言葉の無い合言葉も同じ。ラウンドに入れると、ラウンドの開始が押せず、ゲームごとの理由が出る
+    const keyword = await createGame({ format: "keyword", name: "合言葉の無い宝探し" });
+    await adm.reload();
+    await expect(gameCard(adm, keyword.name).locator(".game-problem")).toContainText(
+      "合言葉を入れてから開始してください",
+    );
+    const quiz = (await admin.get("/admin/games")).games.find((g: Game) => g.name === name);
+    const { round } = await admin.post("/admin/rounds", {
+      name: unique("作りかけのラウンド"),
+      gameIds: [quiz.gameId, keyword.gameId],
     });
-    await roundCard(adm, round.name).getByRole("button", { name: "終了" }).click();
-    await expect.poll(() => message).toContain("終了できない問題があります。");
-    expect(message).toContain(`「${number.name}」: 正解の数を入れてから終了してください`);
-    expect(message).not.toContain(quiz.name);
-    // 確認の画面に進まず、ラウンドは開催中のまま
-    await expect(adm.locator("dialog.confirm-dialog[open]")).toHaveCount(0);
-    const rounds = (await admin.get("/admin/rounds")).rounds;
-    expect(rounds.find((r: { roundId: string }) => r.roundId === round.roundId).status).toBe("open");
+    await adm.reload();
+    const rc = roundCard(adm, round.name);
+    await expect(rc.getByRole("button", { name: "開始" })).toBeDisabled();
+    await expect(rc.locator(".game-problem")).toContainText(`「${name}」: 選択肢を 2 個以上入れてから開始してください`);
+    await expect(rc.locator(".game-problem")).toContainText(`「${keyword.name}」: 合言葉を入れてから開始してください`);
   });
 });
 
@@ -552,7 +592,7 @@ test.describe("形式別", () => {
     const card = gameCard(adm, game.name);
     const end = card.getByRole("button", { name: "終了" });
     await expect(end).toBeDisabled();
-    await expect(end).toHaveAttribute("title", "正解の数を入れてから終了してください");
+    await expect(end).toHaveAccessibleDescription(/正解の数を入れてから終了してください/);
     await expect(card).toContainText("未設定（「編集」で入れると終了できます）");
 
     await card.getByRole("button", { name: "編集" }).click();

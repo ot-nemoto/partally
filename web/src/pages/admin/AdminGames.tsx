@@ -6,6 +6,7 @@ import {
   type GamesResponse,
   gameConfirmProblem,
   gameFormatLabel,
+  gameStartProblem,
   hasGameAnswers,
   hasGameChoices,
   hasGameRanks,
@@ -261,198 +262,222 @@ export function AdminGames() {
             : t("選んだ状態のゲームはありません。", "No games with the chosen statuses.")}
         </p>
       )}
-      {sorted.map(({ game: g, number }) => (
-        <article key={g.gameId} className={`card game-card game-${g.status}`}>
-          <header className="quiz-card-header">
-            <span className="muted small">{t(`第 ${number} ゲーム`, `Game ${number}`)}</span>
-            <span className="game-format small">
-              <span aria-hidden="true">{FORMAT_ICON[g.format]} </span>
-              {gameFormatLabel(g.format, lang)}
-            </span>
-            <span className={`status status-${g.status}`}>{t(...STATUS_LABEL[g.status])}</span>
-            {g.status === "open" && hasGameAnswers(g) && (
-              <span className="muted small">
-                {g.format === "keyword"
-                  ? t(`正解 ${g.answerCount} 人`, `${g.answerCount} correct`)
-                  : g.format === "lottery"
-                    ? t(`参加 ${g.answerCount} 人`, `${g.answerCount} entered`)
-                    : t(`回答 ${g.answerCount} 人`, `${g.answerCount} answered`)}
+      {sorted.map(({ game: g, number }) => {
+        // 開始・終了できない理由（下書きは開始、開催中は終了）。ボタンを押せなくし、理由をカードに文字で出す
+        const problem =
+          g.status === "draft"
+            ? gameStartProblem(g, lang)
+            : g.status === "open"
+              ? gameConfirmProblem(g, lang)
+              : undefined;
+        const problemId = `game-problem-${g.gameId}`;
+        return (
+          <article key={g.gameId} className={`card game-card game-${g.status}`}>
+            <header className="quiz-card-header">
+              <span className="muted small">{t(`第 ${number} ゲーム`, `Game ${number}`)}</span>
+              <span className="game-format small">
+                <span aria-hidden="true">{FORMAT_ICON[g.format]} </span>
+                {gameFormatLabel(g.format, lang)}
               </span>
+              <span className={`status status-${g.status}`}>{t(...STATUS_LABEL[g.status])}</span>
+              {g.status === "open" && hasGameAnswers(g) && (
+                <span className="muted small">
+                  {g.format === "keyword"
+                    ? t(`正解 ${g.answerCount} 人`, `${g.answerCount} correct`)
+                    : g.format === "lottery"
+                      ? t(`参加 ${g.answerCount} 人`, `${g.answerCount} entered`)
+                      : t(`回答 ${g.answerCount} 人`, `${g.answerCount} answered`)}
+                </span>
+              )}
+              {g.confirmedAt && (
+                <span className="muted small">
+                  {t(`${formatRecentTime(g.confirmedAt)} に終了`, `Ended at ${formatRecentTime(g.confirmedAt)}`)}
+                </span>
+              )}
+              {/* ラウンドに入っているゲームは、ラウンドで開始・終了する */}
+              {g.roundId && (
+                <span className="game-round-chip small">
+                  {t(`ラウンド「${roundName.get(g.roundId) ?? ""}」`, `Round “${roundName.get(g.roundId) ?? ""}”`)}
+                </span>
+              )}
+              {/* 進行のボタン（下書きは開始、開催中は同じ位置に終了）はカードの右上に置く */}
+              {!g.roundId && g.status === "draft" && (
+                <button
+                  type="button"
+                  className="primary game-start"
+                  onClick={() => post(g, "open")}
+                  disabled={busy || hasOpen || problem !== undefined}
+                  aria-describedby={problem ? problemId : undefined}
+                >
+                  {t("開始", "Start")}
+                </button>
+              )}
+              {!g.roundId && g.status === "open" && (
+                <button
+                  type="button"
+                  className="primary game-start"
+                  onClick={() => confirmGame(g)}
+                  disabled={busy || problem !== undefined}
+                  aria-describedby={problem ? problemId : undefined}
+                >
+                  {t("終了", "End")}
+                </button>
+              )}
+            </header>
+            {problem && (
+              <p id={problemId} className="game-problem small">
+                <span aria-hidden="true">⚠ </span>
+                {problem}
+                {t("（「編集」から入れられます）", " (use Edit)")}
+              </p>
             )}
-            {g.confirmedAt && (
-              <span className="muted small">
-                {t(`${formatRecentTime(g.confirmedAt)} に終了`, `Ended at ${formatRecentTime(g.confirmedAt)}`)}
-              </span>
-            )}
-            {/* ラウンドに入っているゲームは、ラウンドで開始・終了する */}
-            {g.roundId && (
-              <span className="game-round-chip small">
-                {t(`ラウンド「${roundName.get(g.roundId) ?? ""}」`, `Round “${roundName.get(g.roundId) ?? ""}”`)}
-              </span>
-            )}
-            {/* 進行のボタン（下書きは開始、開催中は同じ位置に終了）はカードの右上に置く */}
-            {!g.roundId && g.status === "draft" && (
-              <button
-                type="button"
-                className="primary game-start"
-                onClick={() => post(g, "open")}
-                disabled={busy || hasOpen}
-              >
-                {t("開始", "Start")}
-              </button>
-            )}
-            {!g.roundId && g.status === "open" && (
-              <button
-                type="button"
-                className="primary game-start"
-                onClick={() => confirmGame(g)}
-                disabled={busy || gameConfirmProblem(g) !== undefined}
-                title={gameConfirmProblem(g, lang)}
-              >
-                {t("終了", "End")}
-              </button>
-            )}
-          </header>
-          <h2 className="game-name">{g.name}</h2>
-          {g.imageUrl && <img className="game-image" src={g.imageUrl} alt="" loading="lazy" />}
-          {g.description && <p className="quiz-text game-description">{g.description}</p>}
-          {hasGameChoices(g) ? (
-            <ul className="quiz-admin-choices">
-              {g.choices.map((ch) => (
-                <li key={ch.choiceId}>
-                  <span className="game-choice-label">
-                    {ch.imageUrl && <img className="game-choice-thumb" src={ch.imageUrl} alt="" loading="lazy" />}
-                    {ch.text}
-                  </span>
-                  <span className="muted small">
-                    {g.format === "dobon" && ch.points === 0 ? t("外れ", "Miss") : t(`${ch.points} 点`, pts(ch.points))}
-                  </span>
-                  <span className="num">{t(`${ch.answerCount} 人`, people(ch.answerCount))}</span>
-                </li>
-              ))}
-            </ul>
-          ) : hasGameRanks(g) ? (
-            <>
-              {g.format === "number" && (
-                <p className="small game-number-correct">
-                  {t("正解の数: ", "Correct number: ")}
-                  {g.correctNumber === undefined ? (
-                    <span className="muted">
-                      {t("未設定（「編集」で入れると終了できます）", "Not set (enter it in “Edit” to end it)")}
+            <h2 className="game-name">{g.name}</h2>
+            {g.imageUrl && <img className="game-image" src={g.imageUrl} alt="" loading="lazy" />}
+            {g.description && <p className="quiz-text game-description">{g.description}</p>}
+            {hasGameChoices(g) ? (
+              <ul className="quiz-admin-choices">
+                {g.choices.map((ch) => (
+                  <li key={ch.choiceId}>
+                    <span className="game-choice-label">
+                      {ch.imageUrl && <img className="game-choice-thumb" src={ch.imageUrl} alt="" loading="lazy" />}
+                      {ch.text}
                     </span>
-                  ) : (
-                    <strong>{g.correctNumber}</strong>
-                  )}
-                </p>
-              )}
-              {g.format === "vote" && (
-                <p className="small game-number-correct">
-                  {t("投票した人に: ", "To each voter: ")}
-                  <strong>{t(`${g.voterPoints} 点`, pts(g.voterPoints))}</strong>
-                </p>
-              )}
-              {g.format === "keyword" && (
-                <p className="small game-number-correct">
-                  {t("合言葉: ", "Keyword: ")}
-                  <strong>{g.keyword}</strong>
-                </p>
-              )}
-              {g.ranks.length === 0 ? (
-                <p className="muted small">
-                  {t(
-                    "まだ点数の範囲がありません。「編集」で追加してください。",
-                    "No points ranges yet. Add them in “Edit”.",
-                  )}
-                </p>
-              ) : (
-                <ul className="quiz-admin-choices">
-                  {g.ranks.map((r) => (
-                    <li key={r.from}>
-                      <span>{formatRankRange(r, rankUnit(g.format), lang)}</span>
-                      <span className="muted small">{t(`${r.points} 点`, pts(r.points))}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </>
-          ) : g.slots.length === 0 ? (
-            <p className="muted small">
-              {t(
-                "まだ枠がありません。「編集」で枠（優勝・準優勝など）を追加してください。",
-                "No slots yet. Add slots (winner, runner-up, etc.) in “Edit”.",
-              )}
-            </p>
-          ) : (
-            <ul className="game-slots">
-              {g.slots.map((s) => (
-                <li key={s.slotId}>
-                  <div className="game-slot-head">
-                    <strong>{s.name}</strong>
                     <span className="muted small">
-                      {t(`${s.points} 点・${s.userIds.length} 人`, `${pts(s.points)} · ${people(s.userIds.length)}`)}
+                      {g.format === "dobon" && ch.points === 0
+                        ? t("外れ", "Miss")
+                        : t(`${ch.points} 点`, pts(ch.points))}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setPicking({ gameId: g.gameId, slotId: s.slotId })}
-                      disabled={busy}
-                      aria-label={t(`${s.name}の人を選ぶ`, `Choose people for ${s.name}`)}
-                    >
-                      {t("人を選ぶ", "Choose people")}
-                    </button>
-                  </div>
-                  {s.userIds.length > 0 ? (
-                    <p className="small game-slot-members">
-                      {s.userIds
-                        .map((id) => byId.get(id)?.displayName ?? t("（不明なユーザ）", "(unknown user)"))
-                        .join(t("、", ", "))}
-                    </p>
-                  ) : (
-                    <p className="muted small game-slot-members">{t("まだ選んでいません", "No one chosen yet")}</p>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-          <div className="actions game-actions">
-            {/* 削除（開催中は中断）はほかのボタンから離して左端に置く（押し間違えないように） */}
-            {g.status !== "open" && (
-              <button type="button" className="danger game-actions-left" onClick={() => remove(g)} disabled={busy}>
-                {t("削除", "Delete")}
-              </button>
+                    <span className="num">{t(`${ch.answerCount} 人`, people(ch.answerCount))}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : hasGameRanks(g) ? (
+              <>
+                {g.format === "number" && (
+                  <p className="small game-number-correct">
+                    {t("正解の数: ", "Correct number: ")}
+                    {g.correctNumber === undefined ? (
+                      <span className="muted">
+                        {t("未設定（「編集」で入れると終了できます）", "Not set (enter it in “Edit” to end it)")}
+                      </span>
+                    ) : (
+                      <strong>{g.correctNumber}</strong>
+                    )}
+                  </p>
+                )}
+                {g.format === "vote" && (
+                  <p className="small game-number-correct">
+                    {t("投票した人に: ", "To each voter: ")}
+                    <strong>{t(`${g.voterPoints} 点`, pts(g.voterPoints))}</strong>
+                  </p>
+                )}
+                {g.format === "keyword" && (
+                  <p className="small game-number-correct">
+                    {t("合言葉: ", "Keyword: ")}
+                    {g.keyword === undefined ? (
+                      <span className="muted">{t("未設定", "Not set")}</span>
+                    ) : (
+                      <strong>{g.keyword}</strong>
+                    )}
+                  </p>
+                )}
+                {g.ranks.length === 0 ? (
+                  <p className="muted small">
+                    {t(
+                      "まだ点数の範囲がありません。「編集」で追加してください。",
+                      "No points ranges yet. Add them in “Edit”.",
+                    )}
+                  </p>
+                ) : (
+                  <ul className="quiz-admin-choices">
+                    {g.ranks.map((r) => (
+                      <li key={r.from}>
+                        <span>{formatRankRange(r, rankUnit(g.format), lang)}</span>
+                        <span className="muted small">{t(`${r.points} 点`, pts(r.points))}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            ) : g.slots.length === 0 ? (
+              <p className="muted small">
+                {t(
+                  "まだ枠がありません。「編集」で枠（優勝・準優勝など）を追加してください。",
+                  "No slots yet. Add slots (winner, runner-up, etc.) in “Edit”.",
+                )}
+              </p>
+            ) : (
+              <ul className="game-slots">
+                {g.slots.map((s) => (
+                  <li key={s.slotId}>
+                    <div className="game-slot-head">
+                      <strong>{s.name}</strong>
+                      <span className="muted small">
+                        {t(`${s.points} 点・${s.userIds.length} 人`, `${pts(s.points)} · ${people(s.userIds.length)}`)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setPicking({ gameId: g.gameId, slotId: s.slotId })}
+                        disabled={busy}
+                        aria-label={t(`${s.name}の人を選ぶ`, `Choose people for ${s.name}`)}
+                      >
+                        {t("人を選ぶ", "Choose people")}
+                      </button>
+                    </div>
+                    {s.userIds.length > 0 ? (
+                      <p className="small game-slot-members">
+                        {s.userIds
+                          .map((id) => byId.get(id)?.displayName ?? t("（不明なユーザ）", "(unknown user)"))
+                          .join(t("、", ", "))}
+                      </p>
+                    ) : (
+                      <p className="muted small game-slot-members">{t("まだ選んでいません", "No one chosen yet")}</p>
+                    )}
+                  </li>
+                ))}
+              </ul>
             )}
-            {!g.roundId && g.status === "open" && (
-              <button type="button" className="game-actions-left" onClick={() => stopGame(g)} disabled={busy}>
-                {t("中断", "Pause")}
-              </button>
-            )}
-            {!g.roundId && g.status === "confirmed" && (
-              <button type="button" onClick={() => unconfirmGame(g)} disabled={busy}>
-                {t("終了を取り消す", "Undo end")}
-              </button>
-            )}
-            <button type="button" onClick={() => setPreviewing(g)}>
-              {t("プレビュー", "Preview")}
-            </button>
-            {hasGameAnswers(g) && g.storedAnswerCount > 0 && (
-              <button type="button" onClick={() => setAnswers(g)}>
-                {t("回答者を見る", "Answers")}
-              </button>
-            )}
-            <button type="button" onClick={() => setEditing(g)} disabled={busy}>
-              {t("編集", "Edit")}
-            </button>
-          </div>
-          {g.status === "draft" && hasOpen && (
-            <p className="muted small">
-              {t(
-                "開催中のゲームを終了するか中断すると、開始できます。",
-                "End or pause the live game to start this one.",
+            <div className="actions game-actions">
+              {/* 削除（開催中は中断）はほかのボタンから離して左端に置く（押し間違えないように） */}
+              {g.status !== "open" && (
+                <button type="button" className="danger game-actions-left" onClick={() => remove(g)} disabled={busy}>
+                  {t("削除", "Delete")}
+                </button>
               )}
-              {!shown.has("open") && t("（開催中のゲームは非表示にしています）", " (the live game is hidden)")}
-            </p>
-          )}
-        </article>
-      ))}
+              {!g.roundId && g.status === "open" && (
+                <button type="button" className="game-actions-left" onClick={() => stopGame(g)} disabled={busy}>
+                  {t("中断", "Pause")}
+                </button>
+              )}
+              {!g.roundId && g.status === "confirmed" && (
+                <button type="button" onClick={() => unconfirmGame(g)} disabled={busy}>
+                  {t("終了を取り消す", "Undo end")}
+                </button>
+              )}
+              <button type="button" onClick={() => setPreviewing(g)}>
+                {t("プレビュー", "Preview")}
+              </button>
+              {hasGameAnswers(g) && g.storedAnswerCount > 0 && (
+                <button type="button" onClick={() => setAnswers(g)}>
+                  {t("回答者を見る", "Answers")}
+                </button>
+              )}
+              <button type="button" onClick={() => setEditing(g)} disabled={busy}>
+                {t("編集", "Edit")}
+              </button>
+            </div>
+            {g.status === "draft" && hasOpen && (
+              <p className="muted small">
+                {t(
+                  "開催中のゲームを終了するか中断すると、開始できます。",
+                  "End or pause the live game to start this one.",
+                )}
+                {!shown.has("open") && t("（開催中のゲームは非表示にしています）", " (the live game is hidden)")}
+              </p>
+            )}
+          </article>
+        );
+      })}
       {editing && (
         <GameFormDialog
           game={editing === "new" ? undefined : editing}

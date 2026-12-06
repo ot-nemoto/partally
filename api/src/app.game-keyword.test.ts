@@ -134,7 +134,6 @@ describe("API", () => {
       const admin = await t.adminClient();
       const bad = (body: Record<string, unknown>) =>
         admin("POST", "/api/admin/games", { format: "keyword", name: "合言葉", ...body }).then((r) => r.status);
-      expect(await bad({})).toBe(400);
       expect(await bad({ keyword: " " })).toBe(400);
       expect(await bad({ keyword: "x".repeat(51) })).toBe(400);
       expect(await bad({ keyword: "a", correctNumber: 1 })).toBe(400);
@@ -147,6 +146,32 @@ describe("API", () => {
       const res = await admin("POST", `/api/admin/games/${game.gameId}/confirm`);
       expect(res.status).toBe(409);
       expect(res.body.message).toBe("点数の範囲を追加してから終了してください");
+    });
+
+    it("合言葉は省いて保存できるが、無いと開始できず、開始した後は外せない（変えるのはよい）", async () => {
+      const admin = await t.adminClient();
+      const game = (await admin("POST", "/api/admin/games", { format: "keyword", name: "宝探し" })).body.game;
+      expect(game.keyword).toBeUndefined();
+      const open = await admin("POST", `/api/admin/games/${game.gameId}/open`);
+      expect(open.status).toBe(409);
+      expect(open.body.message).toBe("合言葉を入れてから開始してください");
+
+      const put = (body: Record<string, unknown>) =>
+        admin("PUT", `/api/admin/games/${game.gameId}`, { format: "keyword", name: "宝探し", ...body });
+      expect((await put({ keyword: "パーティー" })).status).toBe(200);
+      // 下書きの間は外せる
+      expect((await put({})).status).toBe(200);
+      expect((await put({ keyword: "パーティー" })).status).toBe(200);
+      expect((await admin("POST", `/api/admin/games/${game.gameId}/open`)).status).toBe(200);
+      const removed = await put({});
+      expect(removed.status).toBe(409);
+      expect(removed.body.message).toContain("合言葉は外せません");
+      expect((await put({ keyword: "ケーキ" })).body.game.keyword).toBe("ケーキ");
+      // 終了した後も外せない
+      const ranks = [{ from: 1, to: 1, points: 10 }];
+      expect((await put({ keyword: "ケーキ", ranks })).status).toBe(200);
+      expect((await admin("POST", `/api/admin/games/${game.gameId}/confirm`)).status).toBe(200);
+      expect((await put({ ranks })).status).toBe(409);
     });
   });
 });

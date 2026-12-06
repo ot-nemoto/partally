@@ -125,7 +125,7 @@ describe("API", () => {
       void m2;
     });
 
-    it("選択肢は 2〜10 個で、ドボン以外の形式に複数の選択肢では答えられない", async () => {
+    it("選択肢が 2 個に満たないと開始できず、ドボン以外の形式に複数の選択肢では答えられない", async () => {
       const admin = await t.adminClient();
       const a = await participant("田中");
       const tooFew = await admin("POST", "/api/admin/games", {
@@ -133,7 +133,10 @@ describe("API", () => {
         name: "少ない",
         choices: [{ text: "1 つ", points: 10 }],
       });
-      expect(tooFew.status).toBe(400);
+      expect(tooFew.status).toBe(201);
+      const res0 = await admin("POST", `/api/admin/games/${tooFew.body.game.gameId}/open`);
+      expect(res0.status).toBe(409);
+      expect(res0.body.message).toBe("選択肢を 2 個以上入れてから開始してください");
       const quiz = (
         await admin("POST", "/api/admin/games", {
           format: "quiz",

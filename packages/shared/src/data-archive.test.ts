@@ -143,7 +143,7 @@ describe("まとめた ZIP（Data タブ）", () => {
     expect(errorOf(zipOf({}))).toContain("どれも入っていません");
     expect(errorOf(zipOf({ prizes: "x" }))).toContain("景品: 一覧");
     expect(errorOf(zipOf({ prizes: [{ name: "A", quantity: 1, positions: [1, 2] }] }))).toContain("景品: 1 件目");
-    expect(errorOf(zipOf({ games: [{ format: "quiz", name: "Q" }] }))).toContain("ゲーム: 1 件目（Q）");
+    expect(errorOf(zipOf({ games: [{ format: "bingo", name: "Q" }] }))).toContain("ゲーム: 1 件目（Q）");
     expect(errorOf(zipOf({ games: [{ format: "result", name: "R", image: "images/x.jpg" }] }))).toContain(
       "ゲーム: 1 件目: 問題の画像 images/x.jpg が ZIP の中にありません",
     );
