@@ -4,11 +4,11 @@ import { ApiError, api, errorMessage } from "../api";
 import { ScheduleContent } from "../components/ScheduleTimeline";
 import { useT } from "../i18n";
 
-/** 「いま」「つぎ」を時刻に合わせて付け直す間隔 */
+/** 「いま」・終わった項目を時刻に合わせて付け直す間隔 */
 const TICK_MS = 30_000;
 
 /**
- * 参加者に見せるスケジュール。管理画面と同じ時間軸に、幹事が置いた列ごとに並べ、今の時間の項目に「いま」、次の項目に「つぎ」を付け、
+ * 参加者に見せるスケジュール。管理画面と同じ時間軸に、幹事が置いた列ごとに並べ、今の時間の項目に「いま」を付け、
  * 終わった項目は薄くする（日付が決まっていれば、その日だけ）
  */
 export function ScheduleView() {

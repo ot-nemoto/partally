@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useRef } from "react";
  * ブラウザ標準の <dialog> によるモーダル。Esc での閉じる操作・開いたときのフォーカス移動・
  * 背面の操作不可はブラウザに任せる（日本語入力の変換中の Esc では閉じない）。
  * 背景（::backdrop、またはダイアログ自身の余白）を押しても閉じる。
+ * 押し始めと離した場所がどちらも背景のときだけ閉じる（中で文字を選択して背景で離したときは閉じない）。
  */
 export function Modal(props: {
   onClose: () => void;
@@ -15,6 +16,9 @@ export function Modal(props: {
 }) {
   const { onClose, closable = true } = props;
   const ref = useRef<HTMLDialogElement>(null);
+  // 押し始めと離した場所が、どちらも背景だったか。click は押した要素と離した要素の両方を含む要素に届くので、
+  // 中で押して背景で離しても（逆でも）<dialog> 自身に届く。押し始めと離した場所を見て、背景を押したときだけ閉じる
+  const pressedOnBackdrop = useRef(false);
 
   useEffect(() => {
     const dialog = ref.current;
@@ -38,8 +42,21 @@ export function Modal(props: {
         e.stopPropagation();
         if (closable) onClose();
       }}
+      onPointerDown={(e) => {
+        // 主ボタン（タッチ・ペンを含む）で押したときだけ数える。右クリックなどでは click が来ず、印が残るため
+        pressedOnBackdrop.current = e.button === 0 && e.target === e.currentTarget;
+      }}
+      onPointerUp={(e) => {
+        if (e.target !== e.currentTarget) pressedOnBackdrop.current = false;
+      }}
+      onPointerCancel={() => {
+        pressedOnBackdrop.current = false;
+      }}
       onClick={(e) => {
-        if (closable && e.target === e.currentTarget) onClose();
+        const pressed = pressedOnBackdrop.current;
+        pressedOnBackdrop.current = false;
+        // ポインター操作を伴わない click（detail が 0。支援技術による仮想クリックなど）は、これまでどおり背景なら閉じる
+        if (closable && (pressed || e.detail === 0) && e.target === e.currentTarget) onClose();
       }}
     >
       {props.children}

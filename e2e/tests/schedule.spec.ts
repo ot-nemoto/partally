@@ -18,7 +18,7 @@ import {
  * イベントの日付、参加者のスケジュールの表示（docs/e2e-tests.md の 3 章「公開・設定・移行・言語・景品・スケジュール」と 4 章）。
  * 準備の項目は API で作り、確かめたい流れだけを画面から操作する。
  *
- * - 参加者の画面の時刻は page.clock で決める（「いま」「つぎ」が流した時刻で変わらないように）
+ * - 参加者の画面の時刻は page.clock で決める（「いま」が流した時刻で変わらないように）
  * - スケジュールは 1 つの時間軸を共有するので、項目は列 49（いちばん右。作ると右端の新しい列になる）に置いて、
  *   ほかの項目と同じ列にしない。作った項目は、テストのたびに消す（deleteScheduleItems）
  */
@@ -49,6 +49,7 @@ type Item = {
   durationMinutes: number;
   column: number;
   hidden: boolean;
+  color?: string;
 };
 
 /** 消す項目として覚えた、実行ごとに変わるタイトル */
@@ -77,8 +78,17 @@ async function mustGetItem(itemTitle: string): Promise<Item> {
 const block = (scope: Page | Locator, itemTitle: string) => scope.locator(".schedule-block", { hasText: itemTitle });
 /** 管理画面のタイムラインの項目 */
 const adminBlock = (page: Page, itemTitle: string) => block(page.locator(".schedule-grid"), itemTitle);
-/** 項目に付いた「いま」「つぎ」 */
+/** 項目に付いた「いま」 */
 const badge = (b: Locator) => b.locator(".schedule-badge");
+
+/**
+ * タイムラインの 1 分の高さ（px）。縮尺は画面の高さで変わる（3 時間分が入る大きさ）ので、時間軸の目盛り（1 時間ごと）の間隔から読む
+ */
+async function pxPerMinute(page: Page): Promise<number> {
+  return page
+    .locator(".schedule-hour")
+    .evaluateAll((els) => (els[1]!.getBoundingClientRect().top - els[0]!.getBoundingClientRect().top) / 60);
+}
 
 /** <input type="time"> の値（HH:MM） */
 const timeValue = (minute: number) =>
@@ -129,9 +139,12 @@ test.describe("管理画面のタイムライン", () => {
       return undefined;
     });
     expect(dy, "左端の列の、画面に見えている所に空きが無い").toBeDefined();
-    await adm.mouse.click(box!.x + 5, box!.y + dy!);
-    // 1 分 = 2px。押した時刻を 5 分刻みに切り捨てた時刻に作る
-    const minute = Math.floor((rangeStart + dy! / 2) / 5) * 5;
+    // 押した時刻を 5 分刻みに切り捨てた時刻に作る。縮尺は 1px の端数を持つので、5 分の境目の近くを押すと
+    // ブラウザによっては隣の時刻になる。見つけた所を含む 5 分の枠の真ん中を押す（項目は 5 分刻みに置くので、
+    // 空いた所を含む枠は真ん中も空いている）
+    const px = await pxPerMinute(adm);
+    const minute = Math.floor((rangeStart + dy! / px) / 5) * 5;
+    await adm.mouse.click(box!.x + 5, box!.y + (minute - rangeStart + 2.5) * px);
     const dialog = adm.locator("dialog[open]");
     await expect(dialog.getByRole("heading", { name: "項目を追加" })).toBeVisible();
     await expect(dialog.getByLabel("開始", { exact: true })).toHaveValue(timeValue(minute));
@@ -201,14 +214,15 @@ test.describe("管理画面のタイムライン", () => {
     const b = adminBlock(adm, moving);
     await expect(b).toBeVisible();
 
-    // 上下：60px 下へ（1 分 = 2px）で 30 分遅くなる
-    await drag(adm, b, { dy: 60 });
+    // 上下：30 分の高さだけ下へ動かすと 30 分遅くなる
+    const px = await pxPerMinute(adm);
+    await drag(adm, b, { dy: 30 * px });
     await expect.poll(async () => (await mustGetItem(moving)).startMinute).toBe(3 * 60 + 30);
     expect((await mustGetItem(moving)).durationMinutes).toBe(60);
 
-    // 下の端：40px 下へで 20 分長くなる
+    // 下の端：20 分の高さだけ下へで 20 分長くなる
     await expect(b).toHaveAccessibleName(/^3:30〜4:30 /);
-    await drag(adm, b.locator(".schedule-resize"), { dy: 40 });
+    await drag(adm, b.locator(".schedule-resize"), { dy: 20 * px });
     await expect.poll(async () => (await mustGetItem(moving)).durationMinutes).toBe(80);
     expect((await mustGetItem(moving)).startMinute).toBe(3 * 60 + 30);
 
@@ -223,23 +237,110 @@ test.describe("管理画面のタイムライン", () => {
     await expect.poll(async () => (await mustGetItem(moving)).column).toBe((await mustGetItem(anchor)).column);
     const moved = await mustGetItem(moving);
     expect([moved.startMinute, moved.durationMinutes]).toEqual([3 * 60 + 30, 80]);
+
+    // 10 分以下の短い項目には、長さを変える下の端が無い（編集画面で変える）。キーボードの Enter で編集画面が開く
+    const short = title("E2E 短い項目");
+    await createItem({ title: short, startMinute: 2 * 60, durationMinutes: 10 });
+    await adm.reload();
+    const sb = adminBlock(adm, short);
+    await expect(sb).toBeVisible();
+    await expect(sb.locator(".schedule-resize")).toHaveCount(0);
+    await expect(b.locator(".schedule-resize")).toHaveCount(1);
+    await sb.focus();
+    await adm.keyboard.press("Enter");
+    const dialog = adm.locator("dialog[open]");
+    await expect(dialog.getByLabel("タイトル")).toHaveValue(short);
+    await adm.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
   });
 
-  test("P1 列を見せない設定にすると、その列の項目は参加者に出ず、「つぎ」は見せる項目だけで決まる", async ({
+  test("P1 編集で色を選ぶと、管理画面と参加者の画面でその色になり、ドラッグしても変わらず、標準に戻せる", async ({
     browser,
   }) => {
-    // 参加者の時刻は 2:17。見せない列にする項目が 2:18、見せる項目が 2:19 に始まる
+    const colored = title("E2E 色");
+    await createItem({ title: colored, startMinute: 4 * 60, durationMinutes: 30 });
+    await updateSettings(admin, { scheduleVisible: true });
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/schedule");
+    const b = adminBlock(adm, colored);
+    await expect(b).not.toHaveClass(/schedule-color-/);
+
+    // 編集で「緑」を選んで保存する（今の色は「標準」）
+    await b.click();
+    const dialog = adm.locator("dialog[open]");
+    await expect(dialog.getByRole("button", { name: "標準", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await dialog.getByRole("button", { name: "緑", exact: true }).click();
+    await expect(dialog.getByRole("button", { name: "緑", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await dialog.getByRole("button", { name: "保存" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(b).toHaveClass(/schedule-color-green/);
+    await expect.poll(async () => (await mustGetItem(colored)).color).toBe("green");
+
+    // ドラッグで動かしても色は変わらない
+    await drag(adm, b, { dy: 30 * (await pxPerMinute(adm)) });
+    await expect.poll(async () => (await mustGetItem(colored)).startMinute).toBe(4 * 60 + 30);
+    expect((await mustGetItem(colored)).color).toBe("green");
+    await expect(b).toHaveClass(/schedule-color-green/);
+
+    // 参加者の画面でも同じ色
+    const a = await participant(browser, admin, "色 見る");
+    await a.page.goto("/standings");
+    await expect(block(a.page, colored)).toHaveClass(/schedule-color-green/);
+
+    // 標準に戻す
+    await b.click();
+    await dialog.getByRole("button", { name: "標準", exact: true }).click();
+    await dialog.getByRole("button", { name: "保存" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(b).not.toHaveClass(/schedule-color-/);
+    await expect.poll(async () => (await mustGetItem(colored)).color).toBeUndefined();
+  });
+
+  test("P1 列の「×」で、確かめてからその列の項目をまとめて削除でき、右の列が詰まる", async ({ browser }) => {
+    // 消す列に 2 件（取り込んだ列のつもり）、その右の列に 1 件を置く
+    const first = title("E2E 消す列の 1");
+    const second = title("E2E 消す列の 2");
+    const right = title("E2E 右の列");
+    const a = await createItem({ title: first, startMinute: 5 * 60 });
+    await createItem({ title: second, startMinute: 6 * 60, column: a.column });
+    const r = await createItem({ title: right, startMinute: 5 * 60 });
+    expect(r.column).toBe(a.column + 1);
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/schedule");
+    await expect(adminBlock(adm, first)).toBeVisible();
+    const remove = adm.getByRole("button", { name: `列 ${a.column + 1} の項目をすべて削除`, exact: true });
+
+    // キャンセルすると消えない
+    await remove.click();
+    const confirm = adm.locator("dialog.confirm-dialog[open]");
+    await expect(confirm).toContainText(`列 ${a.column + 1} の項目（2 件）をすべて削除します。`);
+    await confirm.getByRole("button", { name: "キャンセル" }).click();
+    await expect(confirm).toHaveCount(0);
+    expect(await getItem(first)).toBeDefined();
+
+    // OK で、その列の項目だけが消え、右の列が 1 つ左へ詰まる
+    await remove.click();
+    await acceptConfirm(adm);
+    await expect(adminBlock(adm, first)).toHaveCount(0);
+    await expect(adminBlock(adm, second)).toHaveCount(0);
+    await expect(adminBlock(adm, right)).toBeVisible();
+    expect([await getItem(first), await getItem(second)]).toEqual([undefined, undefined]);
+    expect((await mustGetItem(right)).column).toBe(a.column);
+  });
+
+  test("P1 列を見せない設定にすると、その列の項目は参加者に出ない", async ({ browser }) => {
+    // 参加者の時刻は 2:17。見せない列にする項目が 2:12、見せる項目が 2:14 に始まる（どちらも「いま」）
     const now = 2 * 60 + 17;
     const hiding = title("E2E 見せない列");
     const showing = title("E2E 見せる列");
-    const hidden = await createItem({ title: hiding, startMinute: now + 1 });
-    await createItem({ title: showing, startMinute: now + 2 });
+    const hidden = await createItem({ title: hiding, startMinute: now - 5 });
+    await createItem({ title: showing, startMinute: now - 3 });
     await updateSettings(admin, { scheduleVisible: true });
     const a = await participant(browser, admin, "列 見る");
     await a.page.clock.setFixedTime(todayAt(now));
     await a.page.goto("/standings");
-    await expect(badge(block(a.page, hiding))).toHaveText("つぎ");
-    await expect(badge(block(a.page, showing))).toHaveCount(0);
+    await expect(badge(block(a.page, hiding))).toHaveText("いま");
+    await expect(badge(block(a.page, showing))).toHaveText("いま");
 
     // 管理画面で、列の上のボタンで見せないようにする
     const { page: adm } = await adminPage(browser);
@@ -252,22 +353,24 @@ test.describe("管理画面のタイムライン", () => {
     await expect(adminBlock(adm, hiding)).toHaveAccessibleName(/（参加者に見せない）/);
     await expect.poll(async () => (await mustGetItem(hiding)).hidden).toBe(true);
 
-    // 参加者には出ない（API からも返らない）。次の項目は、見せる項目だけで決まる
+    // 参加者には出ない（API からも返らない）。見せる項目はそのまま
     const res = await a.page.request.get("/api/schedule");
     expect(((await res.json()).items as Item[]).map((i) => i.title)).not.toContain(hiding);
     await a.page.reload();
     await expect(block(a.page, showing)).toBeVisible();
     await expect(block(a.page, hiding)).toHaveCount(0);
-    await expect(badge(block(a.page, showing))).toHaveText("つぎ");
+    await expect(badge(block(a.page, showing))).toHaveText("いま");
   });
 
-  test("P2 プレビューで時刻を選ぶと、その時刻の「いま」「つぎ」が出て、見せない列の件数が出る", async ({ browser }) => {
+  test("P2 プレビューで時刻を選ぶと、その時刻の「いま」が出て（「つぎ」は出ない）、見せない列の件数が出る", async ({
+    browser,
+  }) => {
     const current = title("E2E プレビューの今");
     const next = title("E2E プレビューの次");
     const hiding = title("E2E プレビューの見せない");
     await createItem({ title: current, startMinute: 90 });
     await createItem({ title: next, startMinute: 120 });
-    // 見せない項目は 1:40 に始まるが、「つぎ」には数えない
+    // 見せない項目はプレビューに出ない
     await createItem({ title: hiding, startMinute: 100, hidden: true });
     const { page: adm } = await adminPage(browser);
     await adm.goto("/admin/schedule");
@@ -276,7 +379,7 @@ test.describe("管理画面のタイムライン", () => {
     const dialog = adm.locator("dialog[open]");
     await dialog.getByLabel("この時刻で見る").fill("01:35");
     await expect(badge(block(dialog, current))).toHaveText("いま");
-    await expect(badge(block(dialog, next))).toHaveText("つぎ");
+    await expect(badge(block(dialog, next))).toHaveCount(0);
     await expect(block(dialog, hiding)).toHaveCount(0);
     await expect(dialog).toContainText(/参加者に見せない列の項目（\d+ 件）は出ません。/);
     // Setting で参加者に見せていない（既定値）ことも添える
@@ -288,7 +391,7 @@ test.describe("管理画面のタイムライン", () => {
     await expect(badge(block(dialog, next))).toHaveText("いま");
   });
 
-  test("P1 イベントの日付を決めると、その日だけ「いま」「つぎ」が付く", async ({ browser }) => {
+  test("P1 イベントの日付を決めると、その日だけ「いま」が付く", async ({ browser }) => {
     const current = title("E2E 日付の今");
     await createItem({ title: current, startMinute: 40, durationMinutes: 40 });
     await updateSettings(admin, { scheduleVisible: true });
@@ -310,7 +413,7 @@ test.describe("管理画面のタイムライン", () => {
     );
     await expect(block(a.page, current)).toBeVisible();
     await expect(badge(block(a.page, current))).toHaveCount(0);
-    await expect(block(a.page, current)).not.toHaveClass(/\b(now|next|past)\b/);
+    await expect(block(a.page, current)).not.toHaveClass(/\b(now|past)\b/);
 
     // 今日にすると付く
     await date.fill(localDate(now));
@@ -320,7 +423,7 @@ test.describe("管理画面のタイムライン", () => {
   });
 });
 
-test("P2 参加者のスケジュールは、横にスクロールでき、今の線までスクロールし、30 秒ごとに付け直し、終わった項目を薄くし、短い項目に「詳細あり」と出す", async ({
+test("P2 参加者のスケジュールは、横にスクロールでき、今の線までスクロールし、30 秒ごとに付け直し、終わった項目を薄くし、項目に時刻を出さずタイトルを折り返し、入らない詳細は「詳細あり」と出す", async ({
   browser,
 }) => {
   // 参加者の時刻は 20:30:45。項目は列 49 に置くので、どれも別の列になる（4 列以上はスマホの幅に収まらない）
@@ -328,17 +431,21 @@ test("P2 参加者のスケジュールは、横にスクロールでき、今�
   const past = title("E2E 終わった");
   const current = title("E2E 今の");
   const soon = title("E2E 1 分後");
-  const short = title("E2E 短い");
+  // 15 分の項目（下限の縮尺で 60px）でタイトルが 3 行に折り返すよう、長いタイトルにする
+  const short = title("E2E 短い項目で、タイトルが長くて何行にも折り返してしまうもの");
   await createItem({ title: past, startMinute: 8 * 60 });
   await createItem({ title: current, startMinute: 20 * 60, durationMinutes: 60 });
   await createItem({ title: soon, startMinute: now + 1 });
-  // 30 分（48px）では詳細の 1 行が入らないので、詳細があることだけを出す
-  await createItem({ title: short, startMinute: 21 * 60, detail: "持ち物はスマホだけです。" });
+  // タイトルで 15 分（下限の縮尺で 60px）がいっぱいになり、詳細の 1 行が入らないので、詳細があることだけを出す
+  await createItem({ title: short, startMinute: 21 * 60, durationMinutes: 15, detail: "持ち物はスマホだけです。" });
   await updateSettings(admin, { scheduleVisible: true });
   const a = await participant(browser, admin, "予定 見る");
   await a.page.clock.install({ time: todayAt(now, 45) });
+  // 縮尺は画面の高さで変わる（3 時間分が入る大きさ）。画面を低くして下限（1 分 = 4px）にそろえ、項目の高さを決まった値にする
+  await a.page.setViewportSize({ width: 390, height: 600 });
   await a.page.goto("/standings");
   await expect(block(a.page, current)).toBeVisible();
+  expect(await pxPerMinute(a.page)).toBe(4);
 
   // 列が収まらないので、横にスクロールできる（画面全体は横にはみ出さない）
   const board = a.page.locator(".schedule-board");
@@ -356,14 +463,23 @@ test("P2 参加者のスケジュールは、横にスクロールでき、今�
   // 終わった項目は薄くする
   await expect(block(a.page, past)).toHaveClass(/\bpast\b/);
   await expect(block(a.page, past)).toHaveCSS("opacity", "0.5");
-  // 短い項目は、詳細の代わりに「詳細あり」と出す（押すと全文が出る）
+  // 項目の中には時刻を出さない（押すと出る）。読み上げには時刻を入れる
+  await expect(a.page.locator(".schedule-board .schedule-block-time")).toHaveCount(0);
+  await expect(block(a.page, current)).toHaveAccessibleName(/^20:00〜21:00 /);
+  // 予定の上を指でなぞってもスクロールできる（管理画面のドラッグ用の touch-action: none を戻している）
+  await expect(block(a.page, current)).toHaveCSS("touch-action", "auto");
+  // タイトルは折り返し、項目の高さに入る 3 行で切る
+  const shortTitle = block(a.page, short).locator(".schedule-block-title");
+  await expect(shortTitle).toHaveCSS("white-space", "normal");
+  await expect(shortTitle).toHaveCSS("-webkit-line-clamp", "3");
+  // タイトルで埋まった項目は、詳細の代わりに「詳細あり」と出す（押すと全文が出る）
   await expect(block(a.page, short)).toContainText("詳細あり");
   await block(a.page, short).click();
   await expect(a.page.locator("dialog[open]")).toContainText("持ち物はスマホだけです。");
   await a.page.locator("dialog[open]").getByRole("button", { name: "閉じる" }).click();
 
-  // 30 秒たつと付け直す（20:31 を過ぎたので、「つぎ」だった項目が「いま」になる）
-  await expect(badge(block(a.page, soon))).toHaveText("つぎ");
+  // 30 秒たつと付け直す（20:31 を過ぎたので、まだ始まっていなかった項目が「いま」になる）
+  await expect(badge(block(a.page, soon))).toHaveCount(0);
   await a.page.clock.fastForward(30_000);
   await expect(badge(block(a.page, soon))).toHaveText("いま");
 });

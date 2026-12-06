@@ -26,6 +26,22 @@ describe("スケジュールの JSON", () => {
     ).toEqual({ ok: true, items: [{ title: "開場", detail: "", startMinute: 0, durationMinutes: 30 }] });
   });
 
+  it("色は書き出して読むと戻る。標準の項目には色を書かず、決まっていない色は取り込まない", () => {
+    const colored = [
+      { title: "乾杯", detail: "", startMinute: 0, durationMinutes: 5, color: "orange" as const },
+      { title: "挨拶", detail: "", startMinute: 5, durationMinutes: 5 },
+    ];
+    const text = buildScheduleFile({ items: colored }, "t");
+    expect(JSON.parse(text).items[1]).not.toHaveProperty("color");
+    expect(readScheduleFile(text)).toEqual({ ok: true, items: colored });
+    // "" は標準として読む
+    expect(readScheduleFile(file({ items: [{ ...colored[1], color: "" }] }))).toEqual({
+      ok: true,
+      items: [colored[1]],
+    });
+    expect(errorOf(file({ items: [{ ...colored[1], color: "pink" }] }))).toContain("1 件目（挨拶）");
+  });
+
   it("形の違うファイルや、項目の決まりに合わない中身は、理由を出して何も取り込まない", () => {
     expect(errorOf("{")).toContain("JSON の形になっていません");
     expect(errorOf(file({ format: "partally-prizes" }))).toContain("スケジュールのエクスポートの形ではありません");

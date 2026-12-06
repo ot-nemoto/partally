@@ -1,4 +1,6 @@
 import {
+  dobonResult,
+  dobonResultLabel,
   formatDisplayName,
   formatRankRange,
   type GameAwardDto,
@@ -86,6 +88,16 @@ export const GAME_SCORING: Record<GameFormat, GameScoring> = {
         return choice ? [{ userId: answer.userId, slotName: choice.text, points: choice.points }] : [];
       });
     },
+  },
+  // 外れ（0 点の選択肢）を 1 つも選んでいなければ選んだ点数の合計、1 つでも選んでいれば 0 点（ドボン）
+  dobon: {
+    readsAllAnswers: "never",
+    awards: (game, answers) =>
+      answers.flatMap((answer) => {
+        if (!answer.choiceIds?.length) return [];
+        const result = dobonResult(game.choices, answer.choiceIds);
+        return [{ userId: answer.userId, slotName: dobonResultLabel(result), points: result.points }];
+      }),
   },
   // 正解に近い順の順位が入る範囲の点数
   number: {

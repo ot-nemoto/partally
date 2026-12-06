@@ -1,4 +1,4 @@
-import type { GAME_FORMATS, POINT_KEYS, TIE_BREAK_KEYS } from "./schemas.js";
+import type { GAME_FORMATS, POINT_KEYS, ScheduleColor, TIE_BREAK_KEYS } from "./schemas.js";
 
 export type UserStatus = "active" | "unbound";
 export type TokenStatus = "unbound" | "bound";
@@ -207,7 +207,7 @@ export interface Settings {
   homeRankVisible: boolean;
   /** イベントを終了した後、参加者のホーム画面に自分の順位の景品（画像・名前）を見せるか（終了していない間は見せない） */
   homePrizeVisible: boolean;
-  /** イベントの日付（YYYY-MM-DD）。空なら日付を決めない（参加者の「いま」「つぎ」は毎日の時刻で判定する） */
+  /** イベントの日付（YYYY-MM-DD）。空なら日付を決めない（参加者の「いま」は毎日の時刻で判定する） */
   scheduleDate: string;
 }
 
@@ -327,6 +327,8 @@ export interface ScheduleItemDto {
   column: number;
   /** 参加者に見せない（列ごとにそろう）。参加者に返す一覧には、見せない項目は入らない */
   hidden: boolean;
+  /** 項目の色。標準（テーマの色）なら無い */
+  color?: ScheduleColor;
 }
 
 /** スケジュール（開始時刻の早い順）とイベントの日付 */
@@ -357,7 +359,7 @@ export interface GameSlotDto {
   userIds: string[];
 }
 
-/** クイズ形式の選択肢。選んだ人に points が入る */
+/** クイズ・ドボンの選択肢。クイズは選んだ人に points が入る。ドボンは 0 点の選択肢が外れ */
 export interface GameChoiceDto {
   choiceId: string;
   text: string;
@@ -432,10 +434,12 @@ export interface CurrentGameDto {
   description: string;
   /** 問題の画像の URL（署名付き） */
   imageUrl?: string;
-  /** クイズ形式の選択肢（画像があれば、その URL）。点数は返さない */
+  /** クイズ・ドボンの選択肢（画像があれば、その URL）。点数は返さない */
   choices: { choiceId: string; text: string; imageUrl?: string }[];
   /** クイズ形式で自分が選んでいる選択肢 */
   myChoiceId?: string;
+  /** ドボンで自分が選んでいる選択肢（選択肢の順） */
+  myChoiceIds?: string[];
   /** 数値予想で自分が答えている数 */
   myValue?: number;
   /** 投票で自分が選んでいる人（表示名は候補の一覧から引く） */
@@ -507,6 +511,8 @@ export interface GameAnswerDto {
   displayName?: string;
   /** クイズで選んだ選択肢 */
   choiceId?: string;
+  /** ドボンで選んだ選択肢 */
+  choiceIds?: string[];
   /** 数値予想で答えた数 */
   value?: number;
   /** 投票で選んだ人と、その表示名 */
@@ -534,15 +540,15 @@ export interface GameResultDto {
   confirmedAt: string;
   /** イベントを終了した後に終了したゲーム（ポイントには数えていない） */
   uncounted?: boolean;
-  /** 正解（クイズは点数がいちばん高い選択肢、数値予想は正解の数、合言葉は合言葉）。正解の無い形式には無い */
+  /** 正解（クイズは点数がいちばん高い選択肢、ドボンは当たり（点数が 1 以上の選択肢）、数値予想は正解の数、合言葉は合言葉）。正解の無い形式には無い */
   correct?: string;
   /** 自分が答えた（抽選は参加した、合言葉は正解した）か */
   answered: boolean;
-  /** 自分の答え（クイズは選んだ選択肢、数値予想は答えた数、投票は投票した人、合言葉は正解した言葉） */
+  /** 自分の答え（クイズ・ドボンは選んだ選択肢、数値予想は答えた数、投票は投票した人、合言葉は正解した言葉） */
   myAnswer?: string;
   /** クイズで、自分の答えが正解だったか */
   myCorrect?: boolean;
-  /** 自分の結果（例: 3 位（予想 42）、2 番目に正解、1 等に当選、優勝）。入らなかったときは無い */
+  /** 自分の結果（例: 3 位（予想 42）、2 番目に正解、1 等に当選、優勝、当たり 3 個、ドボン）。入らなかったときは無い */
   myResult?: string;
   /** 結果（入った人。結果入力は枠ごと、数値予想・投票・合言葉・抽選は点数が入った順位ごと。クイズは無い） */
   winners: { label: string; names: string[] }[];
@@ -554,7 +560,7 @@ export interface GameResultsResponse {
 
 export interface GameAwardDto {
   gameName: string;
-  /** 結果入力なら枠の名前、クイズなら選んだ選択肢、数値予想なら順位と答えた数（例: 3 位（予想 42））、投票なら順位と票数（例: 1 位（5 票））か「投票」、合言葉なら正解した順（例: 3 番目に正解）、抽選なら当たった範囲（例: 2〜5 等に当選） */
+  /** 結果入力なら枠の名前、クイズなら選んだ選択肢、ドボンなら「当たり N 個」か「ドボン」、数値予想なら順位と答えた数（例: 3 位（予想 42））、投票なら順位と票数（例: 1 位（5 票））か「投票」、合言葉なら正解した順（例: 3 番目に正解）、抽選なら当たった範囲（例: 2〜5 等に当選） */
   slotName: string;
   points: number;
 }

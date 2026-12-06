@@ -159,7 +159,7 @@ test("P0-6 クイズを開始すると参加者にお知らせが出て、決定
   await banner.click();
   await a.page.getByRole("button", { name: "北海道", exact: true }).click();
   await a.page.getByRole("button", { name: "決定" }).click();
-  await expect(a.page.locator(".game-done-stamp")).toBeVisible();
+  await expect(a.page.locator(".game-done-stamp")).toHaveText("対応済み");
   await expect(a.page.getByRole("button", { name: "沖縄", exact: true })).toBeDisabled();
 
   await card.locator("header").getByRole("button", { name: "終了" }).click();
@@ -172,6 +172,10 @@ test("P0-6 クイズを開始すると参加者にお知らせが出て、決定
     .toBe("confirmed");
   await a.page.goto("/");
   await expect(a.page.locator(".points-value")).toHaveText("10");
+  // ホームの内訳に、ゲームの名前・選んだ選択肢・点数が出る
+  const award = a.page.locator(".game-awards li", { hasText: quizName });
+  await expect(award).toContainText("北海道");
+  await expect(award).toContainText("+10");
 });
 
 test("P0-7 結果入力のゲームを管理画面で作って人を選び、開始・終了すると、選んだ人のホームに「優勝 +30」が出る", async ({
@@ -309,17 +313,19 @@ test("P0-10 画像付きの景品を順位に割り当てて公開すると、�
   const item = a.page.locator(".prize-list-item", { hasText: prizeName });
   await expect(item).toBeVisible();
   await expect(item.locator("img")).toBeVisible();
+  // 渡す順位は、続いている所を範囲にまとめて出す
+  await expect(item.locator(".prize-positions")).toHaveText("1 位・3 位・5〜10 位");
   await a.page.getByRole("tab", { name: "ランキング" }).click();
   await expect(a.page.locator(".ranking-table")).toContainText(prizeName);
 });
 
-test("P0-11 タイムラインで作った項目を公開すると、今の項目に「いま」、次の項目に「つぎ」が付き、押すと詳細が出る", async ({
+test("P0-11 タイムラインで作った項目を公開すると、今の項目に「いま」が付き（次の項目には付かない）、押すと時刻と詳細が出る", async ({
   browser,
 }) => {
   const a = await participant(browser, admin, "予定 九郎");
   const title = unique("E2E の乾杯");
   const nextTitle = unique("E2E の歓談");
-  // 参加者の時刻は 12:00 にする（流した時刻で「いま」「つぎ」が変わらないように）
+  // 参加者の時刻は 12:00 にする（流した時刻で「いま」が変わらないように）
   await a.page.clock.setFixedTime(todayAt(12 * 60));
   const { page: adm } = await adminPage(browser);
   try {
@@ -336,8 +342,7 @@ test("P0-11 タイムラインで作った項目を公開すると、今の項�
     await expect(adm.locator(".schedule-grid .schedule-block", { hasText: title })).toHaveAccessibleName(
       new RegExp(`^11:50〜12:50 ${title}`),
     );
-    // 次の項目（12:01 から）は準備として API で作る。12:01 に始まる項目はほかにあっても同じく「つぎ」なので、
-    // データの入った環境でもこの項目に「つぎ」が付く
+    // 次の項目（12:01 から）は準備として API で作る。まだ始まっていないので、何も付かない
     await admin.post("/admin/schedule", {
       title: nextTitle,
       detail: "",
@@ -353,10 +358,11 @@ test("P0-11 タイムラインで作った項目を公開すると、今の項�
     await expect(a.page.getByRole("tablist")).toHaveCount(0);
     const block = a.page.locator(".schedule-block", { hasText: title });
     await expect(block.locator(".schedule-badge")).toHaveText("いま");
-    await expect(a.page.locator(".schedule-block", { hasText: nextTitle }).locator(".schedule-badge")).toHaveText(
-      "つぎ",
-    );
+    await expect(a.page.locator(".schedule-block", { hasText: nextTitle }).locator(".schedule-badge")).toHaveCount(0);
+    // 項目の中には時刻を出さず、押すと出る
+    await expect(block).not.toContainText("11:50");
     await block.click();
+    await expect(a.page.locator("dialog[open]")).toContainText("11:50〜12:50");
     await expect(a.page.locator("dialog[open]")).toContainText("幹事の挨拶のあと、全員で乾杯します。");
   } finally {
     // 同じ時刻に流すたびに列が増えないよう、作った項目を消す

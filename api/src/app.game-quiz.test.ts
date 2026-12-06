@@ -401,8 +401,7 @@ describe("API", () => {
         { text: "a", points: 1 },
         { text: "b", points: 0 },
       ];
-      expect(await bad({ choices: [{ text: "1つだけ", points: 1 }] })).toBe(400);
-      expect(await bad({ choices: [] })).toBe(400);
+      expect(await bad({ choices: Array.from({ length: 11 }, (_, i) => ({ text: `${i}`, points: 1 })) })).toBe(400);
       expect(await bad({ name: " ", choices: two })).toBe(400);
       expect(await bad({ choices: [{ text: "a", points: 101 }, two[1]] })).toBe(400);
       expect(await bad({ choices: [{ choiceId: "X", text: "a", points: 1 }, two[1]] })).toBe(400);

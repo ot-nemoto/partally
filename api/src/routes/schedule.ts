@@ -2,6 +2,7 @@ import {
   arrangeScheduleColumns,
   placedScheduleHidden,
   SCHEDULE_COLUMNS_MAX,
+  scheduleColumnDeleteRequestSchema,
   scheduleColumnRequestSchema,
   scheduleItemRequestSchema,
   visibleSchedule,
@@ -22,9 +23,10 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
    * 一覧の索引は結果整合で、直前に書いた項目がまだ出ないことがあるので、書いた項目は手で入れ替え、消した項目は除く。
    * 決めた列（項目ごと）と、見せるかを決め直した placed を返す
    */
-  async function settleLayout(change: { placed?: ScheduleItemRecord; removedId?: string }) {
+  async function settleLayout(change: { placed?: ScheduleItemRecord; removedIds?: string[] }) {
     const listed = await repo.listScheduleItems();
-    const others = listed.filter((i) => i.itemId !== change.placed?.itemId && i.itemId !== change.removedId);
+    const removed = new Set(change.removedIds);
+    const others = listed.filter((i) => i.itemId !== change.placed?.itemId && !removed.has(i.itemId));
     const items = change.placed ? [...others, change.placed] : others;
     const columns = arrangeScheduleColumns(items, change.placed?.itemId);
     const hidden = change.placed && placedScheduleHidden(items, change.placed.itemId);
@@ -40,7 +42,7 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
       });
     }
     if (changes.length > 0) await repo.setScheduleLayout(changes);
-    return { columns, placed: change.placed && { ...change.placed, hidden } };
+    return { items, columns, placed: change.placed && { ...change.placed, hidden } };
   }
 
   // 参加者に見せるスケジュール。見せない設定のときは無いものとして扱う
@@ -61,10 +63,12 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
     const body = await parseBody(c, scheduleItemRequestSchema);
     if (!body.ok) return body.response;
     const timestamp = now().toISOString();
-    // 列を省いたら左端の列に置く（重なれば、すぐ右に列を足して移す）
+    // 列を省いたら左端の列に置く（重なれば、すぐ右に列を足して移す）。色の "" は標準（色を持たない）
+    const { color, ...data } = body.data;
     const item: ScheduleItemRecord = {
       itemId: newId(),
-      ...body.data,
+      ...data,
+      ...(color ? { color } : {}),
       column: body.data.column ?? 0,
       createdAt: timestamp,
       updatedAt: timestamp,
@@ -103,11 +107,35 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
     return c.json({ items: sortSchedule(items), date: settings.scheduleDate });
   });
 
+  // 列の項目をまとめて削除する（間違って取り込んだ列を消すときなど）。消すのは、画面が確認で件数を見せた項目（itemIds）だけ。
+  // 一覧の索引は結果整合で、保存の直後は列を決め直すと画面とずれる（確認していない項目を消してしまう）ので、サーバでは列から選び直さない。
+  // 何もなくなった列を詰め、スケジュール全体を返す（列を見せるかの切り替えと同じ形）。送った項目がどれも無ければ 404
+  app.delete("/admin/schedule/columns/:column", async (c) => {
+    const column = Number(c.req.param("column"));
+    if (!Number.isInteger(column) || column < 0 || column >= SCHEDULE_COLUMNS_MAX) return fail(c, 404, "not_found");
+    const body = await parseBody(c, scheduleColumnDeleteRequestSchema);
+    if (!body.ok) return body.response;
+    const itemIds = [...new Set(body.data.itemIds)];
+    let deleted = 0;
+    for (const itemId of itemIds) {
+      try {
+        await repo.deleteScheduleItem(itemId);
+        deleted++;
+      } catch (e) {
+        // ほかの画面で先に消された項目は、消えているとみなす
+        if (!(e instanceof NotFoundError)) throw e;
+      }
+    }
+    if (deleted === 0) return fail(c, 404, "not_found");
+    const [{ items }, settings] = await Promise.all([settleLayout({ removedIds: itemIds }), repo.getSettings()]);
+    return c.json({ items: sortSchedule(items), date: settings.scheduleDate });
+  });
+
   app.put("/admin/schedule/:itemId", async (c) => {
     const body = await parseBody(c, scheduleItemRequestSchema);
     if (!body.ok) return body.response;
     try {
-      // 列・見せるかを省いたら今のまま
+      // 列・見せるか・色を省いたら今のまま
       const item = await repo.updateScheduleItem(c.req.param("itemId"), body.data, now().toISOString());
       const { columns, placed } = await settleLayout({ placed: item });
       return c.json({ item: toScheduleItemDto(placed!, columns.get(item.itemId) ?? 0) });
@@ -126,7 +154,7 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
       throw e;
     }
     // 何もなくなった列を詰める
-    await settleLayout({ removedId: itemId });
+    await settleLayout({ removedIds: [itemId] });
     return c.json({});
   });
 }

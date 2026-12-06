@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  dobonResult,
+  dobonResultLabel,
   formatRankRange,
   GAME_FORMAT_RULES,
+  gameStartProblem,
   hasGameAnswers,
+  hasGameChoices,
   hasGameRanks,
   normalizeKeyword,
   rankNumberAnswers,
@@ -137,8 +141,66 @@ describe("形式ごとの決まり", () => {
       "vote",
       "keyword",
       "lottery",
+      "dobon",
     ]);
     expect(GAME_FORMATS.filter((format) => hasGameRanks({ format }))).toEqual(["number", "vote", "keyword", "lottery"]);
-    expect(GAME_FORMATS.map(rankUnit)).toEqual(["位", "位", "位", "位", "番目", "等"]);
+    expect(GAME_FORMATS.filter((format) => hasGameChoices({ format }))).toEqual(["quiz", "dobon"]);
+    expect(GAME_FORMATS.map(rankUnit)).toEqual(["位", "位", "位", "位", "番目", "等", "位"]);
+  });
+});
+
+describe("ドボン", () => {
+  const choices = [
+    { choiceId: "a", points: 10 },
+    { choiceId: "b", points: 5 },
+    { choiceId: "c", points: 0 },
+    { choiceId: "d", points: 0 },
+  ];
+
+  it("外れ（0 点の選択肢）を選んでいなければ、選んだ点数の合計", () => {
+    expect(dobonResult(choices, ["a"])).toEqual({ busted: false, hits: 1, points: 10 });
+    expect(dobonResult(choices, ["a", "b"])).toEqual({ busted: false, hits: 2, points: 15 });
+  });
+
+  it("外れを 1 つでも選んでいれば 0 点", () => {
+    expect(dobonResult(choices, ["a", "b", "c"])).toEqual({ busted: true, hits: 0, points: 0 });
+    expect(dobonResult(choices, ["d"])).toEqual({ busted: true, hits: 0, points: 0 });
+  });
+
+  it("今は無い選択肢・同じ選択肢の重なりは数えない", () => {
+    expect(dobonResult(choices, ["a", "a", "gone"])).toEqual({ busted: false, hits: 1, points: 10 });
+    expect(dobonResult(choices, [])).toEqual({ busted: false, hits: 0, points: 0 });
+  });
+
+  it("結果の名前", () => {
+    expect(dobonResultLabel({ busted: false, hits: 2, points: 15 })).toBe("当たり 2 個");
+    expect(dobonResultLabel({ busted: true, hits: 0, points: 0 })).toBe("ドボン");
+    expect(dobonResultLabel({ busted: false, hits: 1, points: 5 }, "en")).toBe("1 hit");
+    expect(dobonResultLabel({ busted: false, hits: 3, points: 5 }, "en")).toBe("3 hits");
+    expect(dobonResultLabel({ busted: true, hits: 0, points: 0 }, "en")).toBe("Bust");
+  });
+
+  it("答えは選択肢を 1 つ以上、重ねずに送る（ほかの答えと一緒には送れない）", () => {
+    expect(gameAnswerRequestSchema.safeParse({ choiceIds: ["a", "b"] }).success).toBe(true);
+    expect(gameAnswerRequestSchema.safeParse({ choiceIds: [] }).success).toBe(false);
+    expect(gameAnswerRequestSchema.safeParse({ choiceIds: ["a", "a"] }).success).toBe(false);
+    expect(gameAnswerRequestSchema.safeParse({ choiceIds: ["a"], choiceId: "a" }).success).toBe(false);
+  });
+
+  it("開始の条件: クイズ・ドボンは選択肢 2 個以上、合言葉は合言葉。ほかの形式は条件なし", () => {
+    const game = (format: (typeof GAME_FORMATS)[number], choices = 0, keyword?: string) => ({
+      format,
+      choices: Array.from({ length: choices }, () => ({})),
+      keyword,
+    });
+    expect(gameStartProblem(game("quiz", 1))).toBe("選択肢を 2 個以上入れてから開始してください");
+    expect(gameStartProblem(game("dobon", 0), "en")).toBe("Add at least 2 choices before starting");
+    expect(gameStartProblem(game("quiz", 2))).toBeUndefined();
+    expect(gameStartProblem(game("dobon", 2))).toBeUndefined();
+    expect(gameStartProblem(game("keyword"))).toBe("合言葉を入れてから開始してください");
+    expect(gameStartProblem(game("keyword", 0, "a"))).toBeUndefined();
+    for (const format of ["number", "vote", "lottery", "result"] as const) {
+      expect(gameStartProblem(game(format))).toBeUndefined();
+    }
   });
 });

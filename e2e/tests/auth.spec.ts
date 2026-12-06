@@ -159,15 +159,30 @@ test.describe("参加・認証", () => {
     const renamed = unique("解除 後");
     await a.page.goto(`/q/${a.token}`);
     await a.page.getByLabel("お名前").fill(renamed);
-    await pinField(a.page).fill("2468");
-    await a.page.getByLabel("暗証番号（確認のため、もう一度）").fill("2468");
-    await a.page.getByRole("button", { name: "登録する" }).click();
+    // 全角の数字は半角にそろう。1 回目と 2 回目が違うと、理由が出て登録できない
+    await pinField(a.page).fill("２４６８");
+    await expect(pinField(a.page)).toHaveValue("2468");
+    const again = a.page.getByLabel("暗証番号（確認のため、もう一度）");
+    const register = a.page.getByRole("button", { name: "登録する" });
+    await again.fill("2467");
+    await expect(a.page.getByText("暗証番号が 1 回目と 2 回目で違います。")).toBeVisible();
+    await expect(register).toBeDisabled();
+    await again.fill("２４６８");
+    await expect(a.page.getByText("暗証番号が 1 回目と 2 回目で違います。")).toHaveCount(0);
+    await register.click();
     await a.page.getByRole("link", { name: "はじめる" }).click();
     await expect(a.page.locator(".profile .name")).toHaveText(renamed);
     await expect(a.page.locator(".points-value")).toHaveText("0");
     await adm.reload();
     await expect(userRow(adm, renamed)).toContainText("登録済み");
     await expect(userRow(adm, a.user.name)).toContainText("解除済み");
+
+    // 全角で決めた暗証番号は、別の端末から半角で入れてもログインできる
+    const other = await otherDevice(browser);
+    await other.goto(`/q/${a.token}`);
+    await pinField(other).fill("2468");
+    await other.getByRole("button", { name: "ログイン" }).click();
+    await expect(other.locator(".profile .name")).toHaveText(renamed);
   });
 
   test("P1 LINE などのアプリ内ブラウザで開くと、標準のカメラで読み込むよう注意が出る", async ({ browser }) => {

@@ -8,6 +8,7 @@ import {
   gameAnswerRequestSchema,
   gameConfirmProblem,
   gameRequestSchema,
+  gameStartProblem,
   hasGameAnswers,
   type RoundResponse,
   type RoundsResponse,
@@ -84,7 +85,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     if (!body.ok) return body.response;
     const game = await repo.getGame(c.req.param("gameId") ?? "");
     if (!game) return fail(c, 404, "not_found");
-    const { choiceId, value, targetUserId, text, entry } = body.data;
+    const { choiceId, choiceIds, value, targetUserId, text, entry } = body.data;
     const userId = c.get("user").userId;
     // 形式ごとに決まった項目で答える（形式に合わない答えや、結果入力への答えは受け付けない）
     const field = GAME_FORMAT_RULES[game.format].answerField;
@@ -92,6 +93,9 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     if (!fits) return fail(c, 400, "bad_request", "このゲームには、その形では答えられません");
     if (game.status !== "open") return fail(c, 409, "game_closed");
     if (choiceId !== undefined && !game.choices.some((ch) => ch.choiceId === choiceId)) {
+      return fail(c, 400, "bad_request", "選択肢がありません");
+    }
+    if (choiceIds !== undefined && !choiceIds.every((id) => game.choices.some((ch) => ch.choiceId === id))) {
       return fail(c, 400, "bad_request", "選択肢がありません");
     }
     if (targetUserId !== undefined) {
@@ -124,6 +128,8 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       gameId: game.gameId,
       userId,
       choiceId,
+      // ドボンの選択肢は、選択肢の順にそろえて保存する
+      choiceIds: choiceIds && game.choices.map((ch) => ch.choiceId).filter((id) => choiceIds.includes(id)),
       value,
       targetUserId,
       text,
@@ -158,7 +164,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       const shown =
         game.format === "result"
           ? awards
-          : game.format === "quiz"
+          : game.format === "quiz" || game.format === "dobon"
             ? []
             : awards.filter((a) => a.points > 0 && a.slotName !== "投票");
       for (const a of shown) {
@@ -173,23 +179,33 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       const correct =
         game.format === "quiz"
           ? correctChoices.map((ch) => ch.text).join("・") || undefined
-          : game.format === "number"
-            ? game.correctNumber?.toString()
-            : game.format === "keyword"
-              ? game.keyword
-              : undefined;
+          : game.format === "dobon"
+            ? game.choices
+                .filter((ch) => ch.points > 0)
+                .map((ch) => ch.text)
+                .join("・") || undefined
+            : game.format === "number"
+              ? game.correctNumber?.toString()
+              : game.format === "keyword"
+                ? game.keyword
+                : undefined;
       const myAnswer =
         mine === undefined
           ? undefined
           : game.format === "quiz"
             ? game.choices.find((ch) => ch.choiceId === mine.choiceId)?.text
-            : game.format === "number"
-              ? mine.value?.toString()
-              : game.format === "vote"
-                ? mine.targetUserId && nameOf(mine.targetUserId)
-                : game.format === "keyword"
-                  ? mine.text
-                  : undefined;
+            : game.format === "dobon"
+              ? game.choices
+                  .filter((ch) => mine.choiceIds?.includes(ch.choiceId))
+                  .map((ch) => ch.text)
+                  .join("・") || undefined
+              : game.format === "number"
+                ? mine.value?.toString()
+                : game.format === "vote"
+                  ? mine.targetUserId && nameOf(mine.targetUserId)
+                  : game.format === "keyword"
+                    ? mine.text
+                    : undefined;
       return {
         gameId: game.gameId,
         name: game.name,
@@ -257,6 +273,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
             userId: a.userId,
             displayName: nameOf(a.userId),
             choiceId: a.choiceId,
+            choiceIds: a.choiceIds,
             value: a.value,
             targetUserId: a.targetUserId,
             targetDisplayName: nameOf(a.targetUserId),
@@ -365,6 +382,16 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     const answers = hasGameAnswers(game) ? await repo.listGameAnswersByGame(game.gameId) : [];
     if (structureChanged && (game.status !== "draft" || answers.length > 0)) {
       return fail(c, 409, "invalid_state", "答えがある・開催した後のクイズは、選択肢を増やしたり減らしたりできません");
+    }
+    // 開始した後のゲームから合言葉を外すと、誰も正解できなくなる（終了後なら入ったポイントが黙って消える）ので受け付けない。
+    // 合言葉を変えるのはよい（今の合言葉で数え直す）
+    if (game.status !== "draft" && game.keyword !== undefined && body.data.keyword === undefined) {
+      return fail(
+        c,
+        409,
+        "invalid_state",
+        "開催中・終了したゲームの合言葉は外せません。先に中断するか終了を取り消してください",
+      );
     }
     // 確定したゲームから、確定に要るもの（結果入力の枠、正解の数、点数の範囲）を全部外すと、
     // 入ったポイントが黙って消えるので受け付けない（確定できない形には直せない）。
@@ -479,7 +506,11 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       return changeGameStatus(c, game, to, message);
     };
 
-  app.post("/admin/games/:gameId/open", gameAction("open", ["draft"], "開催できるのは下書きのゲームだけです"));
+  // 参加者が答えられないゲーム（選択肢が足りないクイズ・ドボン、合言葉の無い合言葉）は開始させない
+  app.post(
+    "/admin/games/:gameId/open",
+    gameAction("open", ["draft"], "開催できるのは下書きのゲームだけです", gameStartProblem),
+  );
   app.post("/admin/games/:gameId/stop", gameAction("draft", ["open"], "開催中のゲームではありません"));
   // 入るポイントが決まらないゲーム（枠の無い結果入力、正解の数か点数の範囲が無い数値予想）は確定させない
   app.post(
@@ -637,10 +668,11 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       const games = (await Promise.all(round.gameIds.map((id) => repo.getGame(id)))).filter(
         (g): g is GameRecord => g !== undefined,
       );
-      if (to === "confirmed") {
-        // 終了できない問題があれば、まとめて知らせる
+      // 開始・終了できない問題があれば、まとめて知らせる
+      const check = to === "open" ? gameStartProblem : to === "confirmed" ? gameConfirmProblem : undefined;
+      if (check) {
         const problems = games.flatMap((g) => {
-          const problem = gameConfirmProblem(g);
+          const problem = check(g);
           return problem ? [`「${g.name}」: ${problem}`] : [];
         });
         if (problems.length > 0) return fail(c, 409, "invalid_state", problems.join("\n"));

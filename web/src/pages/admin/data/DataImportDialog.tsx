@@ -5,7 +5,7 @@ import { ApiError, api, errorMessage } from "../../../api";
 import { confirmDialog } from "../../../components/ConfirmDialog";
 import { Modal } from "../../../components/Modal";
 import { useT } from "../../../i18n";
-import { GamePreview, importGame, importRounds } from "./games";
+import { type CurrentGames, GamePreview, gameRemovers, importGame, importRounds, loadCurrentGames } from "./games";
 import { importPrize, PrizePreview } from "./prizes";
 import { importScheduleItem, SchedulePreview } from "./schedule";
 import { planScheduleImport, type ScheduleImportPlan } from "./scheduleColumns";
@@ -33,7 +33,10 @@ export function DataImportDialog(props: {
   data: DataArchive;
   current: CurrentData;
   onClose: () => void;
+  /** すべて取り込めた */
   onDone: () => void;
+  /** 途中で止まった後に閉じた（そこまでに取り込んだものは入っている） */
+  onStopped: () => void;
 }) {
   const t = useT();
   const { data, current } = props;
@@ -44,6 +47,7 @@ export function DataImportDialog(props: {
     // 設定は写真の公開方法や参加者への公開まで変わるので、選んだときだけ取り込む
     settings: false,
   });
+  const [gameMode, setGameMode] = useState<Mode>("add");
   const [prizeMode, setPrizeMode] = useState<Mode>("add");
   const [scheduleMode, setScheduleMode] = useState<Mode>("add");
   const [withDate, setWithDate] = useState(false);
@@ -70,7 +74,7 @@ export function DataImportDialog(props: {
   // biome-ignore lint/correctness/useExhaustiveDependencies: 選んだものが変わったときだけ消す
   useEffect(() => {
     if (!started.current) setError(undefined);
-  }, [include, scheduleMode]);
+  }, [include, gameMode, prizeMode, scheduleMode]);
   /** 取り込みを始めたか（ボタンを続けて押しても 2 回取り込まないよう、状態の反映を待たずに止める） */
   const started = useRef(false);
   /** 「取り込む」を押したときに読み直した今のスケジュールの項目（開いた後にほかの画面で変わっていることがある） */
@@ -127,8 +131,34 @@ export function DataImportDialog(props: {
         return;
       }
     }
+    // ゲームの置き換えは、押した時点の今のゲーム・ラウンドを消す。開催中のものは消せないので、何も取り込まずに止める
+    let games: CurrentGames | undefined;
+    if (include.games && data.games && gameMode === "replace") {
+      try {
+        games = await loadCurrentGames();
+      } catch (e) {
+        setError(errorMessage(e));
+        return;
+      }
+      if ([...games.games, ...games.rounds].some((g) => g.status === "open")) {
+        setError(
+          t(
+            "開催中のゲーム（またはラウンド）があるので、ゲームを置き換えられません。Game の画面で終了するか中断してから、取り込んでください。",
+            "A game (or round) is in progress, so games can’t be replaced. End or pause it on the Game screen, then import.",
+          ),
+        );
+        return;
+      }
+    }
+    const confirmed = games?.games.filter((g) => g.status === "confirmed").length ?? 0;
     const currentSchedule = schedule?.items ?? current.scheduleItems;
     const removing = [
+      games &&
+        games.games.length + games.rounds.length > 0 &&
+        t(
+          `ゲーム ${games.games.length} 件${confirmed > 0 ? `（うち終了したもの ${confirmed} 件。そのゲームで入ったポイントも消えます）` : ""}${games.rounds.length > 0 ? `・ラウンド ${games.rounds.length} 件` : ""}`,
+          `${games.games.length === 1 ? "1 game" : `${games.games.length} games`}${confirmed > 0 ? ` (${confirmed} ended; the points from them will be removed too)` : ""}${games.rounds.length > 0 ? ` and ${games.rounds.length === 1 ? "1 round" : `${games.rounds.length} rounds`}` : ""}`,
+        ),
       include.prizes &&
         prizeMode === "replace" &&
         current.prizes.length > 0 &&
@@ -165,6 +195,25 @@ export function DataImportDialog(props: {
     /** 置き換えで、今のものを消している途中か（止まったときに、残っている分があると知らせる） */
     let removingNow = false;
     const done: string[] = [];
+    /** 置き換えで、今のものを 1 件ずつ消す（ほかの画面で先に消されていたもの（404）は飛ばす） */
+    async function removeCurrent([label, labelEn]: [ja: string, en: string], removers: (() => Promise<unknown>)[]) {
+      removingNow = removers.length > 0;
+      for (const [i, remove] of removers.entries()) {
+        doing = t(`今の${label}の削除`, `deleting the current ${labelEn.toLowerCase()}`);
+        setProgress(
+          t(
+            `今の${label}を削除中… ${i + 1} / ${removers.length}`,
+            `Deleting the current ${labelEn.toLowerCase()}… ${i + 1} / ${removers.length}`,
+          ),
+        );
+        try {
+          await remove();
+        } catch (e) {
+          if (!(e instanceof ApiError && e.status === 404)) throw e;
+        }
+      }
+      removingNow = false;
+    }
     /** items を 1 件ずつ取り込む。置き換えのときは、取り込めてから今のものを消す（ほかの画面で消されていたら飛ばす） */
     async function step<T>(
       [label, labelEn, singular]: [ja: string, en: string, enSingular: string],
@@ -183,22 +232,7 @@ export function DataImportDialog(props: {
         );
         await importOne(item);
       }
-      removingNow = removers.length > 0;
-      for (const [i, remove] of removers.entries()) {
-        doing = t(`今の${label}の削除`, `deleting the current ${labelEn.toLowerCase()}`);
-        setProgress(
-          t(
-            `今の${label}を削除中… ${i + 1} / ${removers.length}`,
-            `Deleting the current ${labelEn.toLowerCase()}… ${i + 1} / ${removers.length}`,
-          ),
-        );
-        try {
-          await remove();
-        } catch (e) {
-          if (!(e instanceof ApiError && e.status === 404)) throw e;
-        }
-      }
-      removingNow = false;
+      await removeCurrent([label, labelEn], removers);
       done.push(
         t(`${label} ${items.length} 件`, `${items.length} ${(items.length === 1 ? singular : labelEn).toLowerCase()}`),
       );
@@ -220,6 +254,12 @@ export function DataImportDialog(props: {
           setProgress(t("ラウンドを作成中…", "Creating rounds…"));
           const created = await importRounds(data.games, ids);
           done.push(t(`ラウンド ${created} 件`, `${created} ${created === 1 ? "round" : "rounds"}`));
+        }
+        // 置き換えなら、ラウンドまで作り直してから、押した時点の今のラウンド・ゲームを消す
+        if (games) {
+          const { rounds, games: gameList } = gameRemovers(games);
+          await removeCurrent(["ラウンド", "Rounds"], rounds);
+          await removeCurrent(["ゲーム", "Games"], gameList);
         }
       }
       if (include.prizes && data.prizes) {
@@ -272,7 +312,8 @@ export function DataImportDialog(props: {
     <Modal
       className="dialog import-dialog"
       label={t("インポート", "Import")}
-      onClose={props.onClose}
+      // 途中で止まった後は、どう閉じても止まったことを伝える（取り込めたものを見せるため、一覧も読み直す）
+      onClose={finished ? props.onStopped : props.onClose}
       closable={!running}
     >
       <div className="card">
@@ -293,10 +334,25 @@ export function DataImportDialog(props: {
           >
             <p className="muted small">
               {t(
-                "作った順に、下書きとして後ろに追加します（今のゲームは消しません）。結果入力の枠に選ぶ人は、取り込んだ後に選んでください。",
-                "Added at the end as drafts, in the order they were made (current games aren’t deleted). Choose people for result-entry slots after importing.",
+                "作った順に、下書きとして作ります。結果入力の枠に選ぶ人は、取り込んだ後に選んでください。",
+                "Created as drafts, in the order they were made. Choose people for result-entry slots after importing.",
               )}
             </p>
+            <ModeChoice
+              name="game-mode"
+              noun={t("ゲーム", "games")}
+              count={current.gameCount}
+              mode={gameMode}
+              onChange={setGameMode}
+              addNote={t(
+                "今のゲームとラウンドは残し、取り込んだゲームとラウンドをその後ろに足します。",
+                "The current games and rounds stay; the imported ones are added after them.",
+              )}
+              replaceNote={t(
+                "今のゲーム（終了したものも）とラウンドをすべて消します。終了したゲームで入ったポイントも消えます。開催中のゲームがあるときは取り込めません。",
+                "Deletes all current games (including ended ones) and rounds. Points from ended games are removed too. Not possible while a game is in progress.",
+              )}
+            />
           </Section>
         )}
         {data.prizes && (
@@ -374,7 +430,7 @@ export function DataImportDialog(props: {
         {error && <p className="error">{error}</p>}
         <div className="buttons">
           {finished ? (
-            <button type="button" className="primary" onClick={props.onDone}>
+            <button type="button" className="primary" onClick={props.onStopped}>
               {t("閉じる", "Close")}
             </button>
           ) : (
@@ -428,6 +484,8 @@ function ModeChoice(props: {
   mode: Mode;
   onChange: (mode: Mode) => void;
   addNote: string;
+  /** 置き換えを選んだときに添える注意 */
+  replaceNote?: string;
 }) {
   const t = useT();
   if (props.count === 0) return null;
@@ -450,6 +508,7 @@ function ModeChoice(props: {
         {t(`消して、取り込んだ${props.noun}に置き換える`, `Delete them and replace with the imported ${props.noun}`)}
       </label>
       {props.mode === "add" && <p className="muted small">{props.addNote}</p>}
+      {props.mode === "replace" && props.replaceNote && <p className="error small">{props.replaceNote}</p>}
     </div>
   );
 }

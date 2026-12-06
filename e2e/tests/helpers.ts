@@ -29,7 +29,8 @@ const RUN_ID = Date.now().toString(36).slice(-5);
 export function unique(name: string): string {
   return `${name} ${RUN_ID}`;
 }
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? "admin";
+/** 管理者のパスワード（データの入った環境へ向けて流すときは環境変数で渡す） */
+export const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? "admin";
 
 /** スマホの画面の大きさ（参加者） */
 export const PHONE = { width: 390, height: 844 };
@@ -102,7 +103,7 @@ export function useDefaultSettings() {
 
 /**
  * スケジュールの項目を、タイトルで探して消す（テストが作った項目だけ）。スケジュールは 1 つの時間軸を共有し、
- * 残すと同じ時刻に流すたびに列が増え（上限 50 列）、後のテストの「いま」「つぎ」も変わるので、テストの終わりに片付ける
+ * 残すと同じ時刻に流すたびに列が増え（上限 50 列）、後のテストの「いま」も変わるので、テストの終わりに片付ける
  */
 export async function deleteScheduleItems(admin: AdminApi, titles: string[]) {
   const { items } = await admin.get("/admin/schedule");

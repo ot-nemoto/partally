@@ -6,6 +6,10 @@ import { ordinalRange } from "./ordinal.js";
 import type { GameAnswerRequest } from "./schemas.js";
 import type { GameFormat } from "./types.js";
 
+/** クイズ・ドボンの選択肢の数。保存は 0〜MAX 個、開始するには MIN 個以上（gameStartProblem） */
+export const GAME_CHOICES_MIN = 2;
+export const GAME_CHOICES_MAX = 10;
+
 /** 形式ごとの決まり。形式を足すときは、ここと API の点数の数え方（api/src/scoring.ts の GAME_SCORING）を足す */
 export interface GameFormatRule {
   /** 参加者の答えに使う項目（PUT /api/game/:gameId/answer）。結果入力は参加者が答えない */
@@ -21,6 +25,7 @@ export const GAME_FORMAT_RULES: Record<GameFormat, GameFormatRule> = {
   vote: { answerField: "targetUserId", rankUnit: "位" },
   keyword: { answerField: "text", rankUnit: "番目" },
   lottery: { answerField: "entry", rankUnit: "等" },
+  dobon: { answerField: "choiceIds" },
 };
 
 /** 順位（位・番目・等）の範囲と点数（from〜to に points）。数値予想・投票・合言葉・抽選で使う */
@@ -107,6 +112,45 @@ export function hasGameAnswers(game: { format: GameFormat }): boolean {
   return GAME_FORMAT_RULES[game.format].answerField !== undefined;
 }
 
+/** 幹事が作る選択肢から選ぶ形式か（クイズ・ドボン） */
+export function hasGameChoices(game: { format: GameFormat }): boolean {
+  return game.format === "quiz" || game.format === "dobon";
+}
+
+/** ドボンの結果。busted は外れ（0 点の選択肢）を 1 つでも選んだか、hits は選んだ当たりの数、points は入る点数 */
+export interface DobonResult {
+  busted: boolean;
+  hits: number;
+  points: number;
+}
+
+/**
+ * ドボンの点数を決める。外れ（点数が 0 の選択肢）を 1 つも選んでいなければ、選んだ選択肢の点数の合計。
+ * 1 つでも選んでいれば 0 点。今は無い選択肢の ID は数えない
+ */
+export function dobonResult(
+  choices: readonly { choiceId: string; points: number }[],
+  choiceIds: readonly string[],
+): DobonResult {
+  const byId = new Map(choices.map((ch) => [ch.choiceId, ch]));
+  const picked = [...new Set(choiceIds)].flatMap((id) => {
+    const choice = byId.get(id);
+    return choice ? [choice] : [];
+  });
+  const busted = picked.some((ch) => ch.points === 0);
+  return {
+    busted,
+    hits: busted ? 0 : picked.length,
+    points: busted ? 0 : picked.reduce((sum, ch) => sum + ch.points, 0),
+  };
+}
+
+/** ドボンの結果の名前（ホームの点数の内訳・参加者のゲームの結果に出す） */
+export function dobonResultLabel(result: DobonResult, lang: "ja" | "en" = "ja"): string {
+  if (lang === "en") return result.busted ? "Bust" : `${result.hits} hit${result.hits === 1 ? "" : "s"}`;
+  return result.busted ? "ドボン" : `当たり ${result.hits} 個`;
+}
+
 /** 順位の範囲で点数を決める形式か（数値予想・投票・合言葉・抽選） */
 export function hasGameRanks(game: { format: GameFormat }): boolean {
   return GAME_FORMAT_RULES[game.format].rankUnit !== undefined;
@@ -122,6 +166,31 @@ export function normalizeKeyword(input: string): string {
     .toLowerCase()
     .replace(/\s+/g, "")
     .replace(/[\u30a1-\u30f6]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x60));
+}
+
+/**
+ * ゲームを開始できない理由（参加者が答えられない）。開始できるなら undefined。
+ * 選択肢が 2 個に満たないクイズ・ドボン、合言葉の無い合言葉の形式は開始できない。
+ * 点数・枠・正解の数は開始した後に決めてよいので、ここでは見ない（確定のとき gameConfirmProblem で見る）
+ */
+export function gameStartProblem(
+  game: {
+    format: GameFormat;
+    choices: unknown[];
+    keyword?: string;
+  },
+  lang: "ja" | "en" = "ja",
+): string | undefined {
+  const en = lang === "en";
+  if (hasGameChoices(game) && game.choices.length < GAME_CHOICES_MIN) {
+    return en
+      ? `Add at least ${GAME_CHOICES_MIN} choices before starting`
+      : `選択肢を ${GAME_CHOICES_MIN} 個以上入れてから開始してください`;
+  }
+  if (game.format === "keyword" && game.keyword === undefined) {
+    return en ? "Enter the keyword before starting" : "合言葉を入れてから開始してください";
+  }
+  return undefined;
 }
 
 /**

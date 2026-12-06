@@ -4,6 +4,7 @@ import {
   acceptConfirm,
   adminApi,
   adminPage,
+  BASE_URL,
   homePoints,
   jpeg,
   participant,
@@ -13,7 +14,7 @@ import {
 } from "./helpers";
 
 /**
- * ゲームの共通の流れ・ラウンド・管理画面の操作（#269）と、形式別（数値予想・投票・合言葉・抽選・画像付きのクイズ・結果入力の人選び。#270）。
+ * ゲームの共通の流れ・ラウンド・管理画面の操作（#269）と、形式別（数値予想・投票・合言葉・抽選・ドボン・画像付きのクイズ・画像の貼り付け・結果入力の人選び。#270・#330・#332）、作りかけのゲーム（#334）。
  * docs/e2e-tests.md の 3 章「ゲーム共通・形式別・ラウンド」と 4 章。
  * 準備のデータは API で作り、確かめたい流れだけを画面から操作する
  */
@@ -163,6 +164,22 @@ test.describe("ゲーム共通", () => {
     await expect(a.page.getByRole("button", { name: "沖縄", exact: true })).toBeDisabled();
     await expect(a.page.locator(".game-done-stamp")).toBeVisible();
     await expect(a.page.getByRole("button", { name: "決定" })).toHaveCount(0);
+
+    // 幹事の「回答者を見る」に、選択肢ごとの点数・人数と、選んだ人が出る
+    await card.getByRole("button", { name: "回答者を見る" }).click();
+    const answers = adm.locator("dialog.game-dialog[open]");
+    const chosen = answers.locator(".quiz-result", { hasText: "北海道" });
+    await expect(chosen).toContainText("10 点・1 人");
+    await expect(chosen).toContainText(a.user.name);
+    await expect(answers.locator(".quiz-result", { hasText: "沖縄" })).toContainText("0 点・0 人");
+    await answers.getByRole("button", { name: "閉じる" }).click();
+
+    // 答えがある（開催した）クイズは、選択肢を足したり消したりできず、案内が出る
+    await card.getByRole("button", { name: "編集" }).click();
+    const form = adm.locator("dialog.game-dialog[open]");
+    await expect(form).toContainText("答えがある・開催した後は、選択肢の追加・削除はできません。");
+    await expect(form.getByRole("button", { name: "選択肢を追加" })).toHaveCount(0);
+    await expect(form.getByRole("button", { name: /^選択肢 \d+ を削除$/ })).toHaveCount(0);
   });
 
   test("P1 終了を取り消すとポイントが消え、もう一度終了すると、その時刻で入り直す", async ({ browser }) => {
@@ -258,8 +275,17 @@ test.describe("ラウンド", () => {
     await items.nth(0).getByRole("button", { name: "決定" }).click();
     await expect(items.nth(0).locator(".game-done-stamp")).toBeVisible();
     await expect(items.nth(1).getByRole("button", { name: "決定" })).toBeVisible();
+
+    // 画面から中断すると全問が下書きに戻り、開始し直しても答えは残る
+    await rCard.getByRole("button", { name: "中断" }).click();
+    await acceptConfirm(adm);
+    await expect(rCard.locator(".status")).toHaveText("下書き");
+    expect([(await getGame(q1.gameId)).status, (await getGame(q2.gameId)).status]).toEqual(["draft", "draft"]);
+    await rCard.getByRole("button", { name: "開始" }).click();
+    await acceptConfirm(adm);
+    await expect(rCard.locator(".status")).toHaveText("開催中");
     await a.page.goto("/");
-    await expect(banner).toContainText(`${round.name}・2 問中 1 問回答済み`);
+    await expect(banner).toContainText(`${round.name}・2 問中 1 問回答済み`, { timeout: 15_000 });
     await banner.click();
     await items.nth(1).getByRole("button", { name: "北海道", exact: true }).click();
     await items.nth(1).getByRole("button", { name: "決定" }).click();
@@ -273,6 +299,13 @@ test.describe("ラウンド", () => {
     expect([g1.status, g2.status]).toEqual(["confirmed", "confirmed"]);
     expect(g1.confirmedAt).toBe(g2.confirmedAt);
     expect(await homePoints(a.page)).toBe(15);
+
+    // 画面から終了を取り消すと、全問が下書きに戻り、入ったポイントが消える
+    await rCard.getByRole("button", { name: "終了を取り消す" }).click();
+    await acceptConfirm(adm);
+    await expect(rCard.locator(".status")).toHaveText("下書き");
+    expect([(await getGame(q1.gameId)).status, (await getGame(q2.gameId)).status]).toEqual(["draft", "draft"]);
+    expect(await homePoints(a.page)).toBe(0);
   });
 
   test("P1 ラウンドの管理画面で、作る・ゲームの出し入れ・並べ替え・削除ができ、消しても中のゲームは残る", async ({
@@ -330,7 +363,7 @@ test.describe("ラウンド", () => {
     }
   });
 
-  test("P2 終了できない問題を含むラウンドは、終了が止まって問題ごとの理由が出る", async ({ browser }) => {
+  test("P2 終了できない問題を含むラウンドは、終了が押せず、カードに問題ごとの理由が出る", async ({ browser }) => {
     const quiz = await createQuiz("終われるクイズ");
     const { game: number } = await admin.post("/admin/games", {
       format: "number",
@@ -345,19 +378,85 @@ test.describe("ラウンド", () => {
 
     const { page: adm } = await adminPage(browser);
     await adm.goto("/admin/games");
-    let message = "";
-    adm.once("dialog", (d) => {
-      message = d.message();
-      void d.accept();
+    const card = roundCard(adm, round.name);
+    const end = card.getByRole("button", { name: "終了" });
+    await expect(end).toBeDisabled();
+    // 理由はボタンの説明として結び付き、カードに文字で出る（終了できるゲームは出さない）
+    await expect(end).toHaveAccessibleDescription(/正解の数を入れてから終了してください/);
+    const problem = card.locator(".game-problem");
+    await expect(problem).toContainText("終了できないゲームがあります");
+    await expect(problem).toContainText(`「${number.name}」: 正解の数を入れてから終了してください`);
+    await expect(problem).not.toContainText(quiz.name);
+  });
+
+  test("P2 作りかけのゲーム（選択肢の無いクイズ・合言葉の無い合言葉）は保存できるが、開始が押せず、理由がカードに出る", async ({
+    browser,
+  }) => {
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/games");
+    // 選択肢を全部消しても保存できる（開始できないことを案内する）
+    const name = unique("作りかけクイズ");
+    await adm.getByRole("button", { name: "ゲームを作る" }).click();
+    const dialog = adm.locator(".game-dialog");
+    await dialog.getByLabel("名前").fill(name);
+    while ((await dialog.getByRole("button", { name: /^選択肢 \d+ を削除$/ }).count()) > 0) {
+      await dialog
+        .getByRole("button", { name: /^選択肢 \d+ を削除$/ })
+        .first()
+        .click();
+    }
+    await expect(dialog).toContainText("選択肢が 2 個に満たないままでも保存できますが、開始できません。");
+    await dialog.getByRole("button", { name: "保存" }).click();
+    await expect(dialog).toHaveCount(0);
+
+    const card = gameCard(adm, name);
+    const start = card.getByRole("button", { name: "開始" });
+    await expect(start).toBeDisabled();
+    await expect(start).toHaveAccessibleDescription(/選択肢を 2 個以上入れてから開始してください/);
+    await expect(card.locator(".game-problem")).toContainText("選択肢を 2 個以上入れてから開始してください");
+
+    // 合言葉の無い合言葉も同じ。ラウンドに入れると、ラウンドの開始が押せず、ゲームごとの理由が出る
+    const keyword = await createGame({ format: "keyword", name: "合言葉の無い宝探し" });
+    await adm.reload();
+    await expect(gameCard(adm, keyword.name).locator(".game-problem")).toContainText(
+      "合言葉を入れてから開始してください",
+    );
+    const quiz = (await admin.get("/admin/games")).games.find((g: Game) => g.name === name);
+    const { round } = await admin.post("/admin/rounds", {
+      name: unique("作りかけのラウンド"),
+      gameIds: [quiz.gameId, keyword.gameId],
     });
-    await roundCard(adm, round.name).getByRole("button", { name: "終了" }).click();
-    await expect.poll(() => message).toContain("終了できない問題があります。");
-    expect(message).toContain(`「${number.name}」: 正解の数を入れてから終了してください`);
-    expect(message).not.toContain(quiz.name);
-    // 確認の画面に進まず、ラウンドは開催中のまま
-    await expect(adm.locator("dialog.confirm-dialog[open]")).toHaveCount(0);
-    const rounds = (await admin.get("/admin/rounds")).rounds;
-    expect(rounds.find((r: { roundId: string }) => r.roundId === round.roundId).status).toBe("open");
+    await adm.reload();
+    const rc = roundCard(adm, round.name);
+    await expect(rc.getByRole("button", { name: "開始" })).toBeDisabled();
+    await expect(rc.locator(".game-problem")).toContainText(`「${name}」: 選択肢を 2 個以上入れてから開始してください`);
+    await expect(rc.locator(".game-problem")).toContainText(`「${keyword.name}」: 合言葉を入れてから開始してください`);
+  });
+
+  test("P2 枠の無い結果入力と、点数の範囲の無い投票は、開始できるが終了が押せず、理由がカードに出る", async ({
+    browser,
+  }) => {
+    const result = await createGame({ format: "result", name: "枠の無い大会" });
+    const vote = await createGame({ format: "vote", name: "範囲の無い投票" });
+    const { page: adm } = await adminPage(browser);
+    for (const [game, reason] of [
+      [result, "枠を追加してから終了してください"],
+      [vote, "点数の範囲を追加してから終了してください"],
+    ] as const) {
+      // 枠・範囲が無くても開始は押せる（点数は開始した後に決めてよい）
+      await adm.goto("/admin/games");
+      const card = gameCard(adm, game.name);
+      const start = card.getByRole("button", { name: "開始" });
+      await expect(start).toBeEnabled();
+      await expect(card.locator(".game-problem")).toHaveCount(0);
+      await start.click();
+      await expect(card.locator(".status")).toHaveText("開催中");
+      const end = card.getByRole("button", { name: "終了" });
+      await expect(end).toBeDisabled();
+      await expect(end).toHaveAccessibleDescription(new RegExp(reason));
+      await expect(card.locator(".game-problem")).toContainText(reason);
+      await admin.post(`/admin/games/${game.gameId}/stop`);
+    }
   });
 });
 
@@ -551,7 +650,7 @@ test.describe("形式別", () => {
     const card = gameCard(adm, game.name);
     const end = card.getByRole("button", { name: "終了" });
     await expect(end).toBeDisabled();
-    await expect(end).toHaveAttribute("title", "正解の数を入れてから終了してください");
+    await expect(end).toHaveAccessibleDescription(/正解の数を入れてから終了してください/);
     await expect(card).toContainText("未設定（「編集」で入れると終了できます）");
 
     await card.getByRole("button", { name: "編集" }).click();
@@ -571,6 +670,14 @@ test.describe("形式別", () => {
     await b.page.goto("/");
     await expect(awardOf(b.page, game.name)).toContainText("1 位（予想 42）");
     await expect(awardOf(b.page, game.name)).toContainText("+10");
+
+    // 幹事の「回答者を見る」に、近い順の順位・答え・差・点数が出る
+    const answers = await openAnswers(adm, game.name);
+    await expect(answers).toContainText("正解: 43");
+    const rows = answers.locator(".game-number-answers tbody tr");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(0).locator("td")).toHaveText(["1 位", "42", "1", new RegExp(b.user.name), "10 点"]);
+    await expect(rows.nth(1).locator("td")).toHaveText(["2 位", "40", "3", new RegExp(a.user.name), "5 点"]);
   });
 
   test("P1 投票：名前・二つ名で絞り込めて自分は選べず、参加者には票が見えず、幹事には集計が見える", async ({
@@ -746,6 +853,92 @@ test.describe("形式別", () => {
     expect((await mustGetGame(game.gameId)).drawOrder).toBeFalsy();
   });
 
+  test("P1 ドボン：選択肢をいくつでも選んで決定し、当たりだけなら点数の合計、外れを 1 つでも選ぶと 0 点（ドボン）になる", async ({
+    browser,
+  }) => {
+    const a = await participant(browser, admin, unique("ドボン 一郎"));
+    const b = await participant(browser, admin, unique("ドボン 二郎"));
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/games");
+    const name = unique("今月誕生日の人は").normalize("NFKC");
+
+    // 管理画面で、形式「ドボン」を選んで作る（点数 0 の選択肢が外れ）
+    await adm.getByRole("button", { name: "ゲームを作る" }).click();
+    const form = adm.locator("dialog.game-dialog[open]");
+    await form.locator("label.game-format-panel", { hasText: "ドボン" }).click();
+    await expect(form).toContainText("点数を 0 にした選択肢が外れです");
+    await form.getByLabel("名前", { exact: true }).fill(name);
+    // 当たり（1 点以上）か外れ（0 点）が 1 つも無いと、知らせが出る（初めは 10・0・0 点）
+    const note = form.locator("p", { hasText: "外れを 1 つでも選んだ人は 0 点になります" });
+    const pointsOf = (i: number) => form.locator(".game-form-slot").nth(i).getByLabel("点数");
+    await expect(note).not.toContainText("がありません");
+    await pointsOf(0).fill("0");
+    await expect(note).toContainText("当たり（1 点以上の選択肢）がありません。");
+    for (const i of [0, 1, 2]) await pointsOf(i).fill("1");
+    await expect(note).toContainText("外れ（0 点の選択肢）がありません。");
+    const rows = [
+      ["田中さん", "10"],
+      ["鈴木さん", "0"],
+      ["佐藤さん", "5"],
+    ];
+    for (const [i, [text, points]] of rows.entries()) {
+      await form.getByRole("textbox", { name: new RegExp(`^選択肢 ${i + 1}`) }).fill(text!);
+      await form.locator(".game-form-slot").nth(i).getByLabel("点数").fill(points!);
+    }
+    await expect(note).not.toContainText("がありません");
+    await form.getByRole("button", { name: "保存" }).click();
+    await expect(form).toHaveCount(0);
+    const card = gameCard(adm, name);
+    await expect(card.locator(".game-format")).toContainText("ドボン");
+    await card.getByRole("button", { name: "開始" }).click();
+    await expect(card.locator(".status")).toHaveText("開催中");
+
+    // 開催中のお知らせは、クイズと同じ「問題が出ています」
+    await a.page.goto("/");
+    await expect(a.page.locator(".quiz-banner")).toContainText("問題が出ています");
+    // a は当たりを 2 つ選ぶ。選ぶ・外すを切り替えられ、決定した後は選び直せない
+    await a.page.goto("/game");
+    await expect(a.page.locator(".game-dobon-note")).toContainText("外れを 1 つでも選ぶと 0 点");
+    const decide = a.page.getByRole("button", { name: "決定" });
+    await expect(decide).toBeDisabled();
+    await a.page.getByRole("button", { name: "田中さん" }).click();
+    await a.page.getByRole("button", { name: "鈴木さん" }).click();
+    await a.page.getByRole("button", { name: "鈴木さん" }).click();
+    await a.page.getByRole("button", { name: "佐藤さん" }).click();
+    await expect(a.page.locator(".game-dobon-count")).toHaveText("2 個を選んでいます");
+    await decide.click();
+    await expect(a.page.locator(".game-done-stamp")).toBeVisible();
+    await expect(a.page.getByRole("button", { name: "田中さん" })).toBeDisabled();
+    await expect(a.page.getByRole("button", { name: "佐藤さん" })).toHaveAttribute("aria-pressed", "true");
+
+    // b は当たりと外れを選ぶ
+    await b.page.goto("/game");
+    await b.page.getByRole("button", { name: "田中さん" }).click();
+    await b.page.getByRole("button", { name: "鈴木さん" }).click();
+    await b.page.getByRole("button", { name: "決定" }).click();
+    await expect(b.page.locator(".game-done-stamp")).toBeVisible();
+
+    await card.getByRole("button", { name: "終了" }).click();
+    await acceptConfirm(adm);
+    await expect(card.locator(".status")).toHaveText("終了");
+
+    // a は 10 + 5 = 15 点、b はドボンで 0 点
+    await a.page.goto("/");
+    await expect(awardOf(a.page, name)).toContainText("当たり 2 個");
+    await expect(awardOf(a.page, name)).toContainText("+15");
+    await b.page.goto("/");
+    await expect(awardOf(b.page, name)).toContainText("ドボン");
+
+    // 幹事の回答者の一覧に、人ごとの選んだもの・結果と、選択肢ごとの人数（外れは「外れ」）が出る
+    await card.getByRole("button", { name: "回答者を見る" }).click();
+    const answers = adm.locator("dialog[open]");
+    await expect(answers.locator(".game-dobon-answers tbody tr")).toHaveCount(2);
+    await expect(answers.locator(".game-dobon-answers tbody tr").first()).toContainText("田中さん、佐藤さん");
+    await expect(answers.locator(".game-dobon-answers tbody tr").first()).toContainText("15");
+    await expect(answers.locator(".game-dobon-answers tbody tr").nth(1)).toContainText("ドボン");
+    await expect(answers.locator(".quiz-result", { hasText: "鈴木さん" })).toContainText("外れ・1 人");
+  });
+
   test("P2 画像付きのクイズ（問題と選択肢）では、選択肢が画像付きの大きいボタン（2 列）になる", async ({ browser }) => {
     const a = await participant(browser, admin, unique("画像 一郎"));
     const { page: adm } = await adminPage(browser);
@@ -797,6 +990,91 @@ test.describe("形式別", () => {
     // スマホの幅で 2 列に並ぶ
     const columns = await choices.evaluate((e) => getComputedStyle(e).gridTemplateColumns.split(" ").length);
     expect(columns).toBe(2);
+  });
+
+  test("P2 画像の欄には、欄を押して貼り付け（Ctrl+V）・「貼り付け」ボタン・ドラッグ＆ドロップでも画像を入れられ、ほかの欄には入らない", async ({
+    browser,
+  }) => {
+    const { context, page: adm } = await adminPage(browser);
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE_URL });
+    await adm.goto("/admin/games");
+    const name = unique("貼り付けた画像").normalize("NFKC");
+    await adm.getByRole("button", { name: "ゲームを作る" }).click();
+    const form = adm.locator("dialog.game-dialog[open]");
+    await form.getByLabel("名前", { exact: true }).fill(name);
+    for (const [i, text] of ["海", "山", "川"].entries()) {
+      await form.getByRole("textbox", { name: new RegExp(`^選択肢 ${i + 1}`) }).fill(text);
+    }
+    const question = form.getByRole("group", { name: "問題の画像（任意）", exact: true });
+    const choice = (n: number) => form.getByRole("group", { name: `選択肢 ${n} の画像（任意）`, exact: true });
+    const chosen = (field: ReturnType<typeof choice>) => field.getByRole("img", { name: "選んだ画像" });
+    const buffer = await jpeg(adm, "#d35400");
+
+    // 問題の欄を押して貼り付けると、問題の欄にだけ入る（OS のクリップボードの代わりに、画像の入った paste を送る）
+    await question.click({ position: { x: 4, y: 4 } });
+    await expect(question).toBeFocused();
+    await question.evaluate(
+      (el, bytes) => {
+        const data = new DataTransfer();
+        data.items.add(new File([new Uint8Array(bytes)], "copied.jpg", { type: "image/jpeg" }));
+        el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+      },
+      [...buffer],
+    );
+    await expect(chosen(question)).toBeVisible();
+    for (const n of [1, 2, 3]) await expect(chosen(choice(n))).toHaveCount(0);
+
+    // 選択肢 1 の欄へ画像ファイルを落とす
+    await choice(1).evaluate(
+      (el, bytes) => {
+        const data = new DataTransfer();
+        data.items.add(new File([new Uint8Array(bytes)], "dropped.jpg", { type: "image/jpeg" }));
+        el.dispatchEvent(new DragEvent("dragover", { dataTransfer: data, bubbles: true, cancelable: true }));
+        el.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
+      },
+      [...buffer],
+    );
+    await expect(chosen(choice(1))).toBeVisible();
+
+    // 画像でないファイルを落とすと、理由が出て画像は入らない
+    await choice(3).evaluate((el) => {
+      const data = new DataTransfer();
+      data.items.add(new File(["memo"], "memo.txt", { type: "text/plain" }));
+      el.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
+    });
+    await expect(choice(3)).toContainText("画像のファイルではありません");
+    await expect(chosen(choice(3))).toHaveCount(0);
+
+    // 欄から外れた所（名前の入力欄）に落としても、ブラウザがファイルを開かない（既定の動作を止める）
+    const opened = await form.getByLabel("名前", { exact: true }).evaluate((el) => {
+      const data = new DataTransfer();
+      data.items.add(new File(["x"], "stray.jpg", { type: "image/jpeg" }));
+      return el.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
+    });
+    expect(opened).toBe(false);
+    await expect(form).toBeVisible();
+
+    // 選択肢 2 の「貼り付け」ボタンは、クリップボードの画像を読む
+    await adm.evaluate(async () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 80;
+      canvas.height = 60;
+      canvas.getContext("2d")!.fillRect(0, 0, 80, 60);
+      const png = await new Promise<Blob>((resolve) => canvas.toBlob((b) => resolve(b!), "image/png"));
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+    });
+    await choice(2).getByRole("button", { name: "選択肢 2 の画像（任意）に貼り付け" }).click();
+    await expect(chosen(choice(2))).toBeVisible();
+    await expect(chosen(choice(3))).toHaveCount(0);
+
+    // 保存すると、問題と選択肢 1・2 に画像が付く
+    const save = form.getByRole("button", { name: "保存" });
+    await expect(save).toBeEnabled({ timeout: 20_000 });
+    await save.click();
+    await expect(form).toHaveCount(0, { timeout: 20_000 });
+    const game = (await admin.get("/admin/games")).games.find((g: { name: string }) => g.name === name);
+    expect(game.imageId).toBeTruthy();
+    expect(game.choices.map((c: { imageId?: string }) => Boolean(c.imageId))).toEqual([true, true, false]);
   });
 
   test("P2 結果入力の人選びで、絞り込み・全員の選択と解除・複数選択ができ、ほかの枠の人を選ぶと枠が移る", async ({

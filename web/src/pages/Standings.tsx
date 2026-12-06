@@ -137,7 +137,7 @@ function GameResultsView() {
           <dl className="game-result-rows">
             {g.correct !== undefined && (
               <>
-                <dt>{t("正解", "Answer")}</dt>
+                <dt>{g.format === "dobon" ? t("当たり", "Hits") : t("正解", "Answer")}</dt>
                 <dd>
                   <strong>{g.correct}</strong>
                 </dd>
