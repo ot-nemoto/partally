@@ -443,9 +443,14 @@ test.describe("ラウンド", () => {
       [result, "枠を追加してから終了してください"],
       [vote, "点数の範囲を追加してから終了してください"],
     ] as const) {
-      await admin.post(`/admin/games/${game.gameId}/open`);
+      // 枠・範囲が無くても開始は押せる（点数は開始した後に決めてよい）
       await adm.goto("/admin/games");
       const card = gameCard(adm, game.name);
+      const start = card.getByRole("button", { name: "開始" });
+      await expect(start).toBeEnabled();
+      await expect(card.locator(".game-problem")).toHaveCount(0);
+      await start.click();
+      await expect(card.locator(".status")).toHaveText("開催中");
       const end = card.getByRole("button", { name: "終了" });
       await expect(end).toBeDisabled();
       await expect(end).toHaveAccessibleDescription(new RegExp(reason));
