@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import {
+  ADMIN_PASSWORD,
   type AdminApi,
   adminApi,
   adminPage,
@@ -72,6 +73,35 @@ test("P1 日本語・English の切り替えがその場で効き、再読み込
   await page.getByRole("group", { name: "Language / 言語" }).getByRole("button", { name: "日本語" }).click();
   await expect(tabbar.getByRole("link", { name: "ホーム" })).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("lang", "ja");
+});
+
+test("P2 管理画面のログイン画面とメニュー、QR の登録の画面でも、日本語・English を切り替えられる", async ({
+  browser,
+}) => {
+  const language = (page: Page) => page.getByRole("group", { name: "Language / 言語" });
+
+  // 管理画面：ログイン画面で English にすると、ログインした後も English のまま。メニューから日本語に戻せる
+  const context = await browser.newContext({ viewport: { width: 1200, height: 900 }, locale: "ja-JP" });
+  const adm = await context.newPage();
+  await adm.goto("/admin/login");
+  await expect(adm.getByText("管理者のパスワードを入れてください。")).toBeVisible();
+  await language(adm).getByRole("button", { name: "English" }).click();
+  await expect(adm.getByText("Enter the admin password.")).toBeVisible();
+  await adm.locator("input[type=password]").fill(ADMIN_PASSWORD);
+  await adm.getByRole("button", { name: "Log in" }).click();
+  await expect(adm.getByRole("button", { name: "Log out" })).toBeVisible();
+  await language(adm).getByRole("button", { name: "日本語" }).click();
+  await expect(adm.getByRole("button", { name: "ログアウト" })).toBeVisible();
+
+  // QR の登録の画面
+  const guest = await browser.newContext({ viewport: PHONE, locale: "ja-JP" });
+  const page = await guest.newPage();
+  await page.goto(`/q/${await issueToken(admin)}`);
+  await expect(page.getByRole("heading", { name: "ようこそ！" })).toBeVisible();
+  await language(page).getByRole("button", { name: "English" }).click();
+  await expect(page.getByRole("heading", { name: "Welcome!" })).toBeVisible();
+  await expect(page.getByLabel("Your name")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Register" })).toBeVisible();
 });
 
 test("P1 スマホの幅で、ホーム・みんなの写真・ゲーム・イベント情報が横にはみ出さず、下のタブで移れる", async ({

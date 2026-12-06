@@ -427,3 +427,40 @@ test("P2 ゲームの置き換えは、開催中のゲームがあると何も�
     if (current) await admin.del(`/admin/games/${game.gameId}`);
   }
 });
+
+test("P2 取り込みが途中で止まると、どこで止まったかと理由が出て、そこまでに取り込んだものは残る", async ({
+  browser,
+}) => {
+  const first = unique("E2E 取り込める景品");
+  const second = unique("E2E 止まる景品");
+  const zip = buildDataArchive(
+    {
+      prizes: [
+        { name: first, quantity: 1, positions: [] },
+        { name: second, quantity: 1, positions: [] },
+      ],
+    },
+    new Date().toISOString(),
+  );
+  const { page: adm } = await adminPage(browser);
+  // 2 件目の景品を作るところで、サーバのエラーにする
+  let posts = 0;
+  await adm.route("**/api/admin/prizes", async (route) => {
+    if (route.request().method() === "POST" && ++posts === 2) {
+      await route.fulfill({ status: 500, json: { error: "internal", message: "internal" } });
+    } else {
+      await route.continue();
+    }
+  });
+  await adm.goto("/admin/data");
+  await chooseFile(adm, { name: "stop.zip", mimeType: "application/zip", buffer: Buffer.from(zip) });
+  const dialog = adm.locator("dialog[open]");
+  await dialog.getByRole("button", { name: "取り込む" }).click();
+  await expect(dialog.locator(".error")).toHaveText(
+    `景品の 2 件目（${second}）で止まりました。エラーが発生しました。時間をおいてもう一度お試しください。`,
+  );
+  await dialog.getByRole("button", { name: "閉じる" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await prizesNamed(first)).toHaveLength(1);
+  expect(await prizesNamed(second)).toEqual([]);
+});

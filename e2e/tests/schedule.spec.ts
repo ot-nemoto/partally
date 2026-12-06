@@ -237,6 +237,21 @@ test.describe("管理画面のタイムライン", () => {
     await expect.poll(async () => (await mustGetItem(moving)).column).toBe((await mustGetItem(anchor)).column);
     const moved = await mustGetItem(moving);
     expect([moved.startMinute, moved.durationMinutes]).toEqual([3 * 60 + 30, 80]);
+
+    // 10 分以下の短い項目には、長さを変える下の端が無い（編集画面で変える）。キーボードの Enter で編集画面が開く
+    const short = title("E2E 短い項目");
+    await createItem({ title: short, startMinute: 2 * 60, durationMinutes: 10 });
+    await adm.reload();
+    const sb = adminBlock(adm, short);
+    await expect(sb).toBeVisible();
+    await expect(sb.locator(".schedule-resize")).toHaveCount(0);
+    await expect(b.locator(".schedule-resize")).toHaveCount(1);
+    await sb.focus();
+    await adm.keyboard.press("Enter");
+    const dialog = adm.locator("dialog[open]");
+    await expect(dialog.getByLabel("タイトル")).toHaveValue(short);
+    await adm.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
   });
 
   test("P1 編集で色を選ぶと、管理画面と参加者の画面でその色になり、ドラッグしても変わらず、標準に戻せる", async ({
