@@ -1739,6 +1739,24 @@ textarea {
   max-width: 44rem;
 }
 
+/* 開始・終了できない理由。ボタンを押せないときにカードに文字で出す（ツールチップはスマホで見えないため） */
+.game-problem {
+  margin: 0.25rem 0 0;
+  padding: 0.4rem 0.6rem;
+  border-radius: 0.5rem;
+  background: var(--error-bg);
+  color: var(--danger);
+}
+
+.game-problem p,
+.game-problem ul {
+  margin: 0;
+}
+
+.game-problem ul {
+  padding-left: 1.25rem;
+}
+
 .game-name {
   margin: 0.25rem 0 0;
   font-size: 1.1rem;

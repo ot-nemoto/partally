@@ -3,6 +3,7 @@ import {
   type GameStatus,
   gameConfirmProblem,
   gameFormatLabel,
+  gameStartProblem,
   ROUND_GAMES_MAX,
   ROUND_NAME_MAX_LENGTH,
   type RoundDto,
@@ -73,19 +74,6 @@ export function RoundsSection(props: {
     return post(r, "open");
   };
   const end = async (r: RoundDto) => {
-    const problems = gamesOf(r).flatMap((g) => {
-      const p = gameConfirmProblem(g, lang);
-      return p ? [`「${g.name}」: ${p}`] : [];
-    });
-    if (problems.length > 0) {
-      alert(
-        tr(
-          `終了できない問題があります。\n${problems.join("\n")}`,
-          `Some questions can’t be ended.\n${problems.join("\n")}`,
-        ),
-      );
-      return;
-    }
     if (
       !(await confirmDialog(
         tr(
@@ -159,6 +147,15 @@ export function RoundsSection(props: {
       </p>
       {rounds.map((r, i) => {
         const inRound = gamesOf(r);
+        // 開始・終了できないゲームと理由（下書きは開始、開始中は終了）。ボタンを押せなくし、カードに並べて出す
+        const check = r.status === "draft" ? gameStartProblem : r.status === "open" ? gameConfirmProblem : undefined;
+        const problems = check
+          ? inRound.flatMap((g) => {
+              const p = check(g, lang);
+              return p ? [{ gameId: g.gameId, text: t(`「${g.name}」: ${p}`, `“${g.name}”: ${p}`) }] : [];
+            })
+          : [];
+        const problemId = `round-problem-${r.roundId}`;
         return (
           <article key={r.roundId} className={`card round-card game-${r.status}`}>
             <header className="quiz-card-header">
@@ -174,18 +171,46 @@ export function RoundsSection(props: {
                   type="button"
                   className="primary game-start"
                   onClick={() => start(r)}
-                  disabled={busy || props.hasOpen || r.gameIds.length === 0}
+                  disabled={busy || props.hasOpen || r.gameIds.length === 0 || problems.length > 0}
                   title={r.gameIds.length === 0 ? t("ゲームを入れてください", "Add games first") : undefined}
+                  aria-describedby={problems.length > 0 ? problemId : undefined}
                 >
                   {t("開始", "Start")}
                 </button>
               )}
               {r.status === "open" && (
-                <button type="button" className="primary game-start" onClick={() => end(r)} disabled={busy}>
+                <button
+                  type="button"
+                  className="primary game-start"
+                  onClick={() => end(r)}
+                  disabled={busy || problems.length > 0}
+                  aria-describedby={problems.length > 0 ? problemId : undefined}
+                >
                   {t("終了", "End")}
                 </button>
               )}
             </header>
+            {problems.length > 0 && (
+              <div id={problemId} className="game-problem small">
+                <p>
+                  <span aria-hidden="true">⚠ </span>
+                  {r.status === "draft"
+                    ? t(
+                        "開始できないゲームがあります（各ゲームの「編集」から直せます）",
+                        "Some games can’t start yet (fix them with Edit on each game)",
+                      )
+                    : t(
+                        "終了できないゲームがあります（各ゲームの「編集」から直せます）",
+                        "Some games can’t end yet (fix them with Edit on each game)",
+                      )}
+                </p>
+                <ul>
+                  {problems.map((p) => (
+                    <li key={p.gameId}>{p.text}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <h3 className="game-name">{r.name}</h3>
             {inRound.length === 0 ? (
               <p className="muted small">
