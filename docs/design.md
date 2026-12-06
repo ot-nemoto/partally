@@ -257,6 +257,7 @@ SSM Parameter Store の標準パラメータは無料。Lambda のコールド�
 | `column` | number | 置いた列（0 から）。列を持つ前に作った項目には無く、時刻から決めた以前の並べ方の列で返す（次にスケジュールを書き換えたときに保存する）。応答の `column` は何もない列を詰めた値 |
 | `hidden` | boolean? | 参加者に見せない（列ごとにそろえる）。無ければ見せる。参加者の一覧（`GET /api/schedule`）には入れない |
 | `color` | string? | 項目の色の名前（`orange`・`yellow`・`green`・`cyan`・`blue`・`purple`・`gray`。`SCHEDULE_COLORS`）。無ければ標準（テーマの色）。実際の色は画面の CSS で決める |
+| `columnName` | string? | 置いた列の名前（NFKC 正規化・前後空白除去、20 文字まで）。列は保存しない（項目の `column` から決まり、詰める・足すで番号が変わる）ので、`hidden` と同じく項目ごとに持ち、列ごとにそろえる。無ければ名前なし |
 | `createdAt` / `updatedAt` | string | |
 
 ### 3.3 ポイントの計算
@@ -529,7 +530,7 @@ sequenceDiagram
 | GET | `/api/admin/schedule` | スケジュール（開始時刻の早い順）とイベントの日付 |
 | POST | `/api/admin/schedule` | 項目を作る `{title, detail, startMinute, durationMinutes, column?, hidden?, color?}`（時刻は 0:00 からの分。長さは 5 分以上、終わりは 24:00 まで。列は 0〜49 で、省くと左端。色は `SCHEDULE_COLORS` の名前か `""`（標準）で、省くと標準。違えば 400）。同じ列のほかの項目と重なれば、すぐ右に列を足して移し、何もない列は詰める（`arrangeScheduleColumns`）。置いた列にほかの項目があれば、`hidden` はその列に合わせる（`placedScheduleHidden`。省いて新しい列なら見せる）。列・`hidden` が変わった項目は、その値だけを保存し直す（`setScheduleLayout`） |
 | PUT | `/api/admin/schedule/{itemId}` | 項目を直す（作るときと同じ形。タイムラインのドラッグでも使う。`column`・`hidden`・`color` を省くと今のまま。`color` を `""` にすると標準に戻す（属性を消す））。重なり・空いた列・見せるかの扱いは作るときと同じ |
-| PUT | `/api/admin/schedule/columns/{column}` | 列を参加者に見せるか `{hidden}`。今の並びでその列にある項目をまとめて切り替え（列を持たない項目は、ほかの列も含めて今の列を保存する）、スケジュール全体を返す（`GET` と同じ形）。項目の無い列は 404 |
+| PUT | `/api/admin/schedule/columns/{column}` | 列を参加者に見せるか・列の名前 `{hidden?, name?}`（どちらか 1 つ以上。省いたものは今のまま、`name` の `""` は名前を消す）。今の並びでその列にある項目をまとめて切り替え（列を持たない項目は、ほかの列も含めて今の列を保存する）、スケジュール全体を返す（`GET` と同じ形）。項目の無い列は 404 |
 | DELETE | `/api/admin/schedule/{itemId}` | 項目を削除（何もなくなった列は詰める） |
 | DELETE | `/api/admin/schedule/columns/{column}` | 列の項目をまとめて削除 `{itemIds}`（画面が確認で件数を見せた、その列の項目。1〜1000 件）。消すのは送った項目だけで、サーバでは列から選び直さない（一覧の索引は結果整合で、保存の直後は列の中身が画面とずれるため）。何もなくなった列を詰めて、スケジュール全体を返す（`GET` と同じ形）。送った項目がどれも無い・列が範囲外（0〜49 以外）は 404 |
 | GET | `/api/admin/event` | イベントの終了の状態 `{endedAt?}` |

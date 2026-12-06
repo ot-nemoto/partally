@@ -206,6 +206,13 @@ export const SCHEDULE_DETAIL_MAX_LENGTH = 500;
 export const DAY_MINUTES = 24 * 60;
 /** スケジュールの列の数の上限 */
 export const SCHEDULE_COLUMNS_MAX = 50;
+/** スケジュールの列の名前の長さ */
+export const SCHEDULE_COLUMN_NAME_MAX_LENGTH = 20;
+/** 列の名前。名前・二つ名と同じくそろえ（normalizeText）、"" は名前なし */
+const scheduleColumnNameSchema = z
+  .string()
+  .transform(normalizeText)
+  .pipe(z.string().max(SCHEDULE_COLUMN_NAME_MAX_LENGTH));
 /** 所要時間の最小（タイムラインの刻みと同じ 5 分） */
 export const SCHEDULE_MIN_DURATION = 5;
 /**
@@ -252,6 +259,11 @@ export const scheduleItemRequestSchema = z
     hidden: z.boolean().optional(),
     /** 項目の色。省くと、作るときは標準、直すときは今のまま。"" は標準に戻す */
     color: z.union([z.literal(""), z.enum(SCHEDULE_COLORS)]).optional(),
+    /**
+     * 置いた列の名前。省くと、作るときは名前なし、直すときは今のまま。"" は名前なし。
+     * 置いた列にほかの項目があれば、サーバがその列に合わせる（列ごとにそろえる）
+     */
+    columnName: scheduleColumnNameSchema.optional(),
   })
   .refine((v) => v.startMinute + v.durationMinutes <= DAY_MINUTES, {
     message: "終わりの時刻が 24:00 を越えています",
@@ -260,8 +272,13 @@ export const scheduleItemRequestSchema = z
 
 export type ScheduleItemRequest = z.infer<typeof scheduleItemRequestSchema>;
 
-/** スケジュールの列を参加者に見せるか（列の項目をまとめて切り替える） */
-export const scheduleColumnRequestSchema = z.object({ hidden: z.boolean() });
+/**
+ * スケジュールの列を参加者に見せるか（hidden）と、列の名前（name。"" は名前なし）。列の項目をまとめて切り替える。
+ * 省いたものは今のまま（どちらか 1 つは要る）
+ */
+export const scheduleColumnRequestSchema = z
+  .object({ hidden: z.boolean().optional(), name: scheduleColumnNameSchema.optional() })
+  .refine((v) => v.hidden !== undefined || v.name !== undefined, { message: "変えるものがありません" });
 
 export type ScheduleColumnRequest = z.infer<typeof scheduleColumnRequestSchema>;
 

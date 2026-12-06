@@ -3,8 +3,11 @@ import {
   arrangeScheduleColumns,
   formatMinute,
   formatScheduleRange,
+  placedScheduleColumnName,
   placedScheduleHidden,
   type ScheduleItemDto,
+  scheduleColumnName,
+  scheduleColumnRequestSchema,
   scheduleColumns,
   scheduleItemRequestSchema,
   scheduleStatuses,
@@ -149,6 +152,40 @@ describe("placedScheduleHidden（列ごとに見せるか）", () => {
   it("ほかの項目が無い列（新しい列）なら、その項目の今の値のまま", () => {
     expect(placedScheduleHidden([at("a", "18:00", 30, 0), at("p", "18:00", 10, 1, true)], "p")).toBe(true);
     expect(placedScheduleHidden([at("a", "18:00", 30, 0, true), at("p", "18:00", 10, 1)], "p")).toBe(false);
+  });
+});
+
+describe("placedScheduleColumnName・scheduleColumnName（列の名前）", () => {
+  const at = (id: string, start: string, len: number, column: number, columnName?: string) => ({
+    ...item(id, start, len),
+    column,
+    ...(columnName ? { columnName } : {}),
+  });
+
+  it("置いた列にほかの項目があれば、その列の名前に合わせる（重なって右へ移す前の列）。名前の無い列なら名前なし", () => {
+    const items = [at("a", "18:00", 30, 0, "メイン"), at("b", "18:00", 30, 1), at("p", "18:10", 10, 0, "控室")];
+    expect(placedScheduleColumnName(items, "p")).toBe("メイン");
+    expect(placedScheduleColumnName([...items.slice(0, 2), at("p", "19:00", 10, 1, "控室")], "p")).toBeUndefined();
+  });
+
+  it("ほかの項目が無い列（新しい列）なら、その項目の今の名前のまま", () => {
+    expect(placedScheduleColumnName([at("a", "18:00", 30, 0, "メイン"), at("p", "18:00", 10, 1, "控室")], "p")).toBe(
+      "控室",
+    );
+    expect(placedScheduleColumnName([at("a", "18:00", 30, 0, "メイン"), at("p", "18:00", 10, 1)], "p")).toBeUndefined();
+  });
+
+  it("列の名前は、その列の名前のある項目から取る", () => {
+    const items = [at("a", "18:00", 30, 0), at("b", "19:00", 30, 0, "メイン"), at("c", "18:00", 30, 1)];
+    expect(scheduleColumnName(items, 0)).toBe("メイン");
+    expect(scheduleColumnName(items, 1)).toBeUndefined();
+  });
+
+  it("列の切り替えは、見せるか・名前のどちらか 1 つは要る。名前はそろえ、20 文字まで", () => {
+    expect(scheduleColumnRequestSchema.safeParse({}).success).toBe(false);
+    expect(scheduleColumnRequestSchema.parse({ name: "  ﾒｲﾝ  会場 " })).toEqual({ name: "メイン 会場" });
+    expect(scheduleColumnRequestSchema.parse({ name: "" })).toEqual({ name: "" });
+    expect(scheduleColumnRequestSchema.safeParse({ name: "あ".repeat(21) }).success).toBe(false);
   });
 });
 

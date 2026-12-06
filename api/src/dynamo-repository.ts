@@ -809,13 +809,20 @@ export class DynamoRepository implements Repository {
     // 色は、省いたら今のまま、"" なら消す（標準に戻す）
     const setColor = changes.color !== undefined && changes.color !== "";
     const color = setColor ? ", #color = :color" : "";
-    const removeColor = changes.color === "" ? " REMOVE #color" : "";
+    // 列の名前も、省いたら今のまま、"" なら消す
+    const setColumnName = changes.columnName !== undefined && changes.columnName !== "";
+    const columnName = setColumnName ? ", #columnName = :columnName" : "";
+    const removes = [
+      ...(changes.color === "" ? ["#color"] : []),
+      ...(changes.columnName === "" ? ["#columnName"] : []),
+    ];
+    const remove = removes.length > 0 ? ` REMOVE ${removes.join(", ")}` : "";
     try {
       const { Attributes } = await this.client.send(
         new UpdateCommand({
           TableName: this.tableName,
           Key: keys.scheduleItem(itemId),
-          UpdateExpression: `SET #title = :title, #detail = :detail, startMinute = :start, durationMinutes = :duration, updatedAt = :updatedAt${column}${hidden}${color}${removeColor}`,
+          UpdateExpression: `SET #title = :title, #detail = :detail, startMinute = :start, durationMinutes = :duration, updatedAt = :updatedAt${column}${hidden}${color}${columnName}${remove}`,
           ConditionExpression: "attribute_exists(PK)",
           ExpressionAttributeNames: {
             "#title": "title",
@@ -823,6 +830,7 @@ export class DynamoRepository implements Repository {
             ...(changes.column === undefined ? {} : { "#column": "column" }),
             ...(changes.hidden === undefined ? {} : { "#hidden": "hidden" }),
             ...(changes.color === undefined ? {} : { "#color": "color" }),
+            ...(changes.columnName === undefined ? {} : { "#columnName": "columnName" }),
           },
           ExpressionAttributeValues: {
             ":title": changes.title,
@@ -833,6 +841,7 @@ export class DynamoRepository implements Repository {
             ...(changes.column === undefined ? {} : { ":column": changes.column }),
             ...(changes.hidden === undefined ? {} : { ":hidden": changes.hidden }),
             ...(setColor ? { ":color": changes.color } : {}),
+            ...(setColumnName ? { ":columnName": changes.columnName } : {}),
           },
           ReturnValues: "ALL_NEW",
         }),
@@ -845,30 +854,40 @@ export class DynamoRepository implements Repository {
   }
 
   async setScheduleLayout(changes: ScheduleLayoutChange[]) {
-    // 列・見せるかだけを変える。並行して少しずつ送る（項目は多くても数十）。消された項目は飛ばす
+    // 列・見せるか・列の名前だけを変える。並行して少しずつ送る（項目は多くても数十）。消された項目は飛ばす
     for (let i = 0; i < changes.length; i += 10) {
       await Promise.all(
-        changes.slice(i, i + 10).map(async ({ itemId, column, hidden }) => {
+        changes.slice(i, i + 10).map(async ({ itemId, column, hidden, columnName }) => {
+          const setName = columnName !== undefined && columnName !== "";
           const sets = [
             ...(column === undefined ? [] : ["#column = :column"]),
             ...(hidden === undefined ? [] : ["#hidden = :hidden"]),
+            ...(setName ? ["#columnName = :columnName"] : []),
           ];
-          if (sets.length === 0) return;
+          const remove = columnName === "" ? " REMOVE #columnName" : "";
+          if (sets.length === 0 && !remove) return;
           try {
             await this.client.send(
               new UpdateCommand({
                 TableName: this.tableName,
                 Key: keys.scheduleItem(itemId),
-                UpdateExpression: `SET ${sets.join(", ")}`,
+                UpdateExpression: `${sets.length > 0 ? `SET ${sets.join(", ")}` : ""}${remove}`.trim(),
                 ConditionExpression: "attribute_exists(PK)",
                 ExpressionAttributeNames: {
                   ...(column === undefined ? {} : { "#column": "column" }),
                   ...(hidden === undefined ? {} : { "#hidden": "hidden" }),
+                  ...(columnName === undefined ? {} : { "#columnName": "columnName" }),
                 },
-                ExpressionAttributeValues: {
-                  ...(column === undefined ? {} : { ":column": column }),
-                  ...(hidden === undefined ? {} : { ":hidden": hidden }),
-                },
+                // 値が 1 つも無いときは、空の ExpressionAttributeValues を送らない（DynamoDB が受け付けない）
+                ...(column === undefined && hidden === undefined && !setName
+                  ? {}
+                  : {
+                      ExpressionAttributeValues: {
+                        ...(column === undefined ? {} : { ":column": column }),
+                        ...(hidden === undefined ? {} : { ":hidden": hidden }),
+                        ...(setName ? { ":columnName": columnName } : {}),
+                      },
+                    }),
               }),
             );
           } catch (e) {
@@ -1557,6 +1576,7 @@ function toScheduleItemRecord(item: Record<string, unknown>): ScheduleItemRecord
     ...(item.column === undefined || item.column === null ? {} : { column: Number(item.column) }),
     ...(item.hidden === true ? { hidden: true } : {}),
     ...(isScheduleColor(item.color) ? { color: item.color } : {}),
+    ...(typeof item.columnName === "string" && item.columnName ? { columnName: item.columnName } : {}),
     createdAt: item.createdAt as string,
     updatedAt: item.updatedAt as string,
   };

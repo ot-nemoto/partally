@@ -3,8 +3,10 @@ import {
   DAY_MINUTES,
   formatMinute,
   formatScheduleRange,
+  placedScheduleColumnName,
   placedScheduleHidden,
   SCHEDULE_COLORS,
+  SCHEDULE_COLUMN_NAME_MAX_LENGTH,
   SCHEDULE_DETAIL_MAX_LENGTH,
   SCHEDULE_MIN_DURATION,
   SCHEDULE_TITLE_MAX_LENGTH,
@@ -15,6 +17,7 @@ import {
   type ScheduleItemResponse,
   type ScheduleResponse,
   type SettingsResponse,
+  scheduleColumnName,
 } from "@partally/shared";
 import { type FormEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useState } from "react";
 import { api, errorMessage } from "../../api";
@@ -67,17 +70,26 @@ interface Drag {
 const snap = (minute: number) => Math.round(minute / SNAP) * SNAP;
 
 /**
- * 列と見せるかを決め直した一覧（placedId の項目が重なれば右に列を足し、何もない列は詰める。
- * placedId の項目は置いた列の見せるかに合わせる。サーバと同じ決まり）
+ * 列と見せるか・列の名前を決め直した一覧（placedId の項目が重なれば右に列を足し、何もない列は詰める。
+ * placedId の項目は置いた列の見せるか・名前に合わせる。サーバと同じ決まり）
  */
 function arranged(items: ScheduleItemDto[], placedId?: string): ScheduleItemDto[] {
   const columns = arrangeScheduleColumns(items, placedId);
   const hidden = placedId === undefined ? undefined : placedScheduleHidden(items, placedId);
-  return items.map((i) => ({
-    ...i,
-    column: columns.get(i.itemId) ?? 0,
-    ...(i.itemId === placedId ? { hidden: hidden! } : {}),
-  }));
+  const columnName = placedId === undefined ? undefined : placedScheduleColumnName(items, placedId);
+  return items.map((i) => {
+    const next = { ...i, column: columns.get(i.itemId) ?? 0 };
+    if (i.itemId !== placedId) return next;
+    next.hidden = hidden!;
+    if (columnName) next.columnName = columnName;
+    else delete next.columnName;
+    return next;
+  });
+}
+
+/** 列の呼び名（名前が無ければ「列 N」） */
+function columnLabel(items: ScheduleItemDto[], column: number, t: ReturnType<typeof useT>): string {
+  return scheduleColumnName(items, column) ?? t(`列 ${column + 1}`, `Column ${column + 1}`);
 }
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
@@ -94,6 +106,8 @@ export function AdminSchedule() {
   const [error, setError] = useState<string>();
   const [editing, setEditing] = useState<Editing>();
   const [previewing, setPreviewing] = useState(false);
+  /** 名前を付けている列（開いた間に列が詰まっても同じ列を指せるよう、列の項目も覚える） */
+  const [naming, setNaming] = useState<{ column: number; itemIds: string[] }>();
   const [drag, setDrag] = useState<Drag>();
   /** 時間帯を手で広げた分（分） */
   const [extra, setExtra] = useState({ before: 0, after: 0 });
@@ -143,7 +157,8 @@ export function AdminSchedule() {
         ),
     );
     try {
-      const { itemId, ...body } = updated;
+      // 列の名前・見せるかは送らない（サーバが置いた列に合わせて決める。手元の古い値で、列の名前の変更を戻さないため）
+      const { itemId, columnName: _name, hidden: _hidden, ...body } = updated;
       saved(
         (await api<ScheduleItemResponse>("PUT", `/admin/schedule/${itemId}`, body satisfies ScheduleItemRequest)).item,
       );
@@ -160,7 +175,36 @@ export function AdminSchedule() {
       const res = await api<ScheduleResponse>("PUT", `/admin/schedule/columns/${column}`, {
         hidden,
       } satisfies ScheduleColumnRequest);
-      setItems(merge(res.items));
+      setItems(merge(savedColumn(res.items, column)));
+    } catch (e) {
+      alert(errorMessage(e));
+      await load();
+    }
+  }
+
+  /**
+   * 列をまとめて変えた応答の、その列の項目を保存したものとして覚える。項目を保存した直後（FRESH_MS の間）は
+   * 手元に覚えた古い項目が一覧より優先されるので、覚え直さないと、変えた名前・見せるかが画面で元に戻る
+   */
+  function savedColumn(list: ScheduleItemDto[], column: number): ScheduleItemDto[] {
+    for (const i of list) if (i.column === column) saved(i);
+    return list;
+  }
+
+  /** 列の名前を変える（"" は名前なし。その列の項目をまとめて）。先に画面を変え、保存できたらサーバの内容にする */
+  async function renameColumn(column: number, name: string) {
+    setItems((list) =>
+      list?.map((i) => {
+        if (i.column !== column) return i;
+        const { columnName: _, ...rest } = i;
+        return name ? { ...rest, columnName: name } : rest;
+      }),
+    );
+    try {
+      const res = await api<ScheduleResponse>("PUT", `/admin/schedule/columns/${column}`, {
+        name,
+      } satisfies ScheduleColumnRequest);
+      setItems(merge(savedColumn(res.items, column)));
     } catch (e) {
       alert(errorMessage(e));
       await load();
@@ -174,11 +218,12 @@ export function AdminSchedule() {
   async function deleteColumn(column: number) {
     const targets = (items ?? []).filter((i) => i.column === column);
     if (targets.length === 0) return;
+    const name = scheduleColumnName(targets, column);
     if (
       !(await confirmDialog(
         tr(
-          `列 ${column + 1} の項目（${targets.length} 件）をすべて削除します。よろしいですか？`,
-          `Delete all ${targets.length === 1 ? "1 item" : `${targets.length} items`} in column ${column + 1}?`,
+          `${name ? `列「${name}」` : `列 ${column + 1} `}の項目（${targets.length} 件）をすべて削除します。よろしいですか？`,
+          `Delete all ${targets.length === 1 ? "1 item" : `${targets.length} items`} in ${name ? `column “${name}”` : `column ${column + 1}`}?`,
         ),
       ))
     )
@@ -341,8 +386,8 @@ export function AdminSchedule() {
       </PageTitle>
       <p className="muted small">
         {t(
-          "空いている所を押すと、その時刻・列に項目を作ります。項目を上下にドラッグすると開始時刻、左右にドラッグすると列、下の端をドラッグすると長さが変わります（5 分刻み。10 分以下の項目の長さは編集で変えます）。同じ列で時間が重なると、すぐ右に列を足して移し、何もない列は消えます。項目を押すと編集できます。列の上のボタンで、列ごとに参加者に見せるかを切り替えられます（見せない列は斜線。項目は置いた列に合わせます）。横の「×」で、その列の項目をまとめて削除できます（間違って取り込んだ列を消すときなど）。スケジュール全体を参加者に見せるかは Setting で決めます。",
-          "Click an empty spot to add an item at that time and column. Drag an item up/down to change its start time, left/right to change its column, and its bottom edge to change its length (in 5-minute steps; change items of 10 minutes or less in the editor). When items overlap in a column, the item moves to a new column right next to it, and empty columns disappear. Click an item to edit it. Use the buttons above the columns to show or hide each column for participants (hidden columns are striped; an item follows the column it’s placed in). The “×” next to it deletes all items in that column (for example, a column imported by mistake). Whether participants see the schedule at all is set in Setting.",
+          "空いている所を押すと、その時刻・列に項目を作ります。項目を上下にドラッグすると開始時刻、左右にドラッグすると列、下の端をドラッグすると長さが変わります（5 分刻み。10 分以下の項目の長さは編集で変えます）。同じ列で時間が重なると、すぐ右に列を足して移し、何もない列は消えます。項目を押すと編集できます。列の上の「列 N」（名前）を押すと、列に名前を付けられます（参加者のスケジュールにも出ます）。その下のボタンで、列ごとに参加者に見せるかを切り替えられます（見せない列は斜線。項目は置いた列の名前と見せるかに合わせます）。横の「×」で、その列の項目をまとめて削除できます（間違って取り込んだ列を消すときなど）。スケジュール全体を参加者に見せるかは Setting で決めます。",
+          "Click an empty spot to add an item at that time and column. Drag an item up/down to change its start time, left/right to change its column, and its bottom edge to change its length (in 5-minute steps; change items of 10 minutes or less in the editor). When items overlap in a column, the item moves to a new column right next to it, and empty columns disappear. Click an item to edit it. Click “Column N” (or its name) above a column to name it (participants see the name too). Use the buttons below it to show or hide each column for participants (hidden columns are striped; an item follows the name and visibility of the column it’s placed in). The “×” next to it deletes all items in that column (for example, a column imported by mistake). Whether participants see the schedule at all is set in Setting.",
         )}
       </p>
       {error && <p className="error">{error}</p>}
@@ -368,9 +413,27 @@ export function AdminSchedule() {
                   <div key={c} className="schedule-column-head">
                     <button
                       type="button"
+                      className={`schedule-column-name${scheduleColumnName(shownList, c) ? "" : " unnamed"}`}
+                      aria-label={t(
+                        `${columnLabel(shownList, c, t)}（押すと列の名前を変える）`,
+                        `${columnLabel(shownList, c, t)} (click to rename the column)`,
+                      )}
+                      title={t("列の名前を変える", "Rename the column")}
+                      disabled={drag?.moved}
+                      onClick={() =>
+                        setNaming({ column: c, itemIds: list.filter((i) => i.column === c).map((i) => i.itemId) })
+                      }
+                    >
+                      {columnLabel(shownList, c, t)}
+                    </button>
+                    <button
+                      type="button"
                       className={`schedule-column-toggle${hidden ? " off" : ""}`}
                       aria-pressed={!hidden}
-                      aria-label={t(`列 ${c + 1} を参加者に見せる`, `Show column ${c + 1} to participants`)}
+                      aria-label={t(
+                        `${columnLabel(shownList, c, t)} を参加者に見せる`,
+                        `Show ${columnLabel(shownList, c, t)} to participants`,
+                      )}
                       title={
                         hidden
                           ? t("参加者に見せていません（押すと見せる）", "Hidden from participants (click to show)")
@@ -384,7 +447,10 @@ export function AdminSchedule() {
                     <button
                       type="button"
                       className="schedule-column-delete"
-                      aria-label={t(`列 ${c + 1} の項目をすべて削除`, `Delete all items in column ${c + 1}`)}
+                      aria-label={t(
+                        `${columnLabel(shownList, c, t)} の項目をすべて削除`,
+                        `Delete all items in ${columnLabel(shownList, c, t)}`,
+                      )}
                       title={t("この列の項目をすべて削除", "Delete all items in this column")}
                       disabled={drag?.moved}
                       onClick={() => void deleteColumn(c)}
@@ -482,6 +548,19 @@ export function AdminSchedule() {
         </>
       )}
       {previewing && items && <SchedulePreviewDialog items={items} date={date} onClose={() => setPreviewing(false)} />}
+      {naming && (
+        <ColumnNameDialog
+          column={naming.column}
+          name={scheduleColumnName(list, naming.column) ?? ""}
+          onClose={() => setNaming(undefined)}
+          onSave={(name) => {
+            setNaming(undefined);
+            // 開いている間に読み直して列が詰まっていたら、開いたときの項目が今ある列に付ける
+            const column = list.find((i) => naming.itemIds.includes(i.itemId))?.column;
+            if (column !== undefined) void renameColumn(column, name);
+          }}
+        />
+      )}
       {editing && (
         <ScheduleItemDialog
           editing={editing}
@@ -500,6 +579,55 @@ export function AdminSchedule() {
 }
 
 const itemIdOf = (item: ScheduleItemDto) => item.itemId;
+
+/** 列の名前を入れるダイアログ。空にすると名前を消す */
+function ColumnNameDialog(props: {
+  column: number;
+  name: string;
+  onClose: () => void;
+  onSave: (name: string) => void;
+}) {
+  const t = useT();
+  const [name, setName] = useState(props.name);
+  const title = t(`列 ${props.column + 1} の名前`, `Name of column ${props.column + 1}`);
+  return (
+    <Modal className="dialog" label={title} onClose={props.onClose}>
+      <form
+        className="card"
+        onSubmit={(e) => {
+          e.preventDefault();
+          props.onSave(name.trim());
+        }}
+      >
+        <h2>{title}</h2>
+        <label className="field">
+          <span>{t("名前（任意）", "Name (optional)")}</span>
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            maxLength={SCHEDULE_COLUMN_NAME_MAX_LENGTH}
+            placeholder={t("例: メイン会場", "e.g. Main hall")}
+            data-autofocus
+          />
+          <span className="muted small">
+            {t(
+              "参加者のスケジュールでも、列の上に出ます。空にすると名前を消します。",
+              "Participants see it above the column too. Leave it empty to remove the name.",
+            )}
+          </span>
+        </label>
+        <div className="buttons">
+          <button type="button" onClick={props.onClose}>
+            {t("キャンセル", "Cancel")}
+          </button>
+          <button type="submit" className="primary">
+            {t("保存", "Save")}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
 
 function ScheduleItemDialog(props: {
   editing: Editing;

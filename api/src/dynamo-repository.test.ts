@@ -740,6 +740,66 @@ describe("DynamoRepository", () => {
       expect(green).toHaveProperty("color", "green");
       expect(unknown).not.toHaveProperty("color");
     });
+
+    it('列の名前は、送れば保存し、"" なら消し、省けば変えない（項目の更新と、列のまとめての変更）', async () => {
+      ddb.on(UpdateCommand).resolves({ Attributes: { itemId: "S1", title: "x", columnName: "メイン" } });
+      const base = { title: "x", detail: "", startMinute: 0, durationMinutes: 5 };
+      expect((await repo.updateScheduleItem("S1", { ...base, columnName: "メイン" }, "t")).columnName).toBe("メイン");
+      await repo.updateScheduleItem("S1", { ...base, color: "", columnName: "" }, "t");
+      await repo.updateScheduleItem("S1", base, "t");
+      const [set, removed, kept] = ddb.commandCalls(UpdateCommand).map((c) => c.args[0].input);
+      expect(set).toMatchObject({
+        UpdateExpression: expect.stringMatching(/, #columnName = :columnName$/),
+        ExpressionAttributeValues: { ":columnName": "メイン" },
+      });
+      expect(removed!.UpdateExpression).toMatch(/ REMOVE #color, #columnName$/);
+      expect(removed!.ExpressionAttributeValues).not.toHaveProperty(":columnName");
+      expect(kept!.UpdateExpression).not.toContain("#columnName");
+
+      ddb.reset();
+      ddb.on(UpdateCommand).resolves({});
+      await repo.setScheduleLayout([
+        { itemId: "S1", columnName: "メイン" },
+        { itemId: "S2", columnName: "" },
+        { itemId: "S3", hidden: true, columnName: "" },
+      ]);
+      const inputs = ddb.commandCalls(UpdateCommand).map((c) => c.args[0].input);
+      expect(inputs).toContainEqual(
+        expect.objectContaining({
+          Key: { PK: "SCHEDULE#S1", SK: "META" },
+          UpdateExpression: "SET #columnName = :columnName",
+          ExpressionAttributeValues: { ":columnName": "メイン" },
+        }),
+      );
+      const s2 = inputs.find((i) => i.Key?.PK === "SCHEDULE#S2")!;
+      expect(s2.UpdateExpression).toBe("REMOVE #columnName");
+      expect(s2).not.toHaveProperty("ExpressionAttributeValues");
+      expect(inputs).toContainEqual(
+        expect.objectContaining({
+          Key: { PK: "SCHEDULE#S3", SK: "META" },
+          UpdateExpression: "SET #hidden = :hidden REMOVE #columnName",
+          ExpressionAttributeValues: { ":hidden": true },
+        }),
+      );
+
+      ddb.on(QueryCommand).resolves({
+        Items: [
+          {
+            PK: "SCHEDULE#S1",
+            SK: "META",
+            itemId: "S1",
+            title: "a",
+            columnName: "メイン",
+            createdAt: "t",
+            updatedAt: "t",
+          },
+          { PK: "SCHEDULE#S2", SK: "META", itemId: "S2", title: "b", columnName: "", createdAt: "t", updatedAt: "t" },
+        ],
+      });
+      const [named, unnamed] = await repo.listScheduleItems();
+      expect(named).toHaveProperty("columnName", "メイン");
+      expect(unnamed).not.toHaveProperty("columnName");
+    });
   });
 
   describe("ゲーム", () => {

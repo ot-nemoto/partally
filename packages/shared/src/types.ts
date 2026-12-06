@@ -331,6 +331,8 @@ export interface ScheduleItemDto {
   hidden: boolean;
   /** 項目の色。標準（テーマの色）なら無い */
   color?: ScheduleColor;
+  /** 置いた列の名前（列ごとにそろう）。名前の無い列なら無い */
+  columnName?: string;
 }
 
 /** スケジュール（開始時刻の早い順）とイベントの日付 */

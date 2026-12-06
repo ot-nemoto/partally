@@ -1,5 +1,6 @@
 import {
   arrangeScheduleColumns,
+  placedScheduleColumnName,
   placedScheduleHidden,
   SCHEDULE_COLUMNS_MAX,
   scheduleColumnDeleteRequestSchema,
@@ -17,11 +18,11 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
   const { repo, now, newId, requireUser } = ctx;
 
   /**
-   * 項目を作った・直した・消した後に、列と見せるかを決め直して保存する。
+   * 項目を作った・直した・消した後に、列と見せるか・列の名前を決め直して保存する。
    * - 列（arrangeScheduleColumns）: placed（作った・直した項目）が同じ列のほかの項目と重なれば、すぐ右に列を足して移し、何もない列は詰める
-   * - 見せるか（placedScheduleHidden）: placed を置いた列にほかの項目があれば、その列に合わせる
+   * - 見せるか（placedScheduleHidden）・列の名前（placedScheduleColumnName）: placed を置いた列にほかの項目があれば、その列に合わせる
    * 一覧の索引は結果整合で、直前に書いた項目がまだ出ないことがあるので、書いた項目は手で入れ替え、消した項目は除く。
-   * 決めた列（項目ごと）と、見せるかを決め直した placed を返す
+   * 決めた列（項目ごと）と、見せるか・列の名前を決め直した placed を返す
    */
   async function settleLayout(change: { placed?: ScheduleItemRecord; removedIds?: string[] }) {
     const listed = await repo.listScheduleItems();
@@ -30,19 +31,27 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
     const items = change.placed ? [...others, change.placed] : others;
     const columns = arrangeScheduleColumns(items, change.placed?.itemId);
     const hidden = change.placed && placedScheduleHidden(items, change.placed.itemId);
+    const columnName = change.placed && placedScheduleColumnName(items, change.placed.itemId);
     const changes: ScheduleLayoutChange[] = [];
     for (const i of items) {
       const column = columns.get(i.itemId)!;
       const hiddenChanged = i === change.placed && hidden !== (i.hidden === true);
-      if (i.column === column && !hiddenChanged) continue;
+      const nameChanged = i === change.placed && columnName !== (i.columnName || undefined);
+      if (i.column === column && !hiddenChanged && !nameChanged) continue;
       changes.push({
         itemId: i.itemId,
         ...(i.column === column ? {} : { column }),
         ...(hiddenChanged ? { hidden } : {}),
+        ...(nameChanged ? { columnName: columnName ?? "" } : {}),
       });
     }
     if (changes.length > 0) await repo.setScheduleLayout(changes);
-    return { items, columns, placed: change.placed && { ...change.placed, hidden } };
+    const placed = change.placed && { ...change.placed, hidden };
+    if (placed) {
+      if (columnName) placed.columnName = columnName;
+      else delete placed.columnName;
+    }
+    return { items, columns, placed };
   }
 
   // 参加者に見せるスケジュール。見せない設定のときは無いものとして扱う
@@ -63,12 +72,13 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
     const body = await parseBody(c, scheduleItemRequestSchema);
     if (!body.ok) return body.response;
     const timestamp = now().toISOString();
-    // 列を省いたら左端の列に置く（重なれば、すぐ右に列を足して移す）。色の "" は標準（色を持たない）
-    const { color, ...data } = body.data;
+    // 列を省いたら左端の列に置く（重なれば、すぐ右に列を足して移す）。色の "" は標準（色を持たない）、列の名前の "" は名前なし
+    const { color, columnName, ...data } = body.data;
     const item: ScheduleItemRecord = {
       itemId: newId(),
       ...data,
       ...(color ? { color } : {}),
+      ...(columnName ? { columnName } : {}),
       column: body.data.column ?? 0,
       createdAt: timestamp,
       updatedAt: timestamp,
@@ -78,7 +88,7 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
     return c.json({ item: toScheduleItemDto(placed!, columns.get(item.itemId) ?? 0) }, 201);
   });
 
-  // 列を参加者に見せるか。その列の項目をまとめて切り替える（列は今の並びでの番号）
+  // 列を参加者に見せるか・列の名前。その列の項目をまとめて切り替える（列は今の並びでの番号）
   app.put("/admin/schedule/columns/:column", async (c) => {
     const column = Number(c.req.param("column"));
     if (!Number.isInteger(column) || column < 0 || column >= SCHEDULE_COLUMNS_MAX) return fail(c, 404, "not_found");
@@ -90,6 +100,7 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
     if (targets.length === 0) return fail(c, 404, "not_found");
     // 列を持たない項目・列のずれた項目は、ついでに今の列を保存する（一部だけ保存すると、残った列を持たない項目の
     // 以前の並べ方が変わってしまう）
+    const { hidden, name } = body.data;
     const changes: ScheduleLayoutChange[] = listed.flatMap((i) => {
       const at = columns.get(i.itemId)!;
       const target = at === column;
@@ -98,12 +109,21 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
         {
           itemId: i.itemId,
           ...(i.column === at ? {} : { column: at }),
-          ...(target ? { hidden: body.data.hidden } : {}),
+          ...(target && hidden !== undefined ? { hidden } : {}),
+          ...(target && name !== undefined ? { columnName: name } : {}),
         },
       ];
     });
     await repo.setScheduleLayout(changes);
-    const items = listed.map((i) => (columns.get(i.itemId) === column ? { ...i, hidden: body.data.hidden } : i));
+    const items = listed.map((i) => {
+      if (columns.get(i.itemId) !== column) return i;
+      const next = { ...i, ...(hidden === undefined ? {} : { hidden }) };
+      if (name !== undefined) {
+        if (name) next.columnName = name;
+        else delete next.columnName;
+      }
+      return next;
+    });
     return c.json({ items: sortSchedule(items), date: settings.scheduleDate });
   });
 
@@ -135,7 +155,7 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
     const body = await parseBody(c, scheduleItemRequestSchema);
     if (!body.ok) return body.response;
     try {
-      // 列・見せるか・色を省いたら今のまま
+      // 列・見せるか・色・列の名前を省いたら今のまま
       const item = await repo.updateScheduleItem(c.req.param("itemId"), body.data, now().toISOString());
       const { columns, placed } = await settleLayout({ placed: item });
       return c.json({ item: toScheduleItemDto(placed!, columns.get(item.itemId) ?? 0) });

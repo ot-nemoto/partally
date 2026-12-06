@@ -337,20 +337,25 @@ export class MemoryRepository implements Repository {
   async updateScheduleItem(itemId: string, changes: ScheduleItemChanges, updatedAt: string) {
     const item = this.scheduleItems.get(itemId);
     if (!item) throw new NotFoundError();
-    const { color, ...rest } = changes;
+    const { color, columnName, ...rest } = changes;
     Object.assign(item, clone(rest), { updatedAt });
     // 色は、省いたら今のまま、"" なら消す（標準に戻す）
     if (color === "") delete item.color;
     else if (color !== undefined) item.color = color;
+    // 列の名前も、省いたら今のまま、"" なら消す
+    if (columnName === "") delete item.columnName;
+    else if (columnName !== undefined) item.columnName = columnName;
     return clone(item);
   }
 
   async setScheduleLayout(changes: ScheduleLayoutChange[]) {
-    for (const { itemId, column, hidden } of changes) {
+    for (const { itemId, column, hidden, columnName } of changes) {
       const item = this.scheduleItems.get(itemId);
       if (!item) continue;
       if (column !== undefined) item.column = column;
       if (hidden !== undefined) item.hidden = hidden;
+      if (columnName === "") delete item.columnName;
+      else if (columnName !== undefined) item.columnName = columnName;
     }
   }
 
