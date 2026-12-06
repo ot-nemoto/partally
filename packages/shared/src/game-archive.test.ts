@@ -26,6 +26,16 @@ const games: GameArchiveItem[] = [
   { ...base, format: "vote", name: "ベストドレッサー", ranks, voterPoints: 1 },
   { ...base, format: "keyword", name: "宝探し", ranks, keyword: "パーティー" },
   { ...base, format: "lottery", name: "抽選会", ranks: [{ from: 1, to: 3, points: 5 }] },
+  {
+    ...base,
+    format: "dobon",
+    name: "今月誕生日の人は?",
+    choices: [
+      { text: "A さん", points: 10, image: jpeg(3) },
+      { text: "B さん", points: 0 },
+      { text: "C さん", points: 5 },
+    ],
+  },
 ];
 const manifest = (list: unknown[], extra: Record<string, unknown> = {}) =>
   strToU8(
@@ -43,9 +53,14 @@ const errorOf = (files: Record<string, Uint8Array>) => {
 };
 
 describe("ゲームの ZIP", () => {
-  it("6 つの形式を書き出して読むと、同じゲームに戻る（画像は問題・選択肢の順に通し番号で入る）", () => {
+  it("7 つの形式を書き出して読むと、同じゲームに戻る（画像は問題・選択肢の順に通し番号で入る）", () => {
     const zip = buildGameArchive(games, "2026-01-01T00:00:00.000Z");
-    expect(Object.keys(unzipSync(zip)).sort()).toEqual(["games.json", "images/01.jpg", "images/02.jpg"]);
+    expect(Object.keys(unzipSync(zip)).sort()).toEqual([
+      "games.json",
+      "images/01.jpg",
+      "images/02.jpg",
+      "images/03.jpg",
+    ]);
     expect(readGameArchive(zip)).toEqual({ ok: true, games });
   });
 
