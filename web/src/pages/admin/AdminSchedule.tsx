@@ -106,8 +106,8 @@ export function AdminSchedule() {
   const [error, setError] = useState<string>();
   const [editing, setEditing] = useState<Editing>();
   const [previewing, setPreviewing] = useState(false);
-  /** 名前を付けている列 */
-  const [naming, setNaming] = useState<number>();
+  /** 名前を付けている列（開いた間に列が詰まっても同じ列を指せるよう、列の項目も覚える） */
+  const [naming, setNaming] = useState<{ column: number; itemIds: string[] }>();
   const [drag, setDrag] = useState<Drag>();
   /** 時間帯を手で広げた分（分） */
   const [extra, setExtra] = useState({ before: 0, after: 0 });
@@ -157,7 +157,8 @@ export function AdminSchedule() {
         ),
     );
     try {
-      const { itemId, ...body } = updated;
+      // 列の名前・見せるかは送らない（サーバが置いた列に合わせて決める。手元の古い値で、列の名前の変更を戻さないため）
+      const { itemId, columnName: _name, hidden: _hidden, ...body } = updated;
       saved(
         (await api<ScheduleItemResponse>("PUT", `/admin/schedule/${itemId}`, body satisfies ScheduleItemRequest)).item,
       );
@@ -174,11 +175,20 @@ export function AdminSchedule() {
       const res = await api<ScheduleResponse>("PUT", `/admin/schedule/columns/${column}`, {
         hidden,
       } satisfies ScheduleColumnRequest);
-      setItems(merge(res.items));
+      setItems(merge(savedColumn(res.items, column)));
     } catch (e) {
       alert(errorMessage(e));
       await load();
     }
+  }
+
+  /**
+   * 列をまとめて変えた応答の、その列の項目を保存したものとして覚える。項目を保存した直後（FRESH_MS の間）は
+   * 手元に覚えた古い項目が一覧より優先されるので、覚え直さないと、変えた名前・見せるかが画面で元に戻る
+   */
+  function savedColumn(list: ScheduleItemDto[], column: number): ScheduleItemDto[] {
+    for (const i of list) if (i.column === column) saved(i);
+    return list;
   }
 
   /** 列の名前を変える（"" は名前なし。その列の項目をまとめて）。先に画面を変え、保存できたらサーバの内容にする */
@@ -194,7 +204,7 @@ export function AdminSchedule() {
       const res = await api<ScheduleResponse>("PUT", `/admin/schedule/columns/${column}`, {
         name,
       } satisfies ScheduleColumnRequest);
-      setItems(merge(res.items));
+      setItems(merge(savedColumn(res.items, column)));
     } catch (e) {
       alert(errorMessage(e));
       await load();
@@ -410,7 +420,9 @@ export function AdminSchedule() {
                       )}
                       title={t("列の名前を変える", "Rename the column")}
                       disabled={drag?.moved}
-                      onClick={() => setNaming(c)}
+                      onClick={() =>
+                        setNaming({ column: c, itemIds: list.filter((i) => i.column === c).map((i) => i.itemId) })
+                      }
                     >
                       {columnLabel(shownList, c, t)}
                     </button>
@@ -536,14 +548,16 @@ export function AdminSchedule() {
         </>
       )}
       {previewing && items && <SchedulePreviewDialog items={items} date={date} onClose={() => setPreviewing(false)} />}
-      {naming !== undefined && (
+      {naming && (
         <ColumnNameDialog
-          column={naming}
-          name={scheduleColumnName(list, naming) ?? ""}
+          column={naming.column}
+          name={scheduleColumnName(list, naming.column) ?? ""}
           onClose={() => setNaming(undefined)}
           onSave={(name) => {
             setNaming(undefined);
-            void renameColumn(naming, name);
+            // 開いている間に読み直して列が詰まっていたら、開いたときの項目が今ある列に付ける
+            const column = list.find((i) => naming.itemIds.includes(i.itemId))?.column;
+            if (column !== undefined) void renameColumn(column, name);
           }}
         />
       )}

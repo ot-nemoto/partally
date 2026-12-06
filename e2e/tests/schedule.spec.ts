@@ -371,15 +371,22 @@ test.describe("管理画面のタイムライン", () => {
     const name = unique("E2E 会場").slice(0, 20);
     await updateSettings(admin, { scheduleVisible: true });
 
-    // 管理画面で、列の上の「列 N」を押して名前を付ける
+    // 管理画面で、項目を編集して保存した直後に（保存した項目を画面が少しの間覚えている間に）、
+    // 列の上の「列 N」を押して名前を付ける
     const { page: adm } = await adminPage(browser);
     await adm.goto("/admin/schedule");
-    await adm.getByRole("button", { name: `列 ${item.column + 1}（押すと列の名前を変える）`, exact: true }).click();
     const dialog = adm.locator("dialog[open]");
+    await adminBlock(adm, itemTitle).click();
+    await dialog.getByRole("button", { name: "保存" }).click();
+    await expect(dialog).toHaveCount(0);
+    await adm.getByRole("button", { name: `列 ${item.column + 1}（押すと列の名前を変える）`, exact: true }).click();
     await dialog.getByLabel("名前（任意）").fill(name);
     await dialog.getByRole("button", { name: "保存" }).click();
     await expect(dialog).toHaveCount(0);
     const head = adm.getByRole("button", { name: `${name}（押すと列の名前を変える）`, exact: true });
+    await expect(head).toHaveText(name);
+    // 読み直しても（保存した項目の古い内容に戻らず）名前のまま
+    await adm.waitForTimeout(1_500);
     await expect(head).toHaveText(name);
     // 見せるか・削除のボタンも、列の名前で呼ぶ
     await expect(adm.getByRole("button", { name: `${name} を参加者に見せる`, exact: true })).toBeVisible();
