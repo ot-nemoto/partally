@@ -124,6 +124,8 @@ export function toGameDto(
     ranks: game.ranks.map((r) => ({ ...r })),
     correctNumber: game.correctNumber,
     voterPoints: game.voterPoints,
+    majorityPoints: game.majorityPoints,
+    minorityPoints: game.minorityPoints,
     keyword: game.keyword,
     drawOrder: game.drawOrder,
     answerCount: answers.length,

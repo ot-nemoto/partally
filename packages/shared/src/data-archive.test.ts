@@ -13,6 +13,8 @@ const game = (g: Partial<GameArchiveItem> & Pick<GameArchiveItem, "format" | "na
   slots: [],
   ranks: [],
   voterPoints: 0,
+  majorityPoints: 0,
+  minorityPoints: 0,
   ...g,
 });
 const settings: SettingsArchive = {

@@ -813,11 +813,22 @@ describe("DynamoRepository", () => {
       choices: [],
       ranks: [],
       voterPoints: 0,
+      majorityPoints: 0,
+      minorityPoints: 0,
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-01T00:01:00.000Z",
     };
     const gameItem = (status: string) => ({ PK: "GAME#G1", SK: "META", ...game, status });
-    const changes = { name: "大会", description: "", slots: game.slots, choices: [], ranks: [], voterPoints: 0 };
+    const changes = {
+      name: "大会",
+      description: "",
+      slots: game.slots,
+      choices: [],
+      ranks: [],
+      voterPoints: 0,
+      majorityPoints: 0,
+      minorityPoints: 0,
+    };
 
     it("版を渡すと、保存済みの updatedAt が同じときだけ更新する。違えば InvalidStateError、無ければ NotFoundError", async () => {
       ddb.on(UpdateCommand).resolves({ Attributes: { ...gameItem("draft"), updatedAt: "t2" } });
@@ -832,10 +843,21 @@ describe("DynamoRepository", () => {
       expect(ddb.commandCalls(UpdateCommand)[1]!.args[0].input.UpdateExpression).toMatch(
         / REMOVE imageId, correctNumber, keyword$/,
       );
-      await repo.updateGame("G1", { ...changes, imageId: "IMG1", correctNumber: 0 }, "t3");
+      await repo.updateGame(
+        "G1",
+        { ...changes, imageId: "IMG1", correctNumber: 0, majorityPoints: 10, minorityPoints: 5 },
+        "t3",
+      );
       expect(ddb.commandCalls(UpdateCommand)[2]!.args[0].input).toMatchObject({
         UpdateExpression: expect.stringMatching(/, imageId = :imageId, correctNumber = :correctNumber REMOVE keyword$/),
-        ExpressionAttributeValues: { ":imageId": "IMG1", ":correctNumber": 0, ":ranks": [], ":voterPoints": 0 },
+        ExpressionAttributeValues: {
+          ":imageId": "IMG1",
+          ":correctNumber": 0,
+          ":ranks": [],
+          ":voterPoints": 0,
+          ":majorityPoints": 10,
+          ":minorityPoints": 5,
+        },
       });
 
       const failed = new ConditionalCheckFailedException({ message: "failed", $metadata: {} });

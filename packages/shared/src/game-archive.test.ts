@@ -4,7 +4,15 @@ import { buildGameArchive, type GameArchiveItem, readGameArchive } from "./game-
 import { buildPrizeArchive } from "./prize-archive.js";
 
 const jpeg = (n: number) => new Uint8Array([0xff, 0xd8, n, 0xff, 0xd9]);
-const base = { description: "", choices: [], slots: [], ranks: [], voterPoints: 0 };
+const base = {
+  description: "",
+  choices: [],
+  slots: [],
+  ranks: [],
+  voterPoints: 0,
+  majorityPoints: 0,
+  minorityPoints: 0,
+};
 const ranks = [
   { from: 1, to: 1, points: 10 },
   { from: 2, to: 3, points: 5 },
@@ -36,6 +44,17 @@ const games: GameArchiveItem[] = [
       { text: "C さん", points: 5 },
     ],
   },
+  {
+    ...base,
+    format: "majority",
+    name: "犬派? 猫派?",
+    choices: [
+      { text: "犬派", points: 0 },
+      { text: "猫派", points: 0 },
+    ],
+    majorityPoints: 10,
+    minorityPoints: 5,
+  },
 ];
 const manifest = (list: unknown[], extra: Record<string, unknown> = {}) =>
   strToU8(
@@ -53,7 +72,7 @@ const errorOf = (files: Record<string, Uint8Array>) => {
 };
 
 describe("ゲームの ZIP", () => {
-  it("7 つの形式を書き出して読むと、同じゲームに戻る（画像は問題・選択肢の順に通し番号で入る）", () => {
+  it("8 つの形式を書き出して読むと、同じゲームに戻る（画像は問題・選択肢の順に通し番号で入る）", () => {
     const zip = buildGameArchive(games, "2026-01-01T00:00:00.000Z");
     expect(Object.keys(unzipSync(zip)).sort()).toEqual([
       "games.json",

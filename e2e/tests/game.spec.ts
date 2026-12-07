@@ -14,7 +14,7 @@ import {
 } from "./helpers";
 
 /**
- * ゲームの共通の流れ・ラウンド・管理画面の操作（#269）と、形式別（数値予想・投票・合言葉・抽選・ドボン・画像付きのクイズ・画像の貼り付け・結果入力の人選び。#270・#330・#332）、作りかけのゲーム（#334）。
+ * ゲームの共通の流れ・ラウンド・管理画面の操作（#269）と、形式別（数値予想・投票・合言葉・抽選・ドボン・多数決・画像付きのクイズ・画像の貼り付け・結果入力の人選び。#270・#330・#332・#352）、作りかけのゲーム（#334）。
  * docs/e2e-tests.md の 3 章「ゲーム共通・形式別・ラウンド」と 4 章。
  * 準備のデータは API で作り、確かめたい流れだけを画面から操作する
  */
@@ -97,6 +97,14 @@ const roundCard = (page: Page, name: string) =>
 
 /** API が 409 で断ったこと（エラーの文は「POST /admin/... → 409 {...}」。パスや本文の「409」には当てない） */
 const CONFLICT = /→ 409 /;
+
+/** 選択肢の文言から、答えの本文（{ choiceId }）を作る */
+async function choiceOf(gameId: string, text: string): Promise<{ choiceId: string }> {
+  const game = (await admin.get("/admin/games")).games.find((g: Game) => g.gameId === gameId);
+  const choice = game.choices.find((ch: { text: string }) => ch.text === text);
+  expect(choice, `選択肢 ${text} が無い`).toBeDefined();
+  return { choiceId: choice.choiceId };
+}
 
 /** 参加者として答える（画面を通さない準備用） */
 async function answer(page: Page, gameId: string, body: Record<string, unknown>) {
@@ -937,6 +945,75 @@ test.describe("形式別", () => {
     await expect(answers.locator(".game-dobon-answers tbody tr").first()).toContainText("15");
     await expect(answers.locator(".game-dobon-answers tbody tr").nth(1)).toContainText("ドボン");
     await expect(answers.locator(".quiz-result", { hasText: "鈴木さん" })).toContainText("外れ・1 人");
+  });
+
+  test("P1 多数決：1 つ選んで決定し、票の最も多い選択肢に多数派の点数、最も少ない選択肢（同票は全部）に少数派の点数が入り、参加者には票が見えない", async ({
+    browser,
+  }) => {
+    const a = await participant(browser, admin, unique("多数決 一郎"));
+    const b = await participant(browser, admin, unique("多数決 二郎"));
+    const c = await participant(browser, admin, unique("多数決 三郎"));
+    const d = await participant(browser, admin, unique("多数決 四郎"));
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/games");
+    const name = unique("犬派猫派鳥派").normalize("NFKC");
+
+    // 管理画面で、形式「多数決」を選んで作る（選択肢に点数は無く、多数派・少数派の点数を決める）
+    await adm.getByRole("button", { name: "ゲームを作る" }).click();
+    const form = adm.locator("dialog.game-dialog[open]");
+    await form.locator("label.game-format-panel", { hasText: "多数決" }).click();
+    await expect(form).toContainText("すべての選択肢が同じ票数なら引き分け");
+    await form.getByLabel("名前", { exact: true }).fill(name);
+    await expect(form.locator(".game-form-slot").first().getByLabel("点数")).toHaveCount(0);
+    for (const [i, text] of ["犬派", "猫派", "鳥派"].entries()) {
+      await form.getByRole("textbox", { name: new RegExp(`^選択肢 ${i + 1}`) }).fill(text);
+    }
+    await form.getByLabel(/^多数派/).fill("10");
+    await form.getByLabel(/^少数派/).fill("5");
+    await form.getByRole("button", { name: "保存" }).click();
+    await expect(form).toHaveCount(0);
+    const card = gameCard(adm, name);
+    await expect(card.locator(".game-format")).toContainText("多数決");
+    await expect(card).toContainText("多数派に 10 点・少数派に 5 点");
+    await card.getByRole("button", { name: "開始" }).click();
+    await expect(card.locator(".status")).toHaveText("開催中");
+    const { gameId } = (await admin.get("/admin/games")).games.find((g: Game) => g.name === name);
+
+    // a は画面から犬派を選んで決定する。決定した後は選び直せず、点数・票数は出ない
+    await a.page.goto("/game");
+    const decide = a.page.getByRole("button", { name: "決定" });
+    await expect(decide).toBeDisabled();
+    await a.page.getByRole("button", { name: "犬派" }).click();
+    await decide.click();
+    await expect(a.page.locator(".game-done-stamp")).toBeVisible();
+    await expect(a.page.getByRole("button", { name: "猫派" })).toBeDisabled();
+    await expect(a.page.locator(".quiz-choices")).not.toContainText("点");
+    await expect(a.page.locator(".quiz-choices")).not.toContainText("票");
+    // 犬派 2・猫派 1・鳥派 1 → 多数派は犬派、少数派は同票の猫派と鳥派
+    await answer(b.page, gameId, await choiceOf(gameId, "犬派"));
+    await answer(c.page, gameId, await choiceOf(gameId, "猫派"));
+    await answer(d.page, gameId, await choiceOf(gameId, "鳥派"));
+
+    await card.getByRole("button", { name: "終了" }).click();
+    await acceptConfirm(adm);
+    await expect(card.locator(".status")).toHaveText("終了");
+
+    await a.page.goto("/");
+    await expect(awardOf(a.page, name)).toContainText("多数派（犬派）");
+    await expect(awardOf(a.page, name)).toContainText("+10");
+    await c.page.goto("/");
+    await expect(awardOf(c.page, name)).toContainText("少数派（猫派）");
+    await expect(awardOf(c.page, name)).toContainText("+5");
+    await d.page.goto("/");
+    await expect(awardOf(d.page, name)).toContainText("少数派（鳥派）");
+
+    // 幹事の回答者の一覧に、選択肢ごとの多数派・少数派と点数・人数、だれが選んだかが出る
+    await card.getByRole("button", { name: "回答者を見る" }).click();
+    const answers = adm.locator("dialog[open]");
+    await expect(answers.locator(".quiz-result", { hasText: "犬派" })).toContainText("多数派・10 点・2 人");
+    await expect(answers.locator(".quiz-result", { hasText: "犬派" })).toContainText(a.user.name.normalize("NFKC"));
+    await expect(answers.locator(".quiz-result", { hasText: "猫派" })).toContainText("少数派・5 点・1 人");
+    await expect(answers.locator(".quiz-result", { hasText: "鳥派" })).toContainText("少数派・5 点・1 人");
   });
 
   test("P2 画像付きのクイズ（問題と選択肢）では、選択肢が画像付きの大きいボタン（2 列）になる", async ({ browser }) => {

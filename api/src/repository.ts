@@ -143,7 +143,7 @@ export interface GameRecord {
   status: GameStatus;
   /** 結果入力形式の枠（クイズ形式では空） */
   slots: GameSlot[];
-  /** クイズ形式の選択肢（ほかの形式では空） */
+  /** クイズ・ドボン・多数決の選択肢（ほかの形式では空） */
   choices: GameChoice[];
   /** 数値予想・投票の点数の範囲（ほかの形式では空。from の小さい順） */
   ranks: GameRank[];
@@ -151,6 +151,9 @@ export interface GameRecord {
   correctNumber?: number;
   /** 投票で、投票した人に入る点数（ほかの形式では 0） */
   voterPoints: number;
+  /** 多数決で、多数派・少数派を選んだ人に入る点数（ほかの形式では 0） */
+  majorityPoints: number;
+  minorityPoints: number;
   /** 合言葉（ほかの形式では無い） */
   keyword?: string;
   /** 抽選で、確定したときに決めた順番（userId の並び）。確定を取り消すと消える */
@@ -187,7 +190,17 @@ export interface OpenState {
 /** ゲームを直すときに変える項目（形式・状態・時刻は変えない） */
 export type GameChanges = Pick<
   GameRecord,
-  "name" | "description" | "imageId" | "slots" | "choices" | "ranks" | "correctNumber" | "voterPoints" | "keyword"
+  | "name"
+  | "description"
+  | "imageId"
+  | "slots"
+  | "choices"
+  | "ranks"
+  | "correctNumber"
+  | "voterPoints"
+  | "majorityPoints"
+  | "minorityPoints"
+  | "keyword"
 >;
 
 /** クイズ・数値予想・投票・合言葉のゲームへの答え。1 人 1 ゲームにつき 1 件で、答え直すと上書きする */
