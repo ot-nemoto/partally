@@ -315,9 +315,10 @@ export const GAME_RANK_MAX = 1000;
  * vote: 参加者が参加者全員から 1 人に投票し、得票の順位で選ばれた人に点数が入る /
  * keyword: 参加者が合言葉を入れ、正解した順（先着順）の順位で点数が入る /
  * lottery: 参加者が「参加する」を押し、確定したときに無作為に決めた順番で点数が入る /
- * dobon: 参加者が選択肢をいくつでも選び、外れ（0 点の選択肢）を 1 つも選んでいなければ選んだ点数の合計、1 つでも選べば 0 点（ドボン）
+ * dobon: 参加者が選択肢をいくつでも選び、外れ（0 点の選択肢）を 1 つも選んでいなければ選んだ点数の合計、1 つでも選べば 0 点（ドボン） /
+ * majority: 参加者が選択肢から 1 つ選び、票の最も多い選択肢を選んだ人に多数派の点数、最も少ない選択肢を選んだ人に少数派の点数が入る（多数決）
  */
-export const GAME_FORMATS = ["quiz", "result", "number", "vote", "keyword", "lottery", "dobon"] as const;
+export const GAME_FORMATS = ["quiz", "result", "number", "vote", "keyword", "lottery", "dobon", "majority"] as const;
 
 /** 形式の名前（管理画面に出す） */
 export const GAME_FORMAT_LABEL: Record<(typeof GAME_FORMATS)[number], string> = {
@@ -328,6 +329,7 @@ export const GAME_FORMAT_LABEL: Record<(typeof GAME_FORMATS)[number], string> = 
   keyword: "合言葉",
   lottery: "抽選",
   dobon: "ドボン",
+  majority: "多数決",
 };
 /** 形式の名前を言語に合わせて選ぶ */
 export function gameFormatLabel(format: (typeof GAME_FORMATS)[number], lang: "ja" | "en"): string {
@@ -343,6 +345,7 @@ export const GAME_FORMAT_LABEL_EN: Record<(typeof GAME_FORMATS)[number], string>
   keyword: "Keyword",
   lottery: "Lottery",
   dobon: "Bust",
+  majority: "Majority",
 };
 
 /** 合言葉の長さの上限 */
@@ -365,6 +368,7 @@ const oneLine = (max: number) =>
  * ゲーム。形式は作るときに決め、後から変えない（更新で違う形式を送ると 400）。
  * - quiz: 選択肢（0〜10 個。開始するには 2 個以上）ごとに点数を決める。slots は送らない
  * - dobon: quiz と同じ形の選択肢を決める（点数が 0 の選択肢が外れ）。slots は送らない
+ * - majority: quiz と同じ形の選択肢（点数は使わないので 0 を送る）と、多数派・少数派の点数を決める。slots は送らない
  * - result: 枠（0〜20 個。名前だけで作り、枠は後から足せる）ごとに点数と人を決める。1 人は 1 つの枠にだけ入る。choices は送らない
  * - number: 点数の範囲（順位の始まりと終わり・点数。0〜20 個、重ねない）と、正解の数（確定までに入れる）を決める。choices・slots は送らない
  * - vote: 得票の順位の範囲ごとの点数（number と同じ形）と、投票した人の点数を決める。choices・slots は送らない
@@ -422,6 +426,10 @@ export const gameRequestSchema = z
     correctNumber: gameNumber.optional(),
     /** 投票で、投票した人に入る点数。省くと 0（入らない） */
     voterPoints: points.optional(),
+    /** 多数決で、票の最も多い選択肢を選んだ人に入る点数。省くと 0（入らない） */
+    majorityPoints: points.optional(),
+    /** 多数決で、票の最も少ない選択肢を選んだ人に入る点数。省くと 0（入らない） */
+    minorityPoints: points.optional(),
     /** 合言葉（参加者には見せない）。合言葉の形式だけ。省くとまだ決めていない（開始できない） */
     keyword: keywordText.optional(),
     /**
@@ -431,7 +439,7 @@ export const gameRequestSchema = z
     baseUpdatedAt: z.string().max(40).optional(),
   })
   .refine((v) => hasGameChoices(v) || !v.choices?.length, {
-    message: "選択肢を付けられるのはクイズ・ドボンだけです",
+    message: "選択肢を付けられるのはクイズ・ドボン・多数決だけです",
     path: ["choices"],
   })
   .refine((v) => v.format === "result" || !v.slots?.length, {
@@ -458,6 +466,10 @@ export const gameRequestSchema = z
   .refine((v) => v.format === "vote" || !v.voterPoints, {
     message: "投票した人の点数を付けられるのは投票だけです",
     path: ["voterPoints"],
+  })
+  .refine((v) => v.format === "majority" || (!v.majorityPoints && !v.minorityPoints), {
+    message: "多数派・少数派の点数を付けられるのは多数決だけです",
+    path: ["majorityPoints"],
   })
   .refine((v) => (v.ranks ?? []).every((r) => r.from <= r.to), {
     message: "点数の範囲は、始まりの順位を終わりの順位以下にしてください",

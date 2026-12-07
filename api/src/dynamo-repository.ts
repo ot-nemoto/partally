@@ -943,6 +943,8 @@ export class DynamoRepository implements Repository {
       "choices = :choices",
       "ranks = :ranks",
       "voterPoints = :voterPoints",
+      "majorityPoints = :majorityPoints",
+      "minorityPoints = :minorityPoints",
       "updatedAt = :updatedAt",
     ];
     const remove: string[] = [];
@@ -969,6 +971,8 @@ export class DynamoRepository implements Repository {
             ":updatedAt": updatedAt,
             ":ranks": changes.ranks,
             ":voterPoints": changes.voterPoints,
+            ":majorityPoints": changes.majorityPoints,
+            ":minorityPoints": changes.minorityPoints,
             ...(changes.imageId ? { ":imageId": changes.imageId } : {}),
             ...(changes.correctNumber !== undefined ? { ":correctNumber": changes.correctNumber } : {}),
             ...(changes.keyword !== undefined ? { ":keyword": changes.keyword } : {}),
@@ -1522,6 +1526,8 @@ function toGameRecord(item: Record<string, unknown>): GameRecord {
     })),
     correctNumber: item.correctNumber === undefined ? undefined : Number(item.correctNumber),
     voterPoints: Number(item.voterPoints ?? 0),
+    majorityPoints: Number(item.majorityPoints ?? 0),
+    minorityPoints: Number(item.minorityPoints ?? 0),
     keyword: item.keyword as string | undefined,
     drawOrder: item.drawOrder as string[] | undefined,
     slots: ((item.slots ?? []) as Record<string, unknown>[]).map((s) => ({

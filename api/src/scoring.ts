@@ -5,6 +5,7 @@ import {
   formatRankRange,
   type GameAwardDto,
   type GameFormat,
+  majoritySideLabel,
   normalizeKeyword,
   type ParticipantRankingResponse,
   type PointKey,
@@ -14,6 +15,7 @@ import {
   rankNumberAnswers,
   rankRangeOf,
   type Settings,
+  tallyMajority,
   tallyVotes,
 } from "@partally/shared";
 import type {
@@ -98,6 +100,31 @@ export const GAME_SCORING: Record<GameFormat, GameScoring> = {
         const result = dobonResult(game.choices, answer.choiceIds);
         return [{ userId: answer.userId, slotName: dobonResultLabel(result), points: result.points }];
       }),
+  },
+  // 票の最も多い選択肢を選んだ人に多数派の点数、最も少ない選択肢を選んだ人に少数派の点数（同じ票数なら全部）。
+  // すべての選択肢が同じ票数なら引き分けで、誰にも入らない。多数派か少数派かは全員の答えで決まる
+  majority: {
+    readsAllAnswers: "answered",
+    awards: (game, answers) => {
+      const sides = new Map(
+        tallyMajority(
+          game.choices,
+          answers.map((a) => a.choiceId),
+        ).map((t) => [t.choiceId, t.side]),
+      );
+      const texts = new Map(game.choices.map((ch) => [ch.choiceId, ch.text]));
+      return answers.flatMap((answer) => {
+        const side = answer.choiceId === undefined ? undefined : sides.get(answer.choiceId);
+        if (!side) return [];
+        return [
+          {
+            userId: answer.userId,
+            slotName: `${majoritySideLabel(side)}（${texts.get(answer.choiceId!)}）`,
+            points: side === "majority" ? game.majorityPoints : game.minorityPoints,
+          },
+        ];
+      });
+    },
   },
   // 正解に近い順の順位が入る範囲の点数
   number: {

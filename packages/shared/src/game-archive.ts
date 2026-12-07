@@ -43,6 +43,9 @@ export interface GameArchiveItem {
   ranks: RankRange[];
   correctNumber?: number;
   voterPoints: number;
+  /** 多数決の多数派・少数派の点数（前の版のファイルには無い。無ければ 0） */
+  majorityPoints: number;
+  minorityPoints: number;
   keyword?: string;
   /** 入っていたラウンド（名前・ラウンドの並び・ラウンドの中の順）。取り込むとき、同じ名前のラウンドを作り直す */
   round?: GameArchiveRound;
@@ -144,6 +147,8 @@ export function parseGames(list: unknown[], file: (path: string) => Uint8Array |
       ranks: raw.ranks,
       correctNumber: raw.correctNumber ?? undefined,
       voterPoints: raw.voterPoints ?? undefined,
+      majorityPoints: raw.majorityPoints ?? undefined,
+      minorityPoints: raw.minorityPoints ?? undefined,
       keyword: raw.keyword ?? undefined,
     });
     if (!parsed.success) return fail(`${label}（${String(raw.name ?? "")}）: ${issueText(parsed.error.issues)}`);
@@ -174,6 +179,8 @@ export function parseGames(list: unknown[], file: (path: string) => Uint8Array |
       ranks: [...(parsed.data.ranks ?? [])].sort((a, b) => a.from - b.from),
       ...(parsed.data.correctNumber !== undefined ? { correctNumber: parsed.data.correctNumber } : {}),
       voterPoints: parsed.data.voterPoints ?? 0,
+      majorityPoints: parsed.data.majorityPoints ?? 0,
+      minorityPoints: parsed.data.minorityPoints ?? 0,
       ...(parsed.data.keyword !== undefined ? { keyword: parsed.data.keyword } : {}),
     });
   }

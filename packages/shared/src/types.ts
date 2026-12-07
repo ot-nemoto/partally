@@ -363,7 +363,7 @@ export interface GameSlotDto {
   userIds: string[];
 }
 
-/** クイズ・ドボンの選択肢。クイズは選んだ人に points が入る。ドボンは 0 点の選択肢が外れ */
+/** クイズ・ドボン・多数決の選択肢。クイズは選んだ人に points が入る。ドボンは 0 点の選択肢が外れ。多数決は points を使わない（0） */
 export interface GameChoiceDto {
   choiceId: string;
   text: string;
@@ -399,7 +399,7 @@ export interface GameDto {
   status: GameStatus;
   /** 結果入力形式の枠（クイズ形式では空） */
   slots: GameSlotDto[];
-  /** クイズ形式の選択肢（ほかの形式では空） */
+  /** クイズ・ドボン・多数決の選択肢（ほかの形式では空） */
   choices: GameChoiceDto[];
   /** 数値予想・投票・合言葉の点数の範囲（ほかの形式では空） */
   ranks: GameRankDto[];
@@ -407,6 +407,10 @@ export interface GameDto {
   correctNumber?: number;
   /** 投票で、投票した人に入る点数（0 なら入らない） */
   voterPoints: number;
+  /** 多数決で、票の最も多い選択肢を選んだ人に入る点数（0 なら入らない） */
+  majorityPoints: number;
+  /** 多数決で、票の最も少ない選択肢を選んだ人に入る点数（0 なら入らない） */
+  minorityPoints: number;
   /** 合言葉（管理画面だけ） */
   keyword?: string;
   /** 抽選で、確定したときに決めた順番（userId の並び。確定するまでは無い） */
@@ -438,9 +442,9 @@ export interface CurrentGameDto {
   description: string;
   /** 問題の画像の URL（署名付き） */
   imageUrl?: string;
-  /** クイズ・ドボンの選択肢（画像があれば、その URL）。点数は返さない */
+  /** クイズ・ドボン・多数決の選択肢（画像があれば、その URL）。点数は返さない */
   choices: { choiceId: string; text: string; imageUrl?: string }[];
-  /** クイズ形式で自分が選んでいる選択肢 */
+  /** クイズ・多数決で自分が選んでいる選択肢 */
   myChoiceId?: string;
   /** ドボンで自分が選んでいる選択肢（選択肢の順） */
   myChoiceIds?: string[];
@@ -513,7 +517,7 @@ export interface GameResponse {
 export interface GameAnswerDto {
   userId: string;
   displayName?: string;
-  /** クイズで選んだ選択肢 */
+  /** クイズ・多数決で選んだ選択肢 */
   choiceId?: string;
   /** ドボンで選んだ選択肢 */
   choiceIds?: string[];
@@ -544,11 +548,11 @@ export interface GameResultDto {
   confirmedAt: string;
   /** イベントを終了した後に終了したゲーム（ポイントには数えていない） */
   uncounted?: boolean;
-  /** 正解（クイズは点数がいちばん高い選択肢、ドボンは当たり（点数が 1 以上の選択肢）、数値予想は正解の数、合言葉は合言葉）。正解の無い形式には無い */
+  /** 正解（クイズは点数がいちばん高い選択肢、ドボンは当たり（点数が 1 以上の選択肢）、多数決は多数派・少数派の選択肢か「引き分け」、数値予想は正解の数、合言葉は合言葉）。正解の無い形式には無い */
   correct?: string;
   /** 自分が答えた（抽選は参加した、合言葉は正解した）か */
   answered: boolean;
-  /** 自分の答え（クイズ・ドボンは選んだ選択肢、数値予想は答えた数、投票は投票した人、合言葉は正解した言葉） */
+  /** 自分の答え（クイズ・ドボン・多数決は選んだ選択肢、数値予想は答えた数、投票は投票した人、合言葉は正解した言葉） */
   myAnswer?: string;
   /** クイズで、自分の答えが正解だったか */
   myCorrect?: boolean;
@@ -564,7 +568,7 @@ export interface GameResultsResponse {
 
 export interface GameAwardDto {
   gameName: string;
-  /** 結果入力なら枠の名前、クイズなら選んだ選択肢、ドボンなら「当たり N 個」か「ドボン」、数値予想なら順位と答えた数（例: 3 位（予想 42））、投票なら順位と票数（例: 1 位（5 票））か「投票」、合言葉なら正解した順（例: 3 番目に正解）、抽選なら当たった範囲（例: 2〜5 等に当選） */
+  /** 結果入力なら枠の名前、クイズなら選んだ選択肢、ドボンなら「当たり N 個」か「ドボン」、多数決なら多数派・少数派と選んだ選択肢（例: 多数派（犬派））、数値予想なら順位と答えた数（例: 3 位（予想 42））、投票なら順位と票数（例: 1 位（5 票））か「投票」、合言葉なら正解した順（例: 3 番目に正解）、抽選なら当たった範囲（例: 2〜5 等に当選） */
   slotName: string;
   points: number;
 }

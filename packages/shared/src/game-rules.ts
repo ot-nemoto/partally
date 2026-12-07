@@ -26,6 +26,7 @@ export const GAME_FORMAT_RULES: Record<GameFormat, GameFormatRule> = {
   keyword: { answerField: "text", rankUnit: "番目" },
   lottery: { answerField: "entry", rankUnit: "等" },
   dobon: { answerField: "choiceIds" },
+  majority: { answerField: "choiceId" },
 };
 
 /** 順位（位・番目・等）の範囲と点数（from〜to に points）。数値予想・投票・合言葉・抽選で使う */
@@ -112,9 +113,78 @@ export function hasGameAnswers(game: { format: GameFormat }): boolean {
   return GAME_FORMAT_RULES[game.format].answerField !== undefined;
 }
 
-/** 幹事が作る選択肢から選ぶ形式か（クイズ・ドボン） */
+/** 幹事が作る選択肢から選ぶ形式か（クイズ・ドボン・多数決） */
 export function hasGameChoices(game: { format: GameFormat }): boolean {
-  return game.format === "quiz" || game.format === "dobon";
+  return game.format === "quiz" || game.format === "dobon" || game.format === "majority";
+}
+
+/** 多数決で、選択肢が多数派・少数派のどちらか */
+export type MajoritySide = "majority" | "minority";
+
+/** 多数決の選択肢ごとの票数と、多数派・少数派のどちらか（どちらでもなければ side は無い） */
+export interface MajorityTally {
+  choiceId: string;
+  votes: number;
+  side?: MajoritySide;
+}
+
+/**
+ * 多数決を数える。選択肢ごとに票数を数え（0 票の選択肢も含む。今は無い選択肢への票は数えない）、
+ * 票の最も多い選択肢を多数派、最も少ない選択肢を少数派にする（同じ票数なら全部）。
+ * すべての選択肢が同じ票数（選択肢が 1 つ以下も）なら、多数派も少数派も決まらない（引き分け）。選択肢の順に返す
+ */
+export function tallyMajority(
+  choices: readonly { choiceId: string }[],
+  choiceIds: readonly (string | undefined)[],
+): MajorityTally[] {
+  const counts = new Map(choices.map((ch) => [ch.choiceId, 0]));
+  for (const id of choiceIds) {
+    if (id !== undefined && counts.has(id)) counts.set(id, counts.get(id)! + 1);
+  }
+  const votes = choices.map((ch) => counts.get(ch.choiceId)!);
+  const sides = majoritySides(votes);
+  return choices.map((ch, i) => ({ choiceId: ch.choiceId, votes: votes[i]!, ...(sides[i] ? { side: sides[i] } : {}) }));
+}
+
+/**
+ * 選択肢ごとの票数から、多数派・少数派を決める（tallyMajority の決まり。管理画面では選択肢の回答数から決める）。
+ * 票数の順に、多数派・少数派・どちらでもない（undefined）を返す。すべて同じ票数なら全部 undefined（引き分け）
+ */
+export function majoritySides(votes: readonly number[]): (MajoritySide | undefined)[] {
+  const most = Math.max(...votes);
+  const least = Math.min(...votes);
+  return votes.map((v) =>
+    most === least ? undefined : v === most ? "majority" : v === least ? "minority" : undefined,
+  );
+}
+
+/**
+ * 多数決の結果の文（参加者のゲームの結果に出す）。例: 「多数派: 犬派 / 少数派: 猫派・鳥派」。
+ * 多数派も少数派も決まらない（すべて同じ票数）なら「引き分け」
+ */
+export function majorityResultText(
+  choices: readonly { choiceId: string; text: string }[],
+  tally: readonly MajorityTally[],
+  lang: "ja" | "en" = "ja",
+): string {
+  const texts = new Map(choices.map((ch) => [ch.choiceId, ch.text]));
+  const sideText = (side: MajoritySide) =>
+    tally
+      .filter((t) => t.side === side)
+      .map((t) => texts.get(t.choiceId))
+      .join(lang === "en" ? ", " : "・");
+  const parts = (["majority", "minority"] as const)
+    .map((side) => [side, sideText(side)] as const)
+    .filter(([, text]) => text !== "")
+    .map(([side, text]) => `${majoritySideLabel(side, lang)}: ${text}`);
+  if (parts.length === 0) return lang === "en" ? "Tie" : "引き分け";
+  return parts.join(" / ");
+}
+
+/** 多数派・少数派の名前（管理画面の票数、参加者の結果、点数の内訳に出す） */
+export function majoritySideLabel(side: MajoritySide, lang: "ja" | "en" = "ja"): string {
+  if (lang === "en") return side === "majority" ? "Majority" : "Minority";
+  return side === "majority" ? "多数派" : "少数派";
 }
 
 /** ドボンの結果。busted は外れ（0 点の選択肢）を 1 つでも選んだか、hits は選んだ当たりの数、points は入る点数 */
