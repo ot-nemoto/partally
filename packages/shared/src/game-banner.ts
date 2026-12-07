@@ -13,6 +13,7 @@ export function gameBannerText(game: CurrentGameDto, lang: "ja" | "en" = "ja"): 
 const BANNER_TITLE: Record<CurrentGameDto["format"], string> = {
   quiz: "問題が出ています",
   dobon: "問題が出ています",
+  majority: "問題が出ています",
   number: "問題が出ています",
   vote: "投票受付中",
   keyword: "合言葉を受付中",
@@ -23,6 +24,7 @@ const BANNER_TITLE: Record<CurrentGameDto["format"], string> = {
 function bannerNote(game: CurrentGameDto): string {
   switch (game.format) {
     case "quiz":
+    case "majority":
       return game.myChoiceId ? "回答済み" : "タップして回答する";
     case "dobon":
       return game.myChoiceIds?.length ? "回答済み" : "タップして回答する";
@@ -42,6 +44,7 @@ function bannerNote(game: CurrentGameDto): string {
 const BANNER_TITLE_EN: Record<CurrentGameDto["format"], string> = {
   quiz: "A question is live",
   dobon: "A question is live",
+  majority: "A question is live",
   number: "A question is live",
   vote: "Voting is open",
   keyword: "Keyword entry is open",
@@ -52,6 +55,7 @@ const BANNER_TITLE_EN: Record<CurrentGameDto["format"], string> = {
 function bannerNoteEn(game: CurrentGameDto): string {
   switch (game.format) {
     case "quiz":
+    case "majority":
       return game.myChoiceId ? "Answered" : "Tap to answer";
     case "dobon":
       return game.myChoiceIds?.length ? "Answered" : "Tap to answer";
@@ -72,6 +76,7 @@ function bannerNoteEn(game: CurrentGameDto): string {
 export function isGameAnswered(game: CurrentGameDto): boolean | undefined {
   switch (game.format) {
     case "quiz":
+    case "majority":
       return game.myChoiceId !== undefined;
     case "dobon":
       return (game.myChoiceIds?.length ?? 0) > 0;

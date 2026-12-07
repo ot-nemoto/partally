@@ -1,5 +1,6 @@
 import {
   formatPositions,
+  PRIZE_DESCRIPTION_MAX_LENGTH,
   PRIZE_NAME_MAX_LENGTH,
   PRIZE_QUANTITY_MAX,
   type PrizeDto,
@@ -93,6 +94,7 @@ export function AdminPrizes() {
                 <PrizeImage prize={p} />
                 <div className="prize-card-body">
                   <h3>{p.name}</h3>
+                  {p.description && <p className="small prize-description">{p.description}</p>}
                   <p className="small">
                     {t(
                       `数量 ${p.quantity}・割り当て ${p.positions.length}`,
@@ -175,6 +177,7 @@ function PrizeFormDialog(props: { prize?: PrizeDto; onClose: () => void; onSaved
   const lang = useLang();
   const { prize } = props;
   const [name, setName] = useState(prize?.name ?? "");
+  const [description, setDescription] = useState(prize?.description ?? "");
   const [quantity, setQuantity] = useState(prize?.quantity ?? 1);
   const [positionsText, setPositionsText] = useState(prize ? formatPositions(prize.positions) : "");
   /** 編集中の画像（保存済みの画像か、新しく選んだ縮小済みの画像。空なら画像なし） */
@@ -217,7 +220,7 @@ function PrizeFormDialog(props: { prize?: PrizeDto; onClose: () => void; onSaved
       let result: PrizeDto | undefined;
       await uploads.save(async () => {
         const imageId = image.blob ? await uploads.idOf(image.blob) : image.imageId;
-        const body = { name, quantity, positions, imageId };
+        const body = { name, description, quantity, positions, imageId };
         result = prize
           ? (await api<PrizeResponse>("PUT", `/admin/prizes/${prize.prizeId}`, body)).prize
           : (await api<PrizeResponse>("POST", "/admin/prizes", body)).prize;
@@ -247,6 +250,15 @@ function PrizeFormDialog(props: { prize?: PrizeDto; onClose: () => void; onSaved
             maxLength={PRIZE_NAME_MAX_LENGTH}
             required
             data-autofocus
+          />
+        </label>
+        <label className="field">
+          <span>{t("説明（任意）", "Description (optional)")}</span>
+          <textarea
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            maxLength={PRIZE_DESCRIPTION_MAX_LENGTH}
+            rows={3}
           />
         </label>
         <ImageField

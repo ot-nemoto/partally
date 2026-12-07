@@ -8,11 +8,15 @@ import {
   hasGameAnswers,
   hasGameChoices,
   hasGameRanks,
+  majorityResultText,
+  majoritySideLabel,
+  majoritySides,
   normalizeKeyword,
   rankNumberAnswers,
   rankRangeOf,
   rankUnit,
   shuffle,
+  tallyMajority,
   tallyVotes,
 } from "./game-rules.js";
 import { GAME_FORMATS, gameAnswerRequestSchema } from "./schemas.js";
@@ -129,9 +133,12 @@ describe("形式ごとの決まり", () => {
     for (const rule of Object.values(GAME_FORMAT_RULES)) {
       if (rule.answerField) expect(answerKeys).toContain(rule.answerField);
     }
-    // 形式ごとに別の項目で答える
-    const fields = Object.values(GAME_FORMAT_RULES).flatMap((r) => (r.answerField ? [r.answerField] : []));
+    // 形式ごとに別の項目で答える。多数決はクイズと同じく、選んだ選択肢 1 つで答える
+    const fields = Object.entries(GAME_FORMAT_RULES).flatMap(([format, r]) =>
+      r.answerField && format !== "majority" ? [r.answerField] : [],
+    );
     expect(new Set(fields).size).toBe(fields.length);
+    expect(GAME_FORMAT_RULES.majority.answerField).toBe(GAME_FORMAT_RULES.quiz.answerField);
   });
 
   it("答える形式・順位の範囲を使う形式・順位の単位", () => {
@@ -142,10 +149,75 @@ describe("形式ごとの決まり", () => {
       "keyword",
       "lottery",
       "dobon",
+      "majority",
     ]);
     expect(GAME_FORMATS.filter((format) => hasGameRanks({ format }))).toEqual(["number", "vote", "keyword", "lottery"]);
-    expect(GAME_FORMATS.filter((format) => hasGameChoices({ format }))).toEqual(["quiz", "dobon"]);
-    expect(GAME_FORMATS.map(rankUnit)).toEqual(["位", "位", "位", "位", "番目", "等", "位"]);
+    expect(GAME_FORMATS.filter((format) => hasGameChoices({ format }))).toEqual(["quiz", "dobon", "majority"]);
+    expect(GAME_FORMATS.map(rankUnit)).toEqual(["位", "位", "位", "位", "番目", "等", "位", "位"]);
+  });
+});
+
+describe("多数決", () => {
+  const choices = [
+    { choiceId: "dog", text: "犬派" },
+    { choiceId: "cat", text: "猫派" },
+    { choiceId: "bird", text: "鳥派" },
+  ];
+  const sides = (ids: (string | undefined)[]) =>
+    Object.fromEntries(tallyMajority(choices, ids).map((t) => [t.choiceId, [t.votes, t.side]]));
+
+  it("票の最も多い選択肢が多数派、最も少ない選択肢が少数派。どちらでもない選択肢は side なし", () => {
+    expect(sides(["dog", "dog", "dog", "cat", "cat", "bird"])).toEqual({
+      dog: [3, "majority"],
+      cat: [2, undefined],
+      bird: [1, "minority"],
+    });
+  });
+
+  it("同じ票数なら全部が多数派（少数派）", () => {
+    expect(sides(["dog", "dog", "cat", "cat", "bird"])).toEqual({
+      dog: [2, "majority"],
+      cat: [2, "majority"],
+      bird: [1, "minority"],
+    });
+    expect(sides(["dog", "dog", "cat", "bird"])).toEqual({
+      dog: [2, "majority"],
+      cat: [1, "minority"],
+      bird: [1, "minority"],
+    });
+  });
+
+  it("0 票の選択肢も数える（0 票の選択肢が少数派になり、選んだ人はいない）", () => {
+    expect(sides(["dog", "dog", "cat"])).toEqual({
+      dog: [2, "majority"],
+      cat: [1, undefined],
+      bird: [0, "minority"],
+    });
+    // 全員が同じ選択肢を選んだら、ほかの選択肢（0 票）が少数派
+    expect(sides(["dog", "dog"])).toEqual({ dog: [2, "majority"], cat: [0, "minority"], bird: [0, "minority"] });
+  });
+
+  it("すべての選択肢が同じ票数なら、多数派も少数派も決まらない（引き分け）。答えが無いときも同じ", () => {
+    expect(sides(["dog", "cat", "bird"])).toEqual({ dog: [1, undefined], cat: [1, undefined], bird: [1, undefined] });
+    expect(sides([])).toEqual({ dog: [0, undefined], cat: [0, undefined], bird: [0, undefined] });
+    expect(majoritySides([4])).toEqual([undefined]);
+  });
+
+  it("今は無い選択肢への票と、選択肢の無い答えは数えない", () => {
+    expect(sides(["dog", "gone", undefined, "cat", "cat"])).toEqual({
+      dog: [1, undefined],
+      cat: [2, "majority"],
+      bird: [0, "minority"],
+    });
+  });
+
+  it("結果の文と、多数派・少数派の名前", () => {
+    const text = (ids: string[], lang?: "ja" | "en") => majorityResultText(choices, tallyMajority(choices, ids), lang);
+    expect(text(["dog", "dog", "cat", "cat", "bird"])).toBe("多数派: 犬派・猫派 / 少数派: 鳥派");
+    expect(text(["dog", "cat", "bird"])).toBe("引き分け");
+    expect(text(["dog", "dog", "cat", "bird"], "en")).toBe("Majority: 犬派 / Minority: 猫派, 鳥派");
+    expect(text([], "en")).toBe("Tie");
+    expect([majoritySideLabel("majority"), majoritySideLabel("minority", "en")]).toEqual(["多数派", "Minority"]);
   });
 });
 

@@ -10,11 +10,13 @@ import {
   gameRequestSchema,
   gameStartProblem,
   hasGameAnswers,
+  majorityResultText,
   type RoundResponse,
   type RoundsResponse,
   roundOrderRequestSchema,
   roundRequestSchema,
   shuffle,
+  tallyMajority,
 } from "@partally/shared";
 import type { Context, Hono } from "hono";
 import { toCurrentGameDto, toGameDto, toRoundDto } from "../dto.js";
@@ -164,9 +166,18 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       const shown =
         game.format === "result"
           ? awards
-          : game.format === "quiz" || game.format === "dobon"
+          : // 選択肢から選ぶ形式は、誰がどれを選んだか（多数決は各側の人数も）を参加者に見せない
+            game.format === "quiz" || game.format === "dobon" || game.format === "majority"
             ? []
             : awards.filter((a) => a.points > 0 && a.slotName !== "投票");
+      // 多数決の結果（多数派・少数派の選択肢。すべて同じ票数なら引き分け）
+      const majority =
+        game.format === "majority"
+          ? tallyMajority(
+              game.choices,
+              answers.map((a) => a.choiceId),
+            )
+          : [];
       for (const a of shown) {
         const group = groups.get(a.slotName) ?? { label: a.slotName, names: [], points: a.points };
         group.names.push(nameOf(a.userId));
@@ -184,15 +195,17 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
                 .filter((ch) => ch.points > 0)
                 .map((ch) => ch.text)
                 .join("・") || undefined
-            : game.format === "number"
-              ? game.correctNumber?.toString()
-              : game.format === "keyword"
-                ? game.keyword
-                : undefined;
+            : game.format === "majority"
+              ? majorityResultText(game.choices, majority)
+              : game.format === "number"
+                ? game.correctNumber?.toString()
+                : game.format === "keyword"
+                  ? game.keyword
+                  : undefined;
       const myAnswer =
         mine === undefined
           ? undefined
-          : game.format === "quiz"
+          : game.format === "quiz" || game.format === "majority"
             ? game.choices.find((ch) => ch.choiceId === mine.choiceId)?.text
             : game.format === "dobon"
               ? game.choices
@@ -346,6 +359,8 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       ranks: sortRanks(body.data.ranks ?? []),
       correctNumber: body.data.correctNumber,
       voterPoints: body.data.voterPoints ?? 0,
+      majorityPoints: body.data.majorityPoints ?? 0,
+      minorityPoints: body.data.minorityPoints ?? 0,
       keyword: body.data.keyword,
       createdAt: timestamp,
       updatedAt: timestamp,
@@ -422,6 +437,8 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       ranks: sortRanks(body.data.ranks ?? []),
       correctNumber: body.data.correctNumber,
       voterPoints: body.data.voterPoints ?? 0,
+      majorityPoints: body.data.majorityPoints ?? 0,
+      minorityPoints: body.data.minorityPoints ?? 0,
       keyword: body.data.keyword,
     };
     const before = gameImageIds(game);

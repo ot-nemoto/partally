@@ -740,6 +740,66 @@ describe("DynamoRepository", () => {
       expect(green).toHaveProperty("color", "green");
       expect(unknown).not.toHaveProperty("color");
     });
+
+    it('列の名前は、送れば保存し、"" なら消し、省けば変えない（項目の更新と、列のまとめての変更）', async () => {
+      ddb.on(UpdateCommand).resolves({ Attributes: { itemId: "S1", title: "x", columnName: "メイン" } });
+      const base = { title: "x", detail: "", startMinute: 0, durationMinutes: 5 };
+      expect((await repo.updateScheduleItem("S1", { ...base, columnName: "メイン" }, "t")).columnName).toBe("メイン");
+      await repo.updateScheduleItem("S1", { ...base, color: "", columnName: "" }, "t");
+      await repo.updateScheduleItem("S1", base, "t");
+      const [set, removed, kept] = ddb.commandCalls(UpdateCommand).map((c) => c.args[0].input);
+      expect(set).toMatchObject({
+        UpdateExpression: expect.stringMatching(/, #columnName = :columnName$/),
+        ExpressionAttributeValues: { ":columnName": "メイン" },
+      });
+      expect(removed!.UpdateExpression).toMatch(/ REMOVE #color, #columnName$/);
+      expect(removed!.ExpressionAttributeValues).not.toHaveProperty(":columnName");
+      expect(kept!.UpdateExpression).not.toContain("#columnName");
+
+      ddb.reset();
+      ddb.on(UpdateCommand).resolves({});
+      await repo.setScheduleLayout([
+        { itemId: "S1", columnName: "メイン" },
+        { itemId: "S2", columnName: "" },
+        { itemId: "S3", hidden: true, columnName: "" },
+      ]);
+      const inputs = ddb.commandCalls(UpdateCommand).map((c) => c.args[0].input);
+      expect(inputs).toContainEqual(
+        expect.objectContaining({
+          Key: { PK: "SCHEDULE#S1", SK: "META" },
+          UpdateExpression: "SET #columnName = :columnName",
+          ExpressionAttributeValues: { ":columnName": "メイン" },
+        }),
+      );
+      const s2 = inputs.find((i) => i.Key?.PK === "SCHEDULE#S2")!;
+      expect(s2.UpdateExpression).toBe("REMOVE #columnName");
+      expect(s2).not.toHaveProperty("ExpressionAttributeValues");
+      expect(inputs).toContainEqual(
+        expect.objectContaining({
+          Key: { PK: "SCHEDULE#S3", SK: "META" },
+          UpdateExpression: "SET #hidden = :hidden REMOVE #columnName",
+          ExpressionAttributeValues: { ":hidden": true },
+        }),
+      );
+
+      ddb.on(QueryCommand).resolves({
+        Items: [
+          {
+            PK: "SCHEDULE#S1",
+            SK: "META",
+            itemId: "S1",
+            title: "a",
+            columnName: "メイン",
+            createdAt: "t",
+            updatedAt: "t",
+          },
+          { PK: "SCHEDULE#S2", SK: "META", itemId: "S2", title: "b", columnName: "", createdAt: "t", updatedAt: "t" },
+        ],
+      });
+      const [named, unnamed] = await repo.listScheduleItems();
+      expect(named).toHaveProperty("columnName", "メイン");
+      expect(unnamed).not.toHaveProperty("columnName");
+    });
   });
 
   describe("ゲーム", () => {
@@ -753,11 +813,22 @@ describe("DynamoRepository", () => {
       choices: [],
       ranks: [],
       voterPoints: 0,
+      majorityPoints: 0,
+      minorityPoints: 0,
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-01T00:01:00.000Z",
     };
     const gameItem = (status: string) => ({ PK: "GAME#G1", SK: "META", ...game, status });
-    const changes = { name: "大会", description: "", slots: game.slots, choices: [], ranks: [], voterPoints: 0 };
+    const changes = {
+      name: "大会",
+      description: "",
+      slots: game.slots,
+      choices: [],
+      ranks: [],
+      voterPoints: 0,
+      majorityPoints: 0,
+      minorityPoints: 0,
+    };
 
     it("版を渡すと、保存済みの updatedAt が同じときだけ更新する。違えば InvalidStateError、無ければ NotFoundError", async () => {
       ddb.on(UpdateCommand).resolves({ Attributes: { ...gameItem("draft"), updatedAt: "t2" } });
@@ -772,10 +843,21 @@ describe("DynamoRepository", () => {
       expect(ddb.commandCalls(UpdateCommand)[1]!.args[0].input.UpdateExpression).toMatch(
         / REMOVE imageId, correctNumber, keyword$/,
       );
-      await repo.updateGame("G1", { ...changes, imageId: "IMG1", correctNumber: 0 }, "t3");
+      await repo.updateGame(
+        "G1",
+        { ...changes, imageId: "IMG1", correctNumber: 0, majorityPoints: 10, minorityPoints: 5 },
+        "t3",
+      );
       expect(ddb.commandCalls(UpdateCommand)[2]!.args[0].input).toMatchObject({
         UpdateExpression: expect.stringMatching(/, imageId = :imageId, correctNumber = :correctNumber REMOVE keyword$/),
-        ExpressionAttributeValues: { ":imageId": "IMG1", ":correctNumber": 0, ":ranks": [], ":voterPoints": 0 },
+        ExpressionAttributeValues: {
+          ":imageId": "IMG1",
+          ":correctNumber": 0,
+          ":ranks": [],
+          ":voterPoints": 0,
+          ":majorityPoints": 10,
+          ":minorityPoints": 5,
+        },
       });
 
       const failed = new ConditionalCheckFailedException({ message: "failed", $metadata: {} });
@@ -1016,11 +1098,27 @@ describe("DynamoRepository", () => {
       expect(await repo.listPrizes()).toEqual([prize]);
     });
 
+    it("説明のある更新は説明を保存し、画像は消す", async () => {
+      ddb.on(UpdateCommand).resolves({ Attributes: { ...prize, description: "メモ" } });
+      const updated = await repo.updatePrize(
+        "P1",
+        { name: "テレビ", description: "メモ", quantity: 2, positions: [1] },
+        "t",
+      );
+      expect(updated.description).toBe("メモ");
+      const input = ddb.commandCalls(UpdateCommand)[0]!.args[0].input;
+      expect(input.UpdateExpression).toMatch(/description = :description/);
+      expect(input.UpdateExpression).toMatch(/ REMOVE imageId$/);
+      expect(input.ExpressionAttributeValues).toMatchObject({ ":description": "メモ" });
+    });
+
     it("画像を外す更新は imageId を消し、無い景品の更新・削除は NotFoundError", async () => {
       ddb.on(UpdateCommand).resolves({ Attributes: { ...prize, imageId: undefined, name: "テレビ" } });
       const updated = await repo.updatePrize("P1", { name: "テレビ", quantity: 2, positions: [1] }, "t");
       expect(updated.imageId).toBeUndefined();
-      expect(ddb.commandCalls(UpdateCommand)[0]!.args[0].input.UpdateExpression).toMatch(/ REMOVE imageId$/);
+      expect(ddb.commandCalls(UpdateCommand)[0]!.args[0].input.UpdateExpression).toMatch(
+        / REMOVE imageId, description$/,
+      );
 
       const failed = new ConditionalCheckFailedException({ message: "failed", $metadata: {} });
       ddb.on(UpdateCommand).rejects(failed);

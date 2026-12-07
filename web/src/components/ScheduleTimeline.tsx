@@ -5,6 +5,7 @@ import {
   type ScheduleColor,
   type ScheduleItemDto,
   type ScheduleStatus,
+  scheduleColumnName,
   scheduleStatuses,
 } from "@partally/shared";
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -82,6 +83,10 @@ function ScheduleBoard(props: {
   const scrolled = useRef(false);
 
   const columns = Math.max(1, ...items.map((i) => (i.column ?? 0) + 1));
+  // 列の名前。どの列にも名前が無ければ、見出しを出さない
+  const names = Array.from({ length: columns }, (_, c) => scheduleColumnName(items, c));
+  const named = names.some(Boolean);
+  const minWidth = `calc(${HOURS_WIDTH_REM}rem + ${columns * COLUMN_MIN_WIDTH}px)`;
   const start = Math.floor(Math.min(...items.map((i) => i.startMinute)) / 60) * 60;
   const end = Math.ceil(Math.max(...items.map((i) => i.startMinute + i.durationMinutes)) / 60) * 60;
   const hours: number[] = [];
@@ -102,10 +107,17 @@ function ScheduleBoard(props: {
   return (
     <>
       <div className="schedule-board">
-        <div
-          className="schedule-timeline"
-          style={{ minWidth: `calc(${HOURS_WIDTH_REM}rem + ${columns * COLUMN_MIN_WIDTH}px)` }}
-        >
+        {named && (
+          <div className="schedule-board-heads" style={{ minWidth }}>
+            {names.map((name, c) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: 列の番号そのもの
+              <span key={c} className="schedule-board-head">
+                {name}
+              </span>
+            ))}
+          </div>
+        )}
+        <div className="schedule-timeline" style={{ minWidth }}>
           <div className="schedule-hours" aria-hidden="true">
             {hours.map((m) => (
               <span key={m} className="schedule-hour" style={{ top: (m - start) * pxPerMinute }}>

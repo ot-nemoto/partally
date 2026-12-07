@@ -73,7 +73,7 @@ export function GameView(props: {
           {game.description && <p className="quiz-text">{game.description}</p>}
         </section>
       )}
-      {game.format === "quiz" ? (
+      {game.format === "quiz" || game.format === "majority" ? (
         <>
           <div className={game.choices.some((ch) => ch.imageUrl) ? "quiz-choices with-images" : "quiz-choices"}>
             {game.choices.map((ch) => {

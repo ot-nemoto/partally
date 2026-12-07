@@ -225,6 +225,7 @@ export function createContext(deps: AppDeps) {
   const toPrizeDto = (prize: PrizeRecord): PrizeDto => ({
     prizeId: prize.prizeId,
     name: prize.name,
+    description: prize.description,
     quantity: prize.quantity,
     positions: prize.positions,
     imageId: prize.imageId,

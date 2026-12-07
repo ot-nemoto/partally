@@ -63,6 +63,8 @@ export interface FavoriteRecord {
 export interface PrizeRecord {
   prizeId: string;
   name: string;
+  /** 説明。無ければ持たない */
+  description?: string;
   quantity: number;
   /** 渡す順位（小さい順） */
   positions: number[];
@@ -84,6 +86,8 @@ export interface ScheduleItemRecord {
   hidden?: boolean;
   /** 項目の色。無ければ標準（テーマの色） */
   color?: ScheduleColor;
+  /** 置いた列の名前（列ごとに付け、同じ列の項目はそろえる）。無ければ名前なし */
+  columnName?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -92,12 +96,18 @@ export interface ScheduleItemRecord {
 export type ScheduleItemChanges = Pick<
   ScheduleItemRecord,
   "title" | "detail" | "startMinute" | "durationMinutes" | "column" | "hidden"
-> & { color?: ScheduleColor | "" };
+> & {
+  color?: ScheduleColor | "";
+  /** 省いたら今のまま、"" なら消す */
+  columnName?: string;
+};
 
 export interface ScheduleLayoutChange {
   itemId: string;
   column?: number;
   hidden?: boolean;
+  /** 列の名前。"" なら消す */
+  columnName?: string;
 }
 
 export interface GameSlot {
@@ -133,7 +143,7 @@ export interface GameRecord {
   status: GameStatus;
   /** 結果入力形式の枠（クイズ形式では空） */
   slots: GameSlot[];
-  /** クイズ形式の選択肢（ほかの形式では空） */
+  /** クイズ・ドボン・多数決の選択肢（ほかの形式では空） */
   choices: GameChoice[];
   /** 数値予想・投票の点数の範囲（ほかの形式では空。from の小さい順） */
   ranks: GameRank[];
@@ -141,6 +151,9 @@ export interface GameRecord {
   correctNumber?: number;
   /** 投票で、投票した人に入る点数（ほかの形式では 0） */
   voterPoints: number;
+  /** 多数決で、多数派・少数派を選んだ人に入る点数（ほかの形式では 0） */
+  majorityPoints: number;
+  minorityPoints: number;
   /** 合言葉（ほかの形式では無い） */
   keyword?: string;
   /** 抽選で、確定したときに決めた順番（userId の並び）。確定を取り消すと消える */
@@ -177,7 +190,17 @@ export interface OpenState {
 /** ゲームを直すときに変える項目（形式・状態・時刻は変えない） */
 export type GameChanges = Pick<
   GameRecord,
-  "name" | "description" | "imageId" | "slots" | "choices" | "ranks" | "correctNumber" | "voterPoints" | "keyword"
+  | "name"
+  | "description"
+  | "imageId"
+  | "slots"
+  | "choices"
+  | "ranks"
+  | "correctNumber"
+  | "voterPoints"
+  | "majorityPoints"
+  | "minorityPoints"
+  | "keyword"
 >;
 
 /** クイズ・数値予想・投票・合言葉のゲームへの答え。1 人 1 ゲームにつき 1 件で、答え直すと上書きする */
@@ -465,7 +488,7 @@ export interface Repository {
    */
   updatePrize(
     prizeId: string,
-    changes: Pick<PrizeRecord, "name" | "quantity" | "positions" | "imageId">,
+    changes: Pick<PrizeRecord, "name" | "description" | "quantity" | "positions" | "imageId">,
     updatedAt: string,
   ): Promise<PrizeRecord>;
   /** @throws NotFoundError */

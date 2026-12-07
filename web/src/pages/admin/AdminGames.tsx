@@ -49,7 +49,7 @@ const roundIdOf = (r: RoundDto) => r.roundId;
 const RELOAD_AGAIN_MS = 2_000;
 
 /**
- * ゲーム。形式はクイズ・ドボン・数値予想・投票・合言葉・抽選・結果入力（アイコンと説明は games/formats.ts）。
+ * ゲーム。形式はクイズ・ドボン・多数決・数値予想・投票・合言葉・抽選・結果入力（アイコンと説明は games/formats.ts）。
  * 下書き →（開始）→ 開催中（参加者に知らせる。同時に 1 つだけ）→（終了）→ 終了（その時刻でポイントが入る）と進める
  */
 export function AdminGames() {
@@ -230,8 +230,8 @@ export function AdminGames() {
       </PageTitle>
       <p className="muted small">
         {t(
-          "形式は「クイズ」「ドボン」「数値予想」「投票」「合言葉」「抽選」「結果入力」から選べます（それぞれの説明は「ゲームを作る」に出ます）。「開始」と参加者の画面にお知らせが出ます（開催中にできるのは 1 問か 1 ラウンドのどちらか 1 つだけ）。「終了」でポイントが入ります。",
-          "Choose a format: Quiz, Bust, Number guess, Vote, Keyword, Lottery or Result entry (each is explained in “New game”). “Start” shows a notice on participants’ screens (only one game or one round can be live at a time). “End” awards the points.",
+          "形式は「クイズ」「ドボン」「多数決」「数値予想」「投票」「合言葉」「抽選」「結果入力」から選べます（それぞれの説明は「ゲームを作る」に出ます）。「開始」と参加者の画面にお知らせが出ます（開催中にできるのは 1 問か 1 ラウンドのどちらか 1 つだけ）。「終了」でポイントが入ります。",
+          "Choose a format: Quiz, Bust, Majority, Number guess, Vote, Keyword, Lottery or Result entry (each is explained in “New game”). “Start” shows a notice on participants’ screens (only one game or one round can be live at a time). “End” awards the points.",
         )}
       </p>
       {error && <p className="error">{error}</p>}
@@ -342,14 +342,24 @@ export function AdminGames() {
                       {ch.imageUrl && <img className="game-choice-thumb" src={ch.imageUrl} alt="" loading="lazy" />}
                       {ch.text}
                     </span>
-                    <span className="muted small">
-                      {g.format === "dobon" && ch.points === 0
-                        ? t("外れ", "Miss")
-                        : t(`${ch.points} 点`, pts(ch.points))}
-                    </span>
+                    {g.format !== "majority" && (
+                      <span className="muted small">
+                        {g.format === "dobon" && ch.points === 0
+                          ? t("外れ", "Miss")
+                          : t(`${ch.points} 点`, pts(ch.points))}
+                      </span>
+                    )}
                     <span className="num">{t(`${ch.answerCount} 人`, people(ch.answerCount))}</span>
                   </li>
                 ))}
+                {g.format === "majority" && (
+                  <li className="small game-number-correct">
+                    {t(
+                      `多数派に ${g.majorityPoints} 点・少数派に ${g.minorityPoints} 点`,
+                      `Majority ${pts(g.majorityPoints)} · minority ${pts(g.minorityPoints)}`,
+                    )}
+                  </li>
+                )}
               </ul>
             ) : hasGameRanks(g) ? (
               <>
@@ -521,6 +531,11 @@ function confirmNote(g: GameDto): string {
       return tr(
         `終了すると答えの受付が終わり、選んだ答えの点数（${g.answerCount} 人）がポイントに入ります。`,
         `Answers close, and the points of each chosen answer (${people(g.answerCount)}) are awarded.`,
+      );
+    case "majority":
+      return tr(
+        `終了すると答えの受付が終わり、票の最も多い選択肢を選んだ人に ${g.majorityPoints} 点、最も少ない選択肢を選んだ人に ${g.minorityPoints} 点がポイントに入ります（回答 ${g.answerCount} 人）。`,
+        `Answers close. Those who picked the most-voted answer get ${pts(g.majorityPoints)}, and those who picked the least-voted one get ${pts(g.minorityPoints)} (${people(g.answerCount)}).`,
       );
     case "dobon":
       return tr(

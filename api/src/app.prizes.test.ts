@@ -98,6 +98,34 @@ describe("API", () => {
       ).toBe(404);
     });
 
+    it("説明は任意で、前後の空白を除いて保存し、空にすると消える。参加者にも返す", async () => {
+      const admin = await t.adminClient();
+      const created = await admin("POST", "/api/admin/prizes", {
+        name: "テレビ",
+        description: "  55 型\n配送します ",
+        quantity: 1,
+        positions: [1],
+      });
+      expect(created.status).toBe(201);
+      expect(created.body.prize.description).toBe("55 型\n配送します");
+      const prizeId = created.body.prize.prizeId as string;
+
+      await admin("PUT", "/api/admin/settings", { ...DEFAULT_SETTINGS, prizesVisible: true });
+      const request = await participant();
+      expect((await request("GET", "/api/prizes")).body.prizes[0].description).toBe("55 型\n配送します");
+
+      const cleared = await admin("PUT", `/api/admin/prizes/${prizeId}`, {
+        name: "テレビ",
+        description: " ",
+        quantity: 1,
+        positions: [1],
+      });
+      expect(cleared.status).toBe(200);
+      expect(cleared.body.prize).not.toHaveProperty("description");
+      const plain = await admin("POST", "/api/admin/prizes", { name: "お菓子", quantity: 1, positions: [] });
+      expect(plain.body.prize).not.toHaveProperty("description");
+    });
+
     it("数量を超える割り当て・重複した順位・アップロードしていない画像・他の景品の画像は 400", async () => {
       const admin = await t.adminClient();
       const post = (body: unknown) => admin("POST", "/api/admin/prizes", body);
@@ -106,6 +134,7 @@ describe("API", () => {
       expect((await post({ name: "A", quantity: 0, positions: [] })).status).toBe(400);
       expect((await post({ name: "A", quantity: 1, positions: [0] })).status).toBe(400);
       expect((await post({ name: "", quantity: 1, positions: [] })).status).toBe(400);
+      expect((await post({ name: "A", description: "あ".repeat(201), quantity: 1, positions: [] })).status).toBe(400);
       // 画像が受け口に無いときは、ほかの入力の誤りと分けて image_not_uploaded を返す（画面がアップロードし直すため）
       expect(await post({ name: "A", quantity: 1, positions: [], imageId: "NOTUPLOADED" })).toMatchObject({
         status: 400,

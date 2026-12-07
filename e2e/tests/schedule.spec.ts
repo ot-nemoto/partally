@@ -50,6 +50,7 @@ type Item = {
   column: number;
   hidden: boolean;
   color?: string;
+  columnName?: string;
 };
 
 /** 消す項目として覚えた、実行ごとに変わるタイトル */
@@ -360,6 +361,66 @@ test.describe("管理画面のタイムライン", () => {
     await expect(block(a.page, showing)).toBeVisible();
     await expect(block(a.page, hiding)).toHaveCount(0);
     await expect(badge(block(a.page, showing))).toHaveText("いま");
+  });
+
+  test("P1 列の名前を付けると、管理画面の列の上と参加者のスケジュールの見出しに出て、空にすると消える", async ({
+    browser,
+  }) => {
+    const itemTitle = title("E2E 名前の列");
+    const item = await createItem({ title: itemTitle, startMinute: 3 * 60 });
+    const name = unique("E2E 会場").slice(0, 20);
+    await updateSettings(admin, { scheduleVisible: true });
+
+    // 管理画面で、項目を編集して保存した直後に（保存した項目を画面が少しの間覚えている間に）、
+    // 列の上の「列 N」を押して名前を付ける
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/schedule");
+    const dialog = adm.locator("dialog[open]");
+    await adminBlock(adm, itemTitle).click();
+    await dialog.getByRole("button", { name: "保存" }).click();
+    await expect(dialog).toHaveCount(0);
+    await adm.getByRole("button", { name: `列 ${item.column + 1}（押すと列の名前を変える）`, exact: true }).click();
+    await dialog.getByLabel("名前（任意）").fill(name);
+    await dialog.getByRole("button", { name: "保存" }).click();
+    await expect(dialog).toHaveCount(0);
+    const head = adm.getByRole("button", { name: `${name}（押すと列の名前を変える）`, exact: true });
+    await expect(head).toHaveText(name);
+    // 読み直しても（保存した項目の古い内容に戻らず）名前のまま
+    await adm.waitForTimeout(1_500);
+    await expect(head).toHaveText(name);
+    // 見せるか・削除のボタンも、列の名前で呼ぶ
+    await expect(adm.getByRole("button", { name: `${name} を参加者に見せる`, exact: true })).toBeVisible();
+    await expect.poll(async () => (await mustGetItem(itemTitle)).columnName).toBe(name);
+
+    // 同じ列に足した項目は、列の名前に合わせる
+    const added = title("E2E 名前の列に足す");
+    await admin.post("/admin/schedule", {
+      title: added,
+      detail: "",
+      startMinute: 4 * 60,
+      durationMinutes: 30,
+      column: (await mustGetItem(itemTitle)).column,
+    });
+    await expect.poll(async () => (await mustGetItem(added)).columnName).toBe(name);
+
+    // 参加者のスケジュールでは、時間軸の上に列の名前が出る
+    const a = await participant(browser, admin, "列の名前 見る");
+    await a.page.goto("/standings");
+    await expect(block(a.page, itemTitle)).toBeVisible();
+    await expect(a.page.locator(".schedule-board-head", { hasText: name })).toBeVisible();
+
+    // 名前を空にすると「列 N」に戻り、参加者の見出しからも消える
+    await head.click();
+    await dialog.getByLabel("名前（任意）").fill("");
+    await dialog.getByRole("button", { name: "保存" }).click();
+    const column = (await mustGetItem(itemTitle)).column;
+    await expect(
+      adm.getByRole("button", { name: `列 ${column + 1}（押すと列の名前を変える）`, exact: true }),
+    ).toHaveText(`列 ${column + 1}`);
+    await expect.poll(async () => (await mustGetItem(itemTitle)).columnName).toBeUndefined();
+    await a.page.reload();
+    await expect(block(a.page, itemTitle)).toBeVisible();
+    await expect(a.page.locator(".schedule-board-head", { hasText: name })).toHaveCount(0);
   });
 
   test("P2 プレビューで時刻を選ぶと、その時刻の「いま」が出て（「つぎ」は出ない）、見せない列の件数が出る", async ({

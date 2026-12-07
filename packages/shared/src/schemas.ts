@@ -161,6 +161,8 @@ export const updateSettingsRequestSchema = z.object({
 export type UpdateSettingsRequest = z.infer<typeof updateSettingsRequestSchema>;
 
 export const PRIZE_NAME_MAX_LENGTH = 50;
+/** 景品の説明（任意）の長さ */
+export const PRIZE_DESCRIPTION_MAX_LENGTH = 200;
 export const PRIZE_QUANTITY_MAX = 100;
 /** 割り当てられる順位の上限（参加者は 80 名程度の想定） */
 export const PRIZE_POSITION_MAX = 1000;
@@ -176,6 +178,12 @@ export const GAME_CHOICE_IMAGE_MAX_EDGE = 600;
 export const prizeRequestSchema = z
   .object({
     name: normalized(PRIZE_NAME_MAX_LENGTH),
+    /** 説明。書いたとおり（前後の空白だけ除く）。省くか空なら説明なし */
+    description: z
+      .string()
+      .transform((s) => s.trim())
+      .pipe(z.string().max(PRIZE_DESCRIPTION_MAX_LENGTH))
+      .optional(),
     quantity: z.number().int().min(1).max(PRIZE_QUANTITY_MAX),
     positions: z.array(z.number().int().min(1).max(PRIZE_POSITION_MAX)).max(PRIZE_QUANTITY_MAX),
     /** 画像のアップロード URL を発行したときの ID。省くと画像なし */
@@ -198,6 +206,13 @@ export const SCHEDULE_DETAIL_MAX_LENGTH = 500;
 export const DAY_MINUTES = 24 * 60;
 /** スケジュールの列の数の上限 */
 export const SCHEDULE_COLUMNS_MAX = 50;
+/** スケジュールの列の名前の長さ */
+export const SCHEDULE_COLUMN_NAME_MAX_LENGTH = 20;
+/** 列の名前。名前・二つ名と同じくそろえ（normalizeText）、"" は名前なし */
+const scheduleColumnNameSchema = z
+  .string()
+  .transform(normalizeText)
+  .pipe(z.string().max(SCHEDULE_COLUMN_NAME_MAX_LENGTH));
 /** 所要時間の最小（タイムラインの刻みと同じ 5 分） */
 export const SCHEDULE_MIN_DURATION = 5;
 /**
@@ -244,6 +259,11 @@ export const scheduleItemRequestSchema = z
     hidden: z.boolean().optional(),
     /** 項目の色。省くと、作るときは標準、直すときは今のまま。"" は標準に戻す */
     color: z.union([z.literal(""), z.enum(SCHEDULE_COLORS)]).optional(),
+    /**
+     * 置いた列の名前。省くと、作るときは名前なし、直すときは今のまま。"" は名前なし。
+     * 置いた列にほかの項目があれば、サーバがその列に合わせる（列ごとにそろえる）
+     */
+    columnName: scheduleColumnNameSchema.optional(),
   })
   .refine((v) => v.startMinute + v.durationMinutes <= DAY_MINUTES, {
     message: "終わりの時刻が 24:00 を越えています",
@@ -252,8 +272,13 @@ export const scheduleItemRequestSchema = z
 
 export type ScheduleItemRequest = z.infer<typeof scheduleItemRequestSchema>;
 
-/** スケジュールの列を参加者に見せるか（列の項目をまとめて切り替える） */
-export const scheduleColumnRequestSchema = z.object({ hidden: z.boolean() });
+/**
+ * スケジュールの列を参加者に見せるか（hidden）と、列の名前（name。"" は名前なし）。列の項目をまとめて切り替える。
+ * 省いたものは今のまま（どちらか 1 つは要る）
+ */
+export const scheduleColumnRequestSchema = z
+  .object({ hidden: z.boolean().optional(), name: scheduleColumnNameSchema.optional() })
+  .refine((v) => v.hidden !== undefined || v.name !== undefined, { message: "変えるものがありません" });
 
 export type ScheduleColumnRequest = z.infer<typeof scheduleColumnRequestSchema>;
 
@@ -290,9 +315,10 @@ export const GAME_RANK_MAX = 1000;
  * vote: 参加者が参加者全員から 1 人に投票し、得票の順位で選ばれた人に点数が入る /
  * keyword: 参加者が合言葉を入れ、正解した順（先着順）の順位で点数が入る /
  * lottery: 参加者が「参加する」を押し、確定したときに無作為に決めた順番で点数が入る /
- * dobon: 参加者が選択肢をいくつでも選び、外れ（0 点の選択肢）を 1 つも選んでいなければ選んだ点数の合計、1 つでも選べば 0 点（ドボン）
+ * dobon: 参加者が選択肢をいくつでも選び、外れ（0 点の選択肢）を 1 つも選んでいなければ選んだ点数の合計、1 つでも選べば 0 点（ドボン） /
+ * majority: 参加者が選択肢から 1 つ選び、票の最も多い選択肢を選んだ人に多数派の点数、最も少ない選択肢を選んだ人に少数派の点数が入る（多数決）
  */
-export const GAME_FORMATS = ["quiz", "result", "number", "vote", "keyword", "lottery", "dobon"] as const;
+export const GAME_FORMATS = ["quiz", "result", "number", "vote", "keyword", "lottery", "dobon", "majority"] as const;
 
 /** 形式の名前（管理画面に出す） */
 export const GAME_FORMAT_LABEL: Record<(typeof GAME_FORMATS)[number], string> = {
@@ -303,6 +329,7 @@ export const GAME_FORMAT_LABEL: Record<(typeof GAME_FORMATS)[number], string> = 
   keyword: "合言葉",
   lottery: "抽選",
   dobon: "ドボン",
+  majority: "多数決",
 };
 /** 形式の名前を言語に合わせて選ぶ */
 export function gameFormatLabel(format: (typeof GAME_FORMATS)[number], lang: "ja" | "en"): string {
@@ -318,6 +345,7 @@ export const GAME_FORMAT_LABEL_EN: Record<(typeof GAME_FORMATS)[number], string>
   keyword: "Keyword",
   lottery: "Lottery",
   dobon: "Bust",
+  majority: "Majority",
 };
 
 /** 合言葉の長さの上限 */
@@ -340,6 +368,7 @@ const oneLine = (max: number) =>
  * ゲーム。形式は作るときに決め、後から変えない（更新で違う形式を送ると 400）。
  * - quiz: 選択肢（0〜10 個。開始するには 2 個以上）ごとに点数を決める。slots は送らない
  * - dobon: quiz と同じ形の選択肢を決める（点数が 0 の選択肢が外れ）。slots は送らない
+ * - majority: quiz と同じ形の選択肢（点数は使わないので 0 を送る）と、多数派・少数派の点数を決める。slots は送らない
  * - result: 枠（0〜20 個。名前だけで作り、枠は後から足せる）ごとに点数と人を決める。1 人は 1 つの枠にだけ入る。choices は送らない
  * - number: 点数の範囲（順位の始まりと終わり・点数。0〜20 個、重ねない）と、正解の数（確定までに入れる）を決める。choices・slots は送らない
  * - vote: 得票の順位の範囲ごとの点数（number と同じ形）と、投票した人の点数を決める。choices・slots は送らない
@@ -397,6 +426,10 @@ export const gameRequestSchema = z
     correctNumber: gameNumber.optional(),
     /** 投票で、投票した人に入る点数。省くと 0（入らない） */
     voterPoints: points.optional(),
+    /** 多数決で、票の最も多い選択肢を選んだ人に入る点数。省くと 0（入らない） */
+    majorityPoints: points.optional(),
+    /** 多数決で、票の最も少ない選択肢を選んだ人に入る点数。省くと 0（入らない） */
+    minorityPoints: points.optional(),
     /** 合言葉（参加者には見せない）。合言葉の形式だけ。省くとまだ決めていない（開始できない） */
     keyword: keywordText.optional(),
     /**
@@ -406,7 +439,7 @@ export const gameRequestSchema = z
     baseUpdatedAt: z.string().max(40).optional(),
   })
   .refine((v) => hasGameChoices(v) || !v.choices?.length, {
-    message: "選択肢を付けられるのはクイズ・ドボンだけです",
+    message: "選択肢を付けられるのはクイズ・ドボン・多数決だけです",
     path: ["choices"],
   })
   .refine((v) => v.format === "result" || !v.slots?.length, {
@@ -433,6 +466,10 @@ export const gameRequestSchema = z
   .refine((v) => v.format === "vote" || !v.voterPoints, {
     message: "投票した人の点数を付けられるのは投票だけです",
     path: ["voterPoints"],
+  })
+  .refine((v) => v.format === "majority" || (!v.majorityPoints && !v.minorityPoints), {
+    message: "多数派・少数派の点数を付けられるのは多数決だけです",
+    path: ["majorityPoints"],
   })
   .refine((v) => (v.ranks ?? []).every((r) => r.from <= r.to), {
     message: "点数の範囲は、始まりの順位を終わりの順位以下にしてください",

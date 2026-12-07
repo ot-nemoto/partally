@@ -4,6 +4,8 @@ import {
   formatRankRange,
   type GameAnswersResponse,
   type GameDto,
+  majoritySideLabel,
+  majoritySides,
   normalizeKeyword,
   ordinal,
   rankNumberAnswers,
@@ -57,10 +59,15 @@ export function GameAnswersDialog(props: { game: GameDto; onClose: () => void })
         {data?.game.format === "keyword" && counted && <KeywordAnswers game={data.game} answers={counted} />}
         {data?.game.format === "lottery" && counted && <LotteryAnswers game={data.game} answers={counted} />}
         {data?.game.format === "dobon" && counted && <DobonAnswers game={data.game} answers={counted} />}
-        {data?.game.choices.map((ch) => {
+        {data?.game.choices.map((ch, i, all) => {
           const names = (counted ?? []).filter((a) => a.choiceId === ch.choiceId || a.choiceIds?.includes(ch.choiceId));
           // ドボンの 0 点の選択肢は外れ
           const miss = data.game.format === "dobon" && ch.points === 0;
+          // 多数決は、数えた答えの票で多数派・少数派を決める（点数は選択肢ではなく多数派・少数派に付く）
+          const side =
+            data.game.format === "majority"
+              ? majoritySides(all.map((c) => (counted ?? []).filter((a) => a.choiceId === c.choiceId).length))[i]
+              : undefined;
           return (
             <section key={ch.choiceId} className="quiz-result">
               <h3 className="game-choice-label">
@@ -68,9 +75,16 @@ export function GameAnswersDialog(props: { game: GameDto; onClose: () => void })
                 {ch.text}
                 <span className="muted small">
                   {" "}
-                  {miss
-                    ? t(`外れ・${names.length} 人`, `Miss · ${people(names.length)}`)
-                    : t(`${ch.points} 点・${names.length} 人`, `${pts(ch.points)} · ${people(names.length)}`)}
+                  {data.game.format === "majority"
+                    ? side
+                      ? t(
+                          `${majoritySideLabel(side, "ja")}・${side === "majority" ? data.game.majorityPoints : data.game.minorityPoints} 点・${names.length} 人`,
+                          `${majoritySideLabel(side, "en")} · ${pts(side === "majority" ? data.game.majorityPoints : data.game.minorityPoints)} · ${people(names.length)}`,
+                        )
+                      : t(`0 点・${names.length} 人`, `${pts(0)} · ${people(names.length)}`)
+                    : miss
+                      ? t(`外れ・${names.length} 人`, `Miss · ${people(names.length)}`)
+                      : t(`${ch.points} 点・${names.length} 人`, `${pts(ch.points)} · ${people(names.length)}`)}
                 </span>
               </h3>
               {names.length > 0 ? (

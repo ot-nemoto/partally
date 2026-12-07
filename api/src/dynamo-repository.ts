@@ -730,7 +730,7 @@ export class DynamoRepository implements Repository {
 
   async updatePrize(
     prizeId: string,
-    changes: Pick<PrizeRecord, "name" | "quantity" | "positions" | "imageId">,
+    changes: Pick<PrizeRecord, "name" | "description" | "quantity" | "positions" | "imageId">,
     updatedAt: string,
   ) {
     const set = ["#name = :name", "quantity = :quantity", "positions = :positions", "updatedAt = :updatedAt"];
@@ -740,16 +740,21 @@ export class DynamoRepository implements Repository {
       ":positions": changes.positions,
       ":updatedAt": updatedAt,
     };
+    const remove: string[] = [];
     if (changes.imageId !== undefined) {
       set.push("imageId = :imageId");
       values[":imageId"] = changes.imageId;
-    }
+    } else remove.push("imageId");
+    if (changes.description !== undefined) {
+      set.push("description = :description");
+      values[":description"] = changes.description;
+    } else remove.push("description");
     try {
       const { Attributes } = await this.client.send(
         new UpdateCommand({
           TableName: this.tableName,
           Key: keys.prize(prizeId),
-          UpdateExpression: `SET ${set.join(", ")}${changes.imageId === undefined ? " REMOVE imageId" : ""}`,
+          UpdateExpression: `SET ${set.join(", ")}${remove.length > 0 ? ` REMOVE ${remove.join(", ")}` : ""}`,
           ConditionExpression: "attribute_exists(PK)",
           ExpressionAttributeNames: { "#name": "name" },
           ExpressionAttributeValues: values,
@@ -804,13 +809,20 @@ export class DynamoRepository implements Repository {
     // 色は、省いたら今のまま、"" なら消す（標準に戻す）
     const setColor = changes.color !== undefined && changes.color !== "";
     const color = setColor ? ", #color = :color" : "";
-    const removeColor = changes.color === "" ? " REMOVE #color" : "";
+    // 列の名前も、省いたら今のまま、"" なら消す
+    const setColumnName = changes.columnName !== undefined && changes.columnName !== "";
+    const columnName = setColumnName ? ", #columnName = :columnName" : "";
+    const removes = [
+      ...(changes.color === "" ? ["#color"] : []),
+      ...(changes.columnName === "" ? ["#columnName"] : []),
+    ];
+    const remove = removes.length > 0 ? ` REMOVE ${removes.join(", ")}` : "";
     try {
       const { Attributes } = await this.client.send(
         new UpdateCommand({
           TableName: this.tableName,
           Key: keys.scheduleItem(itemId),
-          UpdateExpression: `SET #title = :title, #detail = :detail, startMinute = :start, durationMinutes = :duration, updatedAt = :updatedAt${column}${hidden}${color}${removeColor}`,
+          UpdateExpression: `SET #title = :title, #detail = :detail, startMinute = :start, durationMinutes = :duration, updatedAt = :updatedAt${column}${hidden}${color}${columnName}${remove}`,
           ConditionExpression: "attribute_exists(PK)",
           ExpressionAttributeNames: {
             "#title": "title",
@@ -818,6 +830,7 @@ export class DynamoRepository implements Repository {
             ...(changes.column === undefined ? {} : { "#column": "column" }),
             ...(changes.hidden === undefined ? {} : { "#hidden": "hidden" }),
             ...(changes.color === undefined ? {} : { "#color": "color" }),
+            ...(changes.columnName === undefined ? {} : { "#columnName": "columnName" }),
           },
           ExpressionAttributeValues: {
             ":title": changes.title,
@@ -828,6 +841,7 @@ export class DynamoRepository implements Repository {
             ...(changes.column === undefined ? {} : { ":column": changes.column }),
             ...(changes.hidden === undefined ? {} : { ":hidden": changes.hidden }),
             ...(setColor ? { ":color": changes.color } : {}),
+            ...(setColumnName ? { ":columnName": changes.columnName } : {}),
           },
           ReturnValues: "ALL_NEW",
         }),
@@ -840,30 +854,40 @@ export class DynamoRepository implements Repository {
   }
 
   async setScheduleLayout(changes: ScheduleLayoutChange[]) {
-    // 列・見せるかだけを変える。並行して少しずつ送る（項目は多くても数十）。消された項目は飛ばす
+    // 列・見せるか・列の名前だけを変える。並行して少しずつ送る（項目は多くても数十）。消された項目は飛ばす
     for (let i = 0; i < changes.length; i += 10) {
       await Promise.all(
-        changes.slice(i, i + 10).map(async ({ itemId, column, hidden }) => {
+        changes.slice(i, i + 10).map(async ({ itemId, column, hidden, columnName }) => {
+          const setName = columnName !== undefined && columnName !== "";
           const sets = [
             ...(column === undefined ? [] : ["#column = :column"]),
             ...(hidden === undefined ? [] : ["#hidden = :hidden"]),
+            ...(setName ? ["#columnName = :columnName"] : []),
           ];
-          if (sets.length === 0) return;
+          const remove = columnName === "" ? " REMOVE #columnName" : "";
+          if (sets.length === 0 && !remove) return;
           try {
             await this.client.send(
               new UpdateCommand({
                 TableName: this.tableName,
                 Key: keys.scheduleItem(itemId),
-                UpdateExpression: `SET ${sets.join(", ")}`,
+                UpdateExpression: `${sets.length > 0 ? `SET ${sets.join(", ")}` : ""}${remove}`.trim(),
                 ConditionExpression: "attribute_exists(PK)",
                 ExpressionAttributeNames: {
                   ...(column === undefined ? {} : { "#column": "column" }),
                   ...(hidden === undefined ? {} : { "#hidden": "hidden" }),
+                  ...(columnName === undefined ? {} : { "#columnName": "columnName" }),
                 },
-                ExpressionAttributeValues: {
-                  ...(column === undefined ? {} : { ":column": column }),
-                  ...(hidden === undefined ? {} : { ":hidden": hidden }),
-                },
+                // 値が 1 つも無いときは、空の ExpressionAttributeValues を送らない（DynamoDB が受け付けない）
+                ...(column === undefined && hidden === undefined && !setName
+                  ? {}
+                  : {
+                      ExpressionAttributeValues: {
+                        ...(column === undefined ? {} : { ":column": column }),
+                        ...(hidden === undefined ? {} : { ":hidden": hidden }),
+                        ...(setName ? { ":columnName": columnName } : {}),
+                      },
+                    }),
               }),
             );
           } catch (e) {
@@ -919,6 +943,8 @@ export class DynamoRepository implements Repository {
       "choices = :choices",
       "ranks = :ranks",
       "voterPoints = :voterPoints",
+      "majorityPoints = :majorityPoints",
+      "minorityPoints = :minorityPoints",
       "updatedAt = :updatedAt",
     ];
     const remove: string[] = [];
@@ -945,6 +971,8 @@ export class DynamoRepository implements Repository {
             ":updatedAt": updatedAt,
             ":ranks": changes.ranks,
             ":voterPoints": changes.voterPoints,
+            ":majorityPoints": changes.majorityPoints,
+            ":minorityPoints": changes.minorityPoints,
             ...(changes.imageId ? { ":imageId": changes.imageId } : {}),
             ...(changes.correctNumber !== undefined ? { ":correctNumber": changes.correctNumber } : {}),
             ...(changes.keyword !== undefined ? { ":keyword": changes.keyword } : {}),
@@ -1452,6 +1480,7 @@ function toPrizeRecord(item: Record<string, unknown>): PrizeRecord {
   return {
     prizeId: item.prizeId as string,
     name: item.name as string,
+    description: item.description as string | undefined,
     quantity: Number(item.quantity ?? 0),
     positions: ((item.positions ?? []) as unknown[]).map(Number),
     imageId: item.imageId as string | undefined,
@@ -1497,6 +1526,8 @@ function toGameRecord(item: Record<string, unknown>): GameRecord {
     })),
     correctNumber: item.correctNumber === undefined ? undefined : Number(item.correctNumber),
     voterPoints: Number(item.voterPoints ?? 0),
+    majorityPoints: Number(item.majorityPoints ?? 0),
+    minorityPoints: Number(item.minorityPoints ?? 0),
     keyword: item.keyword as string | undefined,
     drawOrder: item.drawOrder as string[] | undefined,
     slots: ((item.slots ?? []) as Record<string, unknown>[]).map((s) => ({
@@ -1551,6 +1582,7 @@ function toScheduleItemRecord(item: Record<string, unknown>): ScheduleItemRecord
     ...(item.column === undefined || item.column === null ? {} : { column: Number(item.column) }),
     ...(item.hidden === true ? { hidden: true } : {}),
     ...(isScheduleColor(item.color) ? { color: item.color } : {}),
+    ...(typeof item.columnName === "string" && item.columnName ? { columnName: item.columnName } : {}),
     createdAt: item.createdAt as string,
     updatedAt: item.updatedAt as string,
   };

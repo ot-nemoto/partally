@@ -80,6 +80,7 @@ export function toScheduleItemDto(item: ScheduleItemRecord, column: number): Sch
     column,
     hidden: item.hidden === true,
     ...(item.color ? { color: item.color } : {}),
+    ...(item.columnName ? { columnName: item.columnName } : {}),
   };
 }
 
@@ -123,6 +124,8 @@ export function toGameDto(
     ranks: game.ranks.map((r) => ({ ...r })),
     correctNumber: game.correctNumber,
     voterPoints: game.voterPoints,
+    majorityPoints: game.majorityPoints,
+    minorityPoints: game.minorityPoints,
     keyword: game.keyword,
     drawOrder: game.drawOrder,
     answerCount: answers.length,

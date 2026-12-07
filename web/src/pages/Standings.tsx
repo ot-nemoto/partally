@@ -137,7 +137,13 @@ function GameResultsView() {
           <dl className="game-result-rows">
             {g.correct !== undefined && (
               <>
-                <dt>{g.format === "dobon" ? t("当たり", "Hits") : t("正解", "Answer")}</dt>
+                <dt>
+                  {g.format === "dobon"
+                    ? t("当たり", "Hits")
+                    : g.format === "majority"
+                      ? t("結果", "Result")
+                      : t("正解", "Answer")}
+                </dt>
                 <dd>
                   <strong>{g.correct}</strong>
                 </dd>
@@ -196,6 +202,7 @@ function PrizesView() {
           <li key={p.prizeId} className="card prize-list-item">
             <PrizeImage prize={p} />
             <h3>{p.name}</h3>
+            {p.description && <p className="prize-description">{p.description}</p>}
             {/* 上位（1〜3 位）を含む景品は順位を金色にする */}
             <p className={`prize-positions${Math.min(...p.positions) <= 3 ? " top" : ""}`}>
               {formatPositionLabel(p.positions, lang)}
