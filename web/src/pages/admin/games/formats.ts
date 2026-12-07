@@ -1,8 +1,8 @@
 import { GAME_FORMATS, GAME_NUMBER_MAX, GAME_NUMBER_MIN, type GameFormat } from "@partally/shared";
 import type { Lang } from "../../../i18n";
 
-/** 形式を選ぶパネルの並び（参加者が答える形式を先に、結果入力を最後に。ドボンは選択肢から選ぶクイズの隣） */
-const ORDER_RANK: Partial<Record<GameFormat, number>> = { quiz: 0, dobon: 1, result: 99 };
+/** 形式を選ぶパネルの並び（参加者が答える形式を先に、結果入力を最後に。ドボン・多数決は選択肢から選ぶクイズの隣） */
+const ORDER_RANK: Partial<Record<GameFormat, number>> = { quiz: 0, dobon: 1, majority: 2, result: 99 };
 export const FORMAT_ORDER: GameFormat[] = [...GAME_FORMATS].sort(
   (a, b) => (ORDER_RANK[a] ?? 50) - (ORDER_RANK[b] ?? 50) || GAME_FORMATS.indexOf(a) - GAME_FORMATS.indexOf(b),
 );
@@ -11,6 +11,7 @@ export const FORMAT_ORDER: GameFormat[] = [...GAME_FORMATS].sort(
 export const FORMAT_ICON: Record<GameFormat, string> = {
   quiz: "❓",
   dobon: "💣",
+  majority: "⚖️",
   number: "🔢",
   vote: "🗳️",
   keyword: "🔑",
@@ -52,6 +53,16 @@ const FORMAT_TEXT: Record<GameFormat, FormatText> = {
     description: "例: この中から、今月誕生日の人を全員選んでください",
     imageLabel: "問題の画像（任意）",
     note: "点数を 0 にした選択肢が外れです。当たりの選択肢には、それぞれ点数を決めます（当たりを多く選ぶほど点数が増えます）。参加者には点数と、どれが外れかは見せません。",
+  },
+  majority: {
+    summary: "多数派・少数派を当てる",
+    about:
+      "参加者が選択肢から 1 つ選び、終了したときに票の最も多い選択肢を選んだ人に多数派の点数、最も少ない選択肢を選んだ人に少数派の点数が入ります",
+    name: "例: 犬派？猫派？",
+    descriptionLabel: "問題文",
+    description: "例: 多いと思う方を選んでください",
+    imageLabel: "問題の画像（任意）",
+    note: "同じ票数の選択肢は、どれも多数派（少数派）になります。誰も選ばなかった選択肢も数えるので、0 票の選択肢があれば少数派には誰にも点が入りません。すべての選択肢が同じ票数なら引き分けで、誰にも点が入りません。点数と途中の票数は参加者には見せません。",
   },
   number: {
     summary: "数を予想する",
@@ -119,6 +130,16 @@ const FORMAT_TEXT_EN: Record<GameFormat, FormatText> = {
     description: "e.g. Pick everyone whose birthday is this month",
     imageLabel: "Question image (optional)",
     note: "Answers with 0 points are misses. Set points for each hit (the more hits picked, the more points). Participants don’t see the points or which answers are misses.",
+  },
+  majority: {
+    summary: "Side with the majority or minority",
+    about:
+      "Participants pick one answer. When it ends, people who picked the answer with the most votes get the majority points, and people who picked the one with the fewest get the minority points",
+    name: "e.g. Dogs or cats?",
+    descriptionLabel: "Question",
+    description: "e.g. Pick the one you think most people will pick",
+    imageLabel: "Question image (optional)",
+    note: "Answers with the same number of votes are all majority (or minority). Answers nobody picked count too, so if one has 0 votes, nobody gets the minority points. If every answer has the same number of votes, it’s a tie and nobody gets points. Participants don’t see the points or the votes so far.",
   },
   number: {
     summary: "Guess a number",

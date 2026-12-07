@@ -128,6 +128,9 @@ export function GameFormDialog(props: {
   );
   const [correctNumber, setCorrectNumber] = useState(game?.correctNumber ?? Number.NaN);
   const [voterPoints, setVoterPoints] = useState(game?.voterPoints ?? 0);
+  // 多数決は、多数派 10 点・少数派 0 点で始める
+  const [majorityPoints, setMajorityPoints] = useState(game?.majorityPoints ?? 10);
+  const [minorityPoints, setMinorityPoints] = useState(game?.minorityPoints ?? 0);
   const [keyword, setKeyword] = useState(game?.keyword ?? "");
   const [image, setImage] = useState<ImageDraft>({ imageId: game?.imageId, url: game?.imageUrl });
   // 新しく選んだ画像の表示用 URL は、閉じるときにまとめて解放する
@@ -144,9 +147,11 @@ export function GameFormDialog(props: {
   );
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
-  /** 選択肢から選ぶ形式（クイズ・ドボン）。選択肢の欄を出す */
+  /** 選択肢から選ぶ形式（クイズ・ドボン・多数決）。選択肢の欄を出す */
   const quiz = hasGameChoices({ format });
   const dobonGame = format === "dobon";
+  /** 多数決は選択肢に点数を持たせず、多数派・少数派の点数を決める */
+  const majorityGame = format === "majority";
   const numberGame = format === "number";
   const voteGame = format === "vote";
   const keywordGame = format === "keyword";
@@ -205,7 +210,8 @@ export function GameFormDialog(props: {
             choices.map(async (ch) => ({
               choiceId: ch.id,
               text: ch.name,
-              points: ch.points,
+              // 多数決の選択肢は点数を使わない
+              points: majorityGame ? 0 : ch.points,
               imageId: await imageIdOf(ch.image),
             })),
           )
@@ -213,6 +219,8 @@ export function GameFormDialog(props: {
       ranks: ranked ? ranks.map(({ from, to, points }) => ({ from, to, points })) : [],
       correctNumber: numberGame && !Number.isNaN(correctNumber) ? correctNumber : undefined,
       voterPoints: voteGame ? voterPoints : undefined,
+      majorityPoints: majorityGame ? majorityPoints : undefined,
+      minorityPoints: majorityGame ? minorityPoints : undefined,
       // 空なら、まだ決めていない（合言葉が無いと開始できない）。開始した後は外せないので、空白だけでもそのまま送り、
       // 「外せません」ではなく「文字を入れてください」で断られるようにする
       keyword: keywordGame && (keywordRequired || keyword.trim() !== "") ? keyword : undefined,
@@ -239,7 +247,11 @@ export function GameFormDialog(props: {
     }
   }
 
-  const incomplete = ranked ? voteGame && Number.isNaN(voterPoints) : rows.some((r) => Number.isNaN(r.points));
+  const incomplete = ranked
+    ? voteGame && Number.isNaN(voterPoints)
+    : majorityGame
+      ? Number.isNaN(majorityPoints) || Number.isNaN(minorityPoints)
+      : rows.some((r) => Number.isNaN(r.points));
   const rankError = ranked ? rankProblem(ranks, unit) : undefined;
   const title = game ? t("ゲームの編集", "Edit game") : t("ゲームを作る", "New game");
   const label = quiz ? t("選択肢", "Choice") : t("枠", "Slot");
@@ -399,9 +411,31 @@ export function GameFormDialog(props: {
             </fieldset>
           </>
         )}
+        {majorityGame && (
+          <>
+            <NumberField
+              label={t(
+                "多数派（票の最も多い選択肢）を選んだ人の点数（0 なら入らない）",
+                "Points for the majority (the answer with the most votes; 0 for none)",
+              )}
+              value={majorityPoints}
+              max={POINTS_MAX}
+              onChange={setMajorityPoints}
+            />
+            <NumberField
+              label={t(
+                "少数派（票の最も少ない選択肢）を選んだ人の点数（0 なら入らない）",
+                "Points for the minority (the answer with the fewest votes; 0 for none)",
+              )}
+              value={minorityPoints}
+              max={POINTS_MAX}
+              onChange={setMinorityPoints}
+            />
+          </>
+        )}
         {!ranked && (
           <fieldset className="game-form-slots">
-            <legend>{t(`${label}と点数`, `${label}s and points`)}</legend>
+            <legend>{majorityGame ? t(`${label}`, `${label}s`) : t(`${label}と点数`, `${label}s and points`)}</legend>
             {dobonGame && (
               <p className="muted small">
                 {t(
@@ -441,12 +475,14 @@ export function GameFormDialog(props: {
                     required
                   />
                 </label>
-                <NumberField
-                  label={t("点数", "Points")}
-                  value={r.points}
-                  max={POINTS_MAX}
-                  onChange={(points) => update(r.key, { points })}
-                />
+                {!majorityGame && (
+                  <NumberField
+                    label={t("点数", "Points")}
+                    value={r.points}
+                    max={POINTS_MAX}
+                    onChange={(points) => update(r.key, { points })}
+                  />
+                )}
                 <div className="game-form-slot-actions">
                   <button
                     type="button"
@@ -548,7 +584,9 @@ export function GameFormDialog(props: {
           <p className="error">
             {voteGame
               ? t("投票した人の点数が空欄です。", "The points for voters are empty.")
-              : t(`点数が空欄の${label}があります。`, `A ${label.toLowerCase()} has no points.`)}
+              : majorityGame
+                ? t("多数派・少数派の点数が空欄です。", "The majority or minority points are empty.")
+                : t(`点数が空欄の${label}があります。`, `A ${label.toLowerCase()} has no points.`)}
           </p>
         )}
         {rankError && <p className="error">{rankError}</p>}

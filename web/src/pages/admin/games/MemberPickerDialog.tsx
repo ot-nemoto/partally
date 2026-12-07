@@ -23,6 +23,8 @@ function gameBody(game: GameDto) {
     ranks: game.ranks.map(({ from, to, points }) => ({ from, to, points })),
     correctNumber: game.correctNumber,
     voterPoints: game.format === "vote" ? game.voterPoints : undefined,
+    majorityPoints: game.format === "majority" ? game.majorityPoints : undefined,
+    minorityPoints: game.format === "majority" ? game.minorityPoints : undefined,
     keyword: game.keyword,
   };
 }
