@@ -166,7 +166,8 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       const shown =
         game.format === "result"
           ? awards
-          : game.format === "quiz" || game.format === "dobon"
+          : // 選択肢から選ぶ形式は、誰がどれを選んだか（多数決は各側の人数も）を参加者に見せない
+            game.format === "quiz" || game.format === "dobon" || game.format === "majority"
             ? []
             : awards.filter((a) => a.points > 0 && a.slotName !== "投票");
       // 多数決の結果（多数派・少数派の選択肢。すべて同じ票数なら引き分け）

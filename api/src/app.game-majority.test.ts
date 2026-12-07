@@ -111,6 +111,8 @@ describe("API", () => {
         correct: "多数派: 犬派 / 少数派: 魚派",
         myAnswer: "犬派",
         myResult: "多数派（犬派）",
+        // 誰がどれを選んだか（各側の人数）は見せない
+        winners: [],
       });
       expect(results[0].myCorrect).toBeUndefined();
       const cResults = (await c.request("GET", "/api/game-results")).body.games;

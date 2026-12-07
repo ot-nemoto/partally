@@ -558,10 +558,15 @@ export function GameFormDialog(props: {
               </button>
             ) : (
               <p className="muted small">
-                {t(
-                  "答えがある・開催した後は、選択肢の追加・削除はできません。文言と点数は直せます（点数を直すと、終了した分も数え直します）。",
-                  "Once it has answers or has been started, choices can’t be added or deleted. You can still edit their text and points (changing points recounts ended games too).",
-                )}
+                {majorityGame
+                  ? t(
+                      "答えがある・開催した後は、選択肢の追加・削除はできません。文言と、多数派・少数派の点数は直せます（点数を直すと、終了した分も数え直します）。",
+                      "Once it has answers or has been started, choices can’t be added or deleted. You can still edit their text and the majority and minority points (changing points recounts ended games too).",
+                    )
+                  : t(
+                      "答えがある・開催した後は、選択肢の追加・削除はできません。文言と点数は直せます（点数を直すと、終了した分も数え直します）。",
+                      "Once it has answers or has been started, choices can’t be added or deleted. You can still edit their text and points (changing points recounts ended games too).",
+                    )}
               </p>
             )}
           </fieldset>

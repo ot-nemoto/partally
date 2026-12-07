@@ -49,7 +49,7 @@ const roundIdOf = (r: RoundDto) => r.roundId;
 const RELOAD_AGAIN_MS = 2_000;
 
 /**
- * ゲーム。形式はクイズ・ドボン・数値予想・投票・合言葉・抽選・結果入力（アイコンと説明は games/formats.ts）。
+ * ゲーム。形式はクイズ・ドボン・多数決・数値予想・投票・合言葉・抽選・結果入力（アイコンと説明は games/formats.ts）。
  * 下書き →（開始）→ 開催中（参加者に知らせる。同時に 1 つだけ）→（終了）→ 終了（その時刻でポイントが入る）と進める
  */
 export function AdminGames() {
@@ -230,8 +230,8 @@ export function AdminGames() {
       </PageTitle>
       <p className="muted small">
         {t(
-          "形式は「クイズ」「ドボン」「数値予想」「投票」「合言葉」「抽選」「結果入力」から選べます（それぞれの説明は「ゲームを作る」に出ます）。「開始」と参加者の画面にお知らせが出ます（開催中にできるのは 1 問か 1 ラウンドのどちらか 1 つだけ）。「終了」でポイントが入ります。",
-          "Choose a format: Quiz, Bust, Number guess, Vote, Keyword, Lottery or Result entry (each is explained in “New game”). “Start” shows a notice on participants’ screens (only one game or one round can be live at a time). “End” awards the points.",
+          "形式は「クイズ」「ドボン」「多数決」「数値予想」「投票」「合言葉」「抽選」「結果入力」から選べます（それぞれの説明は「ゲームを作る」に出ます）。「開始」と参加者の画面にお知らせが出ます（開催中にできるのは 1 問か 1 ラウンドのどちらか 1 つだけ）。「終了」でポイントが入ります。",
+          "Choose a format: Quiz, Bust, Majority, Number guess, Vote, Keyword, Lottery or Result entry (each is explained in “New game”). “Start” shows a notice on participants’ screens (only one game or one round can be live at a time). “End” awards the points.",
         )}
       </p>
       {error && <p className="error">{error}</p>}
