@@ -262,7 +262,19 @@ test("P2 不正な ZIP は何も取り込まずに理由が出て、以前の形
   const partly = buildDataArchive(
     {
       prizes: [{ name: validPrize, quantity: 1, positions: [] }],
-      games: [{ format: "quiz", name: "", description: "", choices: [], slots: [], ranks: [], voterPoints: 0 }],
+      games: [
+        {
+          format: "quiz",
+          name: "",
+          description: "",
+          choices: [],
+          slots: [],
+          ranks: [],
+          voterPoints: 0,
+          majorityPoints: 0,
+          minorityPoints: 0,
+        },
+      ],
     },
     now,
   );
@@ -309,6 +321,8 @@ test("P2 不正な ZIP は何も取り込まずに理由が出て、以前の形
               slots: [],
               ranks: [{ from: 1, to: 1, points: 10 }],
               voterPoints: 0,
+              majorityPoints: 0,
+              minorityPoints: 0,
               keyword: "ひらけごま",
             },
           ],
@@ -414,6 +428,8 @@ test("P2 ゲームの置き換えは、開催中のゲームがあると何も�
             slots: [],
             ranks: [],
             voterPoints: 0,
+            majorityPoints: 0,
+            minorityPoints: 0,
           },
         ],
       },

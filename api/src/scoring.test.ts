@@ -26,6 +26,8 @@ describe("buildRanking", () => {
     slots: [],
     ranks: [],
     voterPoints: 0,
+    majorityPoints: 0,
+    minorityPoints: 0,
     choices: [
       { choiceId: "A", text: "a", points: 10 },
       { choiceId: "B", text: "b", points: 0 },
@@ -135,6 +137,8 @@ describe("buildRanking", () => {
       choices: [],
       ranks: [],
       voterPoints: 0,
+      majorityPoints: 0,
+      minorityPoints: 0,
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-01T00:00:00.000Z",
       ...(status === "confirmed" ? { confirmedAt: "2026-01-01T02:00:00.000Z" } : {}),
