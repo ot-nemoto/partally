@@ -126,6 +126,47 @@ describe("API", () => {
       expect(plain.body.prize).not.toHaveProperty("description");
     });
 
+    it("幹事メモは任意で、前後の空白を除いて保存し、空にすると消える。幹事にだけ返し、参加者には返さない", async () => {
+      const admin = await t.adminClient();
+      const created = await admin("POST", "/api/admin/prizes", {
+        name: "テレビ",
+        adminNote: "  倉庫の棚 B\n当日 10 時に搬入 ",
+        quantity: 1,
+        positions: [1],
+      });
+      expect(created.status).toBe(201);
+      expect(created.body.prize.adminNote).toBe("倉庫の棚 B\n当日 10 時に搬入");
+      const prizeId = created.body.prize.prizeId as string;
+      expect((await admin("GET", "/api/admin/prizes")).body.prizes[0].adminNote).toBe("倉庫の棚 B\n当日 10 時に搬入");
+
+      // 参加者の景品の一覧には出さない
+      await admin("PUT", "/api/admin/settings", { ...DEFAULT_SETTINGS, prizesVisible: true });
+      const request = await participant();
+      const forParticipant = (await request("GET", "/api/prizes")).body.prizes[0];
+      expect(forParticipant.name).toBe("テレビ");
+      expect(forParticipant).not.toHaveProperty("adminNote");
+
+      // 長すぎれば 400
+      expect(
+        (
+          await admin("PUT", `/api/admin/prizes/${prizeId}`, {
+            name: "テレビ",
+            adminNote: "あ".repeat(501),
+            quantity: 1,
+            positions: [1],
+          })
+        ).status,
+      ).toBe(400);
+      const cleared = await admin("PUT", `/api/admin/prizes/${prizeId}`, {
+        name: "テレビ",
+        adminNote: " ",
+        quantity: 1,
+        positions: [1],
+      });
+      expect(cleared.status).toBe(200);
+      expect(cleared.body.prize).not.toHaveProperty("adminNote");
+    });
+
     it("数量を超える割り当て・重複した順位・アップロードしていない画像・他の景品の画像は 400", async () => {
       const admin = await t.adminClient();
       const post = (body: unknown) => admin("POST", "/api/admin/prizes", body);

@@ -153,7 +153,10 @@ describe("API", () => {
       const b = await participant("鈴木");
       await finishGame(admin, a.userId, 30);
       await finishGame(admin, b.userId, 10);
-      const first = (await admin("POST", "/api/admin/prizes", { name: "TV", quantity: 1, positions: [1] })).body.prize;
+      // 幹事メモはホームの景品にも出さない
+      const first = (
+        await admin("POST", "/api/admin/prizes", { name: "TV", adminNote: "倉庫の棚 B", quantity: 1, positions: [1] })
+      ).body.prize;
       const second = (await admin("POST", "/api/admin/prizes", { name: "お菓子", quantity: 2, positions: [1, 2] })).body
         .prize;
       const settings = (await admin("GET", "/api/admin/settings")).body.settings;
@@ -176,6 +179,7 @@ describe("API", () => {
       const mine = await standing(a.request);
       expect(mine.rank).toBe(1);
       expect(mine.prizes.map((p: any) => p.prizeId)).toEqual([first.prizeId, second.prizeId]);
+      expect(mine.prizes[0]).not.toHaveProperty("adminNote");
       const theirs = await standing(b.request);
       expect(theirs.rank).toBe(2);
       expect(theirs.prizes.map((p: any) => p.name)).toEqual(["お菓子"]);
