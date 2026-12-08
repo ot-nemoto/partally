@@ -730,7 +730,7 @@ export class DynamoRepository implements Repository {
 
   async updatePrize(
     prizeId: string,
-    changes: Pick<PrizeRecord, "name" | "description" | "quantity" | "positions" | "imageId">,
+    changes: Pick<PrizeRecord, "name" | "description" | "adminNote" | "quantity" | "positions" | "imageId">,
     updatedAt: string,
   ) {
     const set = ["#name = :name", "quantity = :quantity", "positions = :positions", "updatedAt = :updatedAt"];
@@ -749,6 +749,10 @@ export class DynamoRepository implements Repository {
       set.push("description = :description");
       values[":description"] = changes.description;
     } else remove.push("description");
+    if (changes.adminNote !== undefined) {
+      set.push("adminNote = :adminNote");
+      values[":adminNote"] = changes.adminNote;
+    } else remove.push("adminNote");
     try {
       const { Attributes } = await this.client.send(
         new UpdateCommand({
@@ -1481,6 +1485,7 @@ function toPrizeRecord(item: Record<string, unknown>): PrizeRecord {
     prizeId: item.prizeId as string,
     name: item.name as string,
     description: item.description as string | undefined,
+    adminNote: item.adminNote as string | undefined,
     quantity: Number(item.quantity ?? 0),
     positions: ((item.positions ?? []) as unknown[]).map(Number),
     imageId: item.imageId as string | undefined,

@@ -15,7 +15,14 @@ const errorOf = (files: Record<string, Uint8Array>) => {
 describe("景品の ZIP", () => {
   it("書き出した ZIP を読むと同じ景品に戻る（画像の無い景品もある）", () => {
     const prizes = [
-      { name: "テレビ", description: "55 型\n配送します", quantity: 1, positions: [1], image: jpeg(1) },
+      {
+        name: "テレビ",
+        description: "55 型\n配送します",
+        adminNote: "倉庫の棚 B\n当日 10 時に搬入",
+        quantity: 1,
+        positions: [1],
+        image: jpeg(1),
+      },
       { name: "お菓子", quantity: 3, positions: [5, 8, 10] },
       { name: "商品券", quantity: 2, positions: [], image: jpeg(2) },
     ];
@@ -34,6 +41,17 @@ describe("景品の ZIP", () => {
     });
     expect(read(" ")).toEqual({ ok: true, prizes: [{ name: "A", quantity: 1, positions: [] }] });
     expect(read("あ".repeat(201))).toMatchObject({ ok: false, error: expect.stringContaining("1 件目") });
+  });
+
+  it("幹事メモは前後の空白を除き、空なら持たない。長すぎれば取り込めない", () => {
+    const read = (adminNote: unknown) =>
+      readPrizeArchive(zipSync({ "prizes.json": manifest([{ name: "A", adminNote, quantity: 1, positions: [] }]) }));
+    expect(read("  棚 B \n")).toEqual({
+      ok: true,
+      prizes: [{ name: "A", adminNote: "棚 B", quantity: 1, positions: [] }],
+    });
+    expect(read(" ")).toEqual({ ok: true, prizes: [{ name: "A", quantity: 1, positions: [] }] });
+    expect(read("あ".repeat(501))).toMatchObject({ ok: false, error: expect.stringContaining("1 件目") });
   });
 
   it("1 つ上のフォルダに入っていても読める。macOS の付属ファイルは読まない", () => {

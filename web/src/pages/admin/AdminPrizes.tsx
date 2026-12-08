@@ -1,11 +1,12 @@
 import {
+  type AdminPrizeDto,
+  type AdminPrizeResponse,
+  type AdminPrizesResponse,
   formatPositions,
+  PRIZE_ADMIN_NOTE_MAX_LENGTH,
   PRIZE_DESCRIPTION_MAX_LENGTH,
   PRIZE_NAME_MAX_LENGTH,
   PRIZE_QUANTITY_MAX,
-  type PrizeDto,
-  type PrizeResponse,
-  type PrizesResponse,
   parsePositions,
   prizesByPosition,
 } from "@partally/shared";
@@ -28,16 +29,16 @@ import { ImageUploads, uploadPrizeImage } from "./prizeImage";
  */
 export function AdminPrizes() {
   const t = useT();
-  const [prizes, setPrizes] = useState<PrizeDto[]>();
+  const [prizes, setPrizes] = useState<AdminPrizeDto[]>();
   const [error, setError] = useState<string>();
-  const [editing, setEditing] = useState<PrizeDto | "new">();
+  const [editing, setEditing] = useState<AdminPrizeDto | "new">();
   const [busy, setBusy] = useState(false);
   // 保存・削除の直後に取り直した一覧が古くても、保存したものを出し、削除したものを出さない
   const { saved, removed, merge, apply } = useFreshList(prizeIdOf);
 
   const load = useCallback(async () => {
     try {
-      setPrizes(merge((await api<PrizesResponse>("GET", "/admin/prizes")).prizes));
+      setPrizes(merge((await api<AdminPrizesResponse>("GET", "/admin/prizes")).prizes));
       setError(undefined);
     } catch (e) {
       setError(errorMessage(e));
@@ -49,7 +50,7 @@ export function AdminPrizes() {
   }, [load]);
   useOnReload(load);
 
-  async function remove(prize: PrizeDto) {
+  async function remove(prize: AdminPrizeDto) {
     if (!(await confirmDialog(tr(`「${prize.name}」を削除します。よろしいですか？`, `Delete “${prize.name}”?`))))
       return;
     setBusy(true);
@@ -95,6 +96,12 @@ export function AdminPrizes() {
                 <div className="prize-card-body">
                   <h3>{p.name}</h3>
                   {p.description && <p className="small prize-description">{p.description}</p>}
+                  {p.adminNote && (
+                    <p className="small prize-admin-note">
+                      <span className="prize-admin-note-label">{t("幹事メモ", "Organizer note")}</span>
+                      {p.adminNote}
+                    </p>
+                  )}
                   <p className="small">
                     {t(
                       `数量 ${p.quantity}・割り当て ${p.positions.length}`,
@@ -170,14 +177,19 @@ export function AdminPrizes() {
   );
 }
 
-const prizeIdOf = (p: PrizeDto) => p.prizeId;
+const prizeIdOf = (p: AdminPrizeDto) => p.prizeId;
 
-function PrizeFormDialog(props: { prize?: PrizeDto; onClose: () => void; onSaved: (prize: PrizeDto) => void }) {
+function PrizeFormDialog(props: {
+  prize?: AdminPrizeDto;
+  onClose: () => void;
+  onSaved: (prize: AdminPrizeDto) => void;
+}) {
   const t = useT();
   const lang = useLang();
   const { prize } = props;
   const [name, setName] = useState(prize?.name ?? "");
   const [description, setDescription] = useState(prize?.description ?? "");
+  const [adminNote, setAdminNote] = useState(prize?.adminNote ?? "");
   const [quantity, setQuantity] = useState(prize?.quantity ?? 1);
   const [positionsText, setPositionsText] = useState(prize ? formatPositions(prize.positions) : "");
   /** 編集中の画像（保存済みの画像か、新しく選んだ縮小済みの画像。空なら画像なし） */
@@ -217,13 +229,13 @@ function PrizeFormDialog(props: { prize?: PrizeDto; onClose: () => void; onSaved
     setSaving(true);
     setError(undefined);
     try {
-      let result: PrizeDto | undefined;
+      let result: AdminPrizeDto | undefined;
       await uploads.save(async () => {
         const imageId = image.blob ? await uploads.idOf(image.blob) : image.imageId;
-        const body = { name, description, quantity, positions, imageId };
+        const body = { name, description, adminNote, quantity, positions, imageId };
         result = prize
-          ? (await api<PrizeResponse>("PUT", `/admin/prizes/${prize.prizeId}`, body)).prize
-          : (await api<PrizeResponse>("POST", "/admin/prizes", body)).prize;
+          ? (await api<AdminPrizeResponse>("PUT", `/admin/prizes/${prize.prizeId}`, body)).prize
+          : (await api<AdminPrizeResponse>("POST", "/admin/prizes", body)).prize;
       });
       if (result) props.onSaved(result);
     } catch (err) {
@@ -258,6 +270,17 @@ function PrizeFormDialog(props: { prize?: PrizeDto; onClose: () => void; onSaved
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             maxLength={PRIZE_DESCRIPTION_MAX_LENGTH}
+            rows={3}
+          />
+        </label>
+        <label className="field">
+          <span>
+            {t("幹事メモ（任意・参加者には見えません）", "Organizer note (optional, hidden from participants)")}
+          </span>
+          <textarea
+            value={adminNote}
+            onChange={(e) => setAdminNote(e.target.value)}
+            maxLength={PRIZE_ADMIN_NOTE_MAX_LENGTH}
             rows={3}
           />
         </label>

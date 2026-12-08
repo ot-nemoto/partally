@@ -5,7 +5,8 @@ import { NotFoundError, type PrizeRecord } from "../repository.js";
 import type { AppContext } from "./context.js";
 
 export function registerPrizeRoutes(app: Hono<Env>, ctx: AppContext) {
-  const { repo, now, newId, toPrizeDto, requireUser, removeImage, createImageUpload, attachImages } = ctx;
+  const { repo, now, newId, toPrizeDto, toAdminPrizeDto, requireUser, removeImage, createImageUpload, attachImages } =
+    ctx;
 
   // 参加者に見せる景品。見せない設定のときは無いものとして扱う
   app.get("/prizes", requireUser, async (c) => {
@@ -14,7 +15,7 @@ export function registerPrizeRoutes(app: Hono<Env>, ctx: AppContext) {
     return c.json({ prizes: (await repo.listPrizes()).map(toPrizeDto) });
   });
 
-  app.get("/admin/prizes", async (c) => c.json({ prizes: (await repo.listPrizes()).map(toPrizeDto) }));
+  app.get("/admin/prizes", async (c) => c.json({ prizes: (await repo.listPrizes()).map(toAdminPrizeDto) }));
 
   app.post("/admin/prizes/image-upload", createImageUpload);
 
@@ -29,6 +30,8 @@ export function registerPrizeRoutes(app: Hono<Env>, ctx: AppContext) {
       name: body.data.name,
       // 空の説明は持たない
       description: body.data.description || undefined,
+      // 空の幹事メモも持たない
+      adminNote: body.data.adminNote || undefined,
       quantity: body.data.quantity,
       positions: [...body.data.positions].sort((a, b) => a - b),
       imageId: body.data.imageId,
@@ -41,7 +44,7 @@ export function registerPrizeRoutes(app: Hono<Env>, ctx: AppContext) {
       if (prize.imageId) await removeImage(prize.imageId);
       throw e;
     }
-    return c.json({ prize: toPrizeDto(prize) }, 201);
+    return c.json({ prize: toAdminPrizeDto(prize) }, 201);
   });
 
   app.put("/admin/prizes/:prizeId", async (c) => {
@@ -61,6 +64,7 @@ export function registerPrizeRoutes(app: Hono<Env>, ctx: AppContext) {
         {
           name: body.data.name,
           description: body.data.description || undefined,
+          adminNote: body.data.adminNote || undefined,
           quantity: body.data.quantity,
           positions: [...body.data.positions].sort((a, b) => a - b),
           imageId: body.data.imageId,
@@ -69,7 +73,7 @@ export function registerPrizeRoutes(app: Hono<Env>, ctx: AppContext) {
       );
       // 差し替えた・外した画像は、保存できてから消す
       if (prize.imageId && prize.imageId !== updated.imageId) await removeImage(prize.imageId);
-      return c.json({ prize: toPrizeDto(updated) });
+      return c.json({ prize: toAdminPrizeDto(updated) });
     } catch (e) {
       // 保存できなかったら、新しく移した画像を消す
       if (body.data.imageId && body.data.imageId !== prize.imageId) await removeImage(body.data.imageId);

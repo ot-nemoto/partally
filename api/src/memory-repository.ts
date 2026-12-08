@@ -308,7 +308,7 @@ export class MemoryRepository implements Repository {
 
   async updatePrize(
     prizeId: string,
-    changes: Pick<PrizeRecord, "name" | "description" | "quantity" | "positions" | "imageId">,
+    changes: Pick<PrizeRecord, "name" | "description" | "adminNote" | "quantity" | "positions" | "imageId">,
     updatedAt: string,
   ) {
     const prize = this.prizes.get(prizeId);
@@ -316,6 +316,7 @@ export class MemoryRepository implements Repository {
     const updated: PrizeRecord = { ...prize, ...clone(changes), updatedAt };
     if (changes.imageId === undefined) delete updated.imageId;
     if (changes.description === undefined) delete updated.description;
+    if (changes.adminNote === undefined) delete updated.adminNote;
     this.prizes.set(prizeId, updated);
     return clone(updated);
   }

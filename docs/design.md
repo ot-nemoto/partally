@@ -212,6 +212,7 @@ SSM Parameter Store の標準パラメータは無料。Lambda のコールド�
 | `prizeId` | string | ULID |
 | `name` | string | 名前（NFKC 正規化・前後空白除去、1〜50 文字） |
 | `description` | string? | 説明（前後空白除去、改行は残す、200 文字まで）。空なら持たない |
+| `adminNote` | string? | 幹事メモ（前後空白除去、改行は残す、500 文字まで）。幹事向けの API だけが返し、参加者向けの `/api/prizes`・`/api/me/standing` には含めない。空なら持たない |
 | `quantity` | number | 数量（1〜100） |
 | `positions` | list | 渡す順位（上から何番目の人か、1〜1000）を小さい順に。1 つにつき 1 個を使うので数量まで。同じ順位は重ねない |
 | `imageId` | string? | 画像（`prizes/<imageId>.jpg`）。無ければ画像なし |
@@ -473,7 +474,7 @@ sequenceDiagram
 | GET | `/api/game/current` | 開催中のゲーム。`games` は開催中の全問（ラウンドなら出す順）、`game` はその 1 問目（前の版の画面用）、`round` は開催中のラウンドの `{roundId, name}`。それぞれ（形式・名前・説明・画像の署名付き URL と、クイズなら選択肢（画像の URL も）と自分の答え `myChoiceId`、ドボンなら選択肢と自分の答え `myChoiceIds`、数値予想なら自分の答え `myValue`、投票なら自分が選んだ人 `myTargetUserId`、合言葉なら自分が正解したか `myKeywordCorrect`、抽選なら自分が参加したか `myEntry`）。画像の URL は景品と同じく 1 時間ごとの区切りの期限で、同じ期限の URL はサーバの中で使い回す（5 秒ごとに呼ばれても署名を作り直さない）。無ければ `null`。何をしたら何点か（選択肢・枠・順位の範囲の点数、投票した人の点数）と、数値予想の正解の数・合言葉・誰がどの枠に入ったか・投票の票数は返さない。画面の表示中は 5 秒ごとと、別のアプリから戻ったときに呼ぶ（画面が見えていない間は呼ばない）。開催・終了が自動で反映される |
 | GET | `/api/ranking` | ランキング（推移なし）。設定 `rankingVisible` がオフなら 404。紐づけを解除した人は除き、順位を付け直す。名前を伏せるときは全員の名前・称号・表示名を `???` にし、ユーザ ID を順番の番号（`r1`…）に置き換え、推移の始まり（登録した時刻）も全員そろえる。ポイントを伏せるときは、最大値を 100 とした割合（小数第 1 位まで）だけを返す。応答に `hideNames`・`hidePoints` を含む |
 | GET | `/api/trend` | ランキングと累計ポイントの推移。`trendVisible` がオフなら 404。伏せ方は `/api/ranking` と同じ（`trendHideNames`・`trendHidePoints` に従う） |
-| GET | `/api/prizes` | 景品の一覧（名前・説明・数量・渡す順位・画像の署名付き URL）。`prizesVisible` がオフなら 404 |
+| GET | `/api/prizes` | 景品の一覧（名前・説明・数量・渡す順位・画像の署名付き URL。幹事メモは含めない）。`prizesVisible` がオフなら 404 |
 | GET | `/api/schedule` | スケジュール（開始時刻の早い順）とイベントの日付。見せない列（`hidden` の項目が 1 つでもある列。管理画面の表示と同じ）の項目は除き、残った列を詰める（`visibleSchedule`）。`scheduleVisible` がオフなら 404 |
 | GET | `/api/me/standing` | イベントを終了した後に、ホームで見せる自分の順位 `rank` と、その順位の景品 `prizes`（`homeRankVisible`・`homePrizeVisible` がオンの項目だけ）。順位は景品と同じく、紐づけを解除した人を除いて上から数える。終了していないか、どちらもオフなら 404 |
 | GET | `/api/game-results` | 終了したゲームの結果（終了した順）。ゲームごとに、正解 `correct`（クイズは点数がいちばん高い選択肢、ドボンは当たり（点数が 1 以上の選択肢）、多数決は「多数派: 犬派 / 少数派: 鳥派」（全部が同じ票数なら「引き分け」）、数値予想は正解の数、合言葉は合言葉）、自分が答えたか `answered`・自分の答え `myAnswer`・クイズの正誤 `myCorrect`・自分の結果 `myResult`（順位・当選・入った枠）、入った人 `winners`（結果入力は枠ごと、数値予想・投票・合言葉・抽選は点数が入った順位ごと）。点数は返さない。イベントの終了の後に終了したゲームは `uncounted`。見せない設定のときは空 |
@@ -524,9 +525,9 @@ sequenceDiagram
 | POST | `/api/admin/rounds/{roundId}/stop` | 中断（全問を下書きに戻す） |
 | POST | `/api/admin/rounds/{roundId}/confirm` | 終了（全問を同じ時刻に終了。抽選は順番を決める）。終了できない問題があれば、問題ごとの理由を添えて 409 |
 | POST | `/api/admin/rounds/{roundId}/unconfirm` | 終了の取り消し（全問を下書きに戻す） |
-| GET | `/api/admin/prizes` | 景品の一覧（作成順、画像の署名付き URL 付き） |
+| GET | `/api/admin/prizes` | 景品の一覧（作成順、画像の署名付き URL と幹事メモ `adminNote` 付き） |
 | POST | `/api/admin/prizes/image-upload` | 景品の画像を 1 枚、受け口へアップロードする署名付き POST と `imageId` を発行 |
-| POST | `/api/admin/prizes` | 景品を登録する `{name, quantity, positions, imageId?}`。割り当てが数量を超える・順位が重複するときは 400。`imageId` は受け口にアップロード済みであること（無い・別の景品で使った画像は 400 `image_not_uploaded`。画面は、保存し直すときに前にアップロードした画像を使い回し、これが返ったときだけアップロードし直す）。保存時に配信する領域へ移す |
+| POST | `/api/admin/prizes` | 景品を登録する `{name, description?, adminNote?, quantity, positions, imageId?}`。割り当てが数量を超える・順位が重複するときは 400。`imageId` は受け口にアップロード済みであること（無い・別の景品で使った画像は 400 `image_not_uploaded`。画面は、保存し直すときに前にアップロードした画像を使い回し、これが返ったときだけアップロードし直す）。保存時に配信する領域へ移す |
 | PUT | `/api/admin/prizes/{prizeId}` | 景品を直す（登録と同じ形）。`imageId` を省くと画像を外す。差し替え・外した画像は消す |
 | DELETE | `/api/admin/prizes/{prizeId}` | 景品を削除（画像も消す） |
 | GET | `/api/admin/schedule` | スケジュール（開始時刻の早い順）とイベントの日付 |
@@ -579,7 +580,7 @@ sequenceDiagram
 | `/admin/trend` | ポイントの推移（Trend） | 累計ポイントの推移の折れ線（全員を灰色、選んだ 10 人までを色付き）。表の行にカーソルを合わせた人の線を強調する |
 | `/admin/photos` | 検閲・写真管理 | 検閲待ちの承認／却下、公開済みの削除（送っている間は、その写真のボタンを押せなくする） |
 | `/admin/games` | ゲーム（Game） | ラウンド（一覧の上にカードで並べる。右上に開始・終了、下に削除／中断・↑↓・終了の取り消し・編集。作成・編集のダイアログで名前と、入れるゲームの追加・外す・並べ替え）、ゲームの作成（形式をアイコン付きのパネルから選ぶ）、参加者の画面のプレビュー（スマホの大きさの枠に、お知らせとゲームの画面を参加者の画面と同じ部品で出す。答えは試せるが保存しない。点数・正解・合言葉は出さない）・編集・削除（名前・説明と、クイズ・ドボンは選択肢、多数決は選択肢と多数派・少数派の点数、数値予想は順位の範囲と正解の数、投票は順位の範囲と投票した人の点数、合言葉は合言葉と正解した順の範囲、抽選は等の範囲、結果入力は枠の名前・点数・並び）、開催・中断する・終了・終了の取り消し、クイズの選択肢ごとの回答数と回答者の一覧、ドボンの人ごとの選んだもの・結果・点数と選択肢ごとの人数（外れは「外れ」）、多数決の選択肢ごとの多数派・少数派・点数・人数と選んだ人、数値予想の回答者の一覧（正解の数があれば近い順に順位・差・点数）、投票の集計（票の多い順に順位・票数・点数・投票した人）、合言葉の正解した人の一覧（正解した順に名前・入れた言葉・時刻・点数）、抽選の参加者と当選者の一覧（終了後は順番どおり）、結果入力の枠ごとに人を選ぶ（名前・二つ名・通し番号で絞り込み、チェックで複数選択、全員を選ぶ・選択を外す）。ゲームは番号（第 N ゲーム）の新しい順に並べ、状態（開催中・下書き・終了）ごとに表示・非表示を選べる（このブラウザに覚える）。以前の `/admin/quizzes` はここへ移す。操作は [機能仕様書 6](spec.md#6-ゲーム) |
-| `/admin/prizes` | 景品（Prize） | 景品の登録・編集（画像・名前・説明・数量・渡す順位を「1, 3, 5-10」のように指定）・削除と、順位ごとの景品の一覧 |
+| `/admin/prizes` | 景品（Prize） | 景品の登録・編集（画像・名前・説明・幹事メモ・数量・渡す順位を「1, 3, 5-10」のように指定）・削除と、順位ごとの景品の一覧 |
 | `/admin/schedule` | スケジュール（Schedule） | 縦の時間軸のタイムラインで項目を作る・動かす（上下で時刻、左右で列）・長さを変える・編集する・削除する（列ごとにまとめても消せる）、イベントの日付。列ごとに参加者に見せるかの切り替え、参加者の画面のプレビュー（時刻を選んで「いま」を見る）。操作は [機能仕様書 9](spec.md#9-スケジュール) |
 | `/admin/settings` | 設定 | 検閲モード（事前承認／即時公開）、ポイント、お気に入りの受付・上限、同じポイントのときの順位（各項目の左の ⋮⋮ をドラッグするか ↑↓ で並べ替え。ドラッグ中は Esc で取り消し）、参加者への公開（ランキング・推移・景品・スケジュール・ゲームの結果）、イベントの終了（終了する・取り消す。設定の保存とは別にすぐ反映）と、ホームでの順位・景品の発表（終了している間だけ切り替えられる。「保存」で反映） |
 | `/admin/data` | データの移行（Data） | ゲーム・景品・スケジュール・設定のうち選んだものを 1 つの ZIP にエクスポート・インポート（下記）。操作は [機能仕様書 11](spec.md#11-データの移行) |
@@ -591,7 +592,7 @@ sequenceDiagram
 | 種類 | `data.json` の中身 | 取り込み |
 |---|---|---|
 | `games` | `[{format, name, description, image?, choices: [{text, points, image?}], slots: [{name, points}], ranks, correctNumber?, voterPoints, majorityPoints, minorityPoints, keyword?, round?: {name, position, index}}]`（作成順。`round` は入っていたラウンドの名前・ラウンドの並び・中の順。状態・答え・抽選の順番・枠に選んだ人は入れない） | 下書きとして追加か置き換え（`POST /api/admin/games`。ラウンドに入っていたゲームは、作った後に `POST /api/admin/rounds` でラウンドを作り直す。置き換えは、ラウンドまで作り直してから、押した時点の今のラウンド → ゲームを `DELETE /api/admin/rounds`・`DELETE /api/admin/games` で消す。終了したゲームのポイントも消える。開催中のゲーム・ラウンドがあれば取り込まない） |
-| `prizes` | `[{name, quantity, positions, image?}]`（作成順。`image` は ZIP の中のパス） | 追加か置き換え（`POST`・`DELETE /api/admin/prizes`） |
+| `prizes` | `[{name, description?, adminNote?, quantity, positions, image?}]`（作成順。`image` は ZIP の中のパス） | 追加か置き換え（`POST`・`DELETE /api/admin/prizes`） |
 | `schedule` | `{date?, items: [{title, detail, startMinute, durationMinutes, column?, hidden?, color?}]}`（`hidden` は見せない項目だけ `true`、`color` は色を選んだ項目だけ）（開始時刻の早い順） | 追加か置き換え（`POST`・`DELETE /api/admin/schedule`）。項目は今の列の右に、ファイルの列の並びのまま（列の小さい順に）作る。日付は選んだときだけ設定に入れる |
 | `settings` | 設定（`scheduleDate` を除く） | 今の設定に重ねて `PUT /api/admin/settings`（イベントの日付は今のまま） |
 

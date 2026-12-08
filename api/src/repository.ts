@@ -65,6 +65,8 @@ export interface PrizeRecord {
   name: string;
   /** 説明。無ければ持たない */
   description?: string;
+  /** 幹事メモ（参加者には返さない）。無ければ持たない */
+  adminNote?: string;
   quantity: number;
   /** 渡す順位（小さい順） */
   positions: number[];
@@ -483,12 +485,12 @@ export interface Repository {
   /** 作成順（古い順）で返す */
   listPrizes(): Promise<PrizeRecord[]>;
   /**
-   * 名前・数量・順位・画像を差し替える。
+   * 名前・説明・幹事メモ・数量・順位・画像を差し替える。
    * @throws NotFoundError
    */
   updatePrize(
     prizeId: string,
-    changes: Pick<PrizeRecord, "name" | "description" | "quantity" | "positions" | "imageId">,
+    changes: Pick<PrizeRecord, "name" | "description" | "adminNote" | "quantity" | "positions" | "imageId">,
     updatedAt: string,
   ): Promise<PrizeRecord>;
   /** @throws NotFoundError */

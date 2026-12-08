@@ -30,6 +30,8 @@ export interface PrizeArchiveItem {
   name: string;
   /** 説明。無ければ説明なし */
   description?: string;
+  /** 幹事メモ。無ければメモなし */
+  adminNote?: string;
   quantity: number;
   /** 渡す順位（小さい順） */
   positions: number[];
@@ -41,6 +43,8 @@ export interface ManifestPrize {
   name: string;
   /** 説明。説明の無い景品と、説明を持つ前に書き出したファイルには無い */
   description?: string;
+  /** 幹事メモ。メモの無い景品と、メモを持つ前に書き出したファイルには無い */
+  adminNote?: string;
   quantity: number;
   positions: number[];
   /** ZIP の中の画像のパス（prizes.json からの相対） */
@@ -60,6 +64,7 @@ export function prizeManifest(prizes: PrizeArchiveItem[], addImage: AddImage): M
     const entry: ManifestPrize = {
       name: p.name,
       ...(p.description ? { description: p.description } : {}),
+      ...(p.adminNote ? { adminNote: p.adminNote } : {}),
       quantity: p.quantity,
       positions: p.positions,
     };
@@ -118,6 +123,7 @@ export function parsePrizes(list: unknown[], file: (path: string) => Uint8Array 
     const parsed = prizeRequestSchema.safeParse({
       name: raw.name,
       description: raw.description,
+      adminNote: raw.adminNote,
       quantity: raw.quantity,
       positions: raw.positions,
     });
@@ -125,6 +131,7 @@ export function parsePrizes(list: unknown[], file: (path: string) => Uint8Array 
     const item: PrizeArchiveItem = {
       name: parsed.data.name,
       ...(parsed.data.description ? { description: parsed.data.description } : {}),
+      ...(parsed.data.adminNote ? { adminNote: parsed.data.adminNote } : {}),
       quantity: parsed.data.quantity,
       positions: [...parsed.data.positions].sort((a, b) => a - b),
     };
