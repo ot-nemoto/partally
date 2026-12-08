@@ -305,8 +305,20 @@ export interface PrizesResponse {
   prizes: PrizeDto[];
 }
 
-export interface PrizeResponse {
-  prize: PrizeDto;
+/** 幹事に返す景品。参加者向けの PrizeDto に、幹事メモを足したもの */
+export interface AdminPrizeDto extends PrizeDto {
+  /** 幹事メモ（参加者には返さない）。無ければ無い */
+  adminNote?: string;
+}
+
+/** 幹事の景品の一覧（GET /api/admin/prizes） */
+export interface AdminPrizesResponse {
+  prizes: AdminPrizeDto[];
+}
+
+/** 幹事の景品の作成・更新の応答 */
+export interface AdminPrizeResponse {
+  prize: AdminPrizeDto;
 }
 
 /** 画像（景品・ゲーム）を 1 枚アップロードするための署名付き POST。保存するときに imageId を景品やゲームに付ける */
