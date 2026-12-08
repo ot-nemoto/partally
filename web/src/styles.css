@@ -2195,6 +2195,20 @@ table.game-number-answers td.game-voters {
   overflow-wrap: anywhere;
 }
 
+/* 景品の幹事メモ（管理画面だけ）。参加者に見える説明と見分けられるよう、枠と見出しを付ける */
+.prize-admin-note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-left: 3px solid var(--border);
+  padding-left: 0.5rem;
+  color: var(--muted);
+}
+
+.prize-admin-note-label {
+  display: block;
+  font-weight: 700;
+}
+
 /* 景品の画像は形がまちまちなので、枠に収めて余白は背景で埋める */
 .prize-image {
   display: flex;

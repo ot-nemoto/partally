@@ -1,4 +1,9 @@
-import { formatPositions, PRIZE_IMAGE_MAX_EDGE, type PrizeResponse, type PrizesResponse } from "@partally/shared";
+import {
+  type AdminPrizeResponse,
+  type AdminPrizesResponse,
+  formatPositions,
+  PRIZE_IMAGE_MAX_EDGE,
+} from "@partally/shared";
 import type { PrizeArchiveItem } from "@partally/shared/prize-archive";
 import { useEffect, useState } from "react";
 import { api } from "../../../api";
@@ -9,12 +14,13 @@ import { fetchImage, imageFile } from "./files";
 
 /** 今の景品を、画像ごと書き出す形にする（画像の署名付き URL には期限があるので、今の一覧から取る） */
 export async function exportPrizes(): Promise<PrizeArchiveItem[]> {
-  const { prizes } = await api<PrizesResponse>("GET", "/admin/prizes");
+  const { prizes } = await api<AdminPrizesResponse>("GET", "/admin/prizes");
   const items: PrizeArchiveItem[] = [];
   for (const p of prizes) {
     items.push({
       name: p.name,
       ...(p.description ? { description: p.description } : {}),
+      ...(p.adminNote ? { adminNote: p.adminNote } : {}),
       quantity: p.quantity,
       positions: p.positions,
       image: p.imageUrl ? await fetchImage(p.imageUrl, p.name) : undefined,
@@ -28,9 +34,10 @@ export async function importPrize(item: PrizeArchiveItem): Promise<void> {
   const imageId = item.image
     ? await uploadPrizeImage(await processImage(imageFile(item.image), PRIZE_IMAGE_MAX_EDGE))
     : undefined;
-  await api<PrizeResponse>("POST", "/admin/prizes", {
+  await api<AdminPrizeResponse>("POST", "/admin/prizes", {
     name: item.name,
     description: item.description,
+    adminNote: item.adminNote,
     quantity: item.quantity,
     positions: item.positions,
     imageId,
