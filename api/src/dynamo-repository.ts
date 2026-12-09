@@ -32,6 +32,7 @@ import {
   FavoriteLimitError,
   formatLabel,
   GameAlreadyOpenError,
+  type GameAnswerExpectation,
   type GameAnswerRecord,
   type GameChanges,
   type GameRecord,
@@ -730,7 +731,7 @@ export class DynamoRepository implements Repository {
 
   async updatePrize(
     prizeId: string,
-    changes: Pick<PrizeRecord, "name" | "description" | "quantity" | "positions" | "imageId">,
+    changes: Pick<PrizeRecord, "name" | "description" | "adminNote" | "quantity" | "positions" | "imageId">,
     updatedAt: string,
   ) {
     const set = ["#name = :name", "quantity = :quantity", "positions = :positions", "updatedAt = :updatedAt"];
@@ -749,6 +750,10 @@ export class DynamoRepository implements Repository {
       set.push("description = :description");
       values[":description"] = changes.description;
     } else remove.push("description");
+    if (changes.adminNote !== undefined) {
+      set.push("adminNote = :adminNote");
+      values[":adminNote"] = changes.adminNote;
+    } else remove.push("adminNote");
     try {
       const { Attributes } = await this.client.send(
         new UpdateCommand({
@@ -955,6 +960,8 @@ export class DynamoRepository implements Repository {
     else remove.push("correctNumber");
     if (changes.keyword !== undefined) set.push("keyword = :keyword");
     else remove.push("keyword");
+    if (changes.keywordMaxAttempts !== undefined) set.push("keywordMaxAttempts = :keywordMaxAttempts");
+    else remove.push("keywordMaxAttempts");
     try {
       const { Attributes } = await this.client.send(
         new UpdateCommand({
@@ -976,6 +983,7 @@ export class DynamoRepository implements Repository {
             ...(changes.imageId ? { ":imageId": changes.imageId } : {}),
             ...(changes.correctNumber !== undefined ? { ":correctNumber": changes.correctNumber } : {}),
             ...(changes.keyword !== undefined ? { ":keyword": changes.keyword } : {}),
+            ...(changes.keywordMaxAttempts !== undefined ? { ":keywordMaxAttempts": changes.keywordMaxAttempts } : {}),
             ...(check ? { ":expected": expectedUpdatedAt } : {}),
           },
           ReturnValues: "ALL_NEW",
@@ -1257,17 +1265,24 @@ export class DynamoRepository implements Repository {
     await this.batchWrite(answers.map((a) => ({ DeleteRequest: { Key: keys.gameAnswer(a.userId, a.gameId) } })));
   }
 
-  async putGameAnswer(answer: GameAnswerRecord, expected?: { answeredAt: string | undefined }) {
+  async putGameAnswer(answer: GameAnswerRecord, expected?: GameAnswerExpectation) {
     // 全員が一斉に答えるので、ゲームのアイテムを含むトランザクションにはしない（TransactionConflict が多発する）。
     // 呼び出し側の確認と保存の間に確定された答えは、点数の計算で answeredAt > confirmedAt として除く
+    // 合言葉の不正解は時刻を変えずに回数だけ足すので、渡されたときは不正解の回数も比べる
+    const missCheck =
+      expected === undefined || !("missCount" in expected)
+        ? undefined
+        : expected.missCount === undefined
+          ? { expression: " AND attribute_not_exists(missCount)", values: {} }
+          : { expression: " AND missCount = :missCount", values: { ":missCount": expected.missCount } };
     const condition =
       expected === undefined
         ? {}
         : expected.answeredAt === undefined
           ? { ConditionExpression: "attribute_not_exists(PK)" }
           : {
-              ConditionExpression: "answeredAt = :expected",
-              ExpressionAttributeValues: { ":expected": expected.answeredAt },
+              ConditionExpression: `answeredAt = :expected${missCheck?.expression ?? ""}`,
+              ExpressionAttributeValues: { ":expected": expected.answeredAt, ...missCheck?.values },
             };
     try {
       await this.client.send(
@@ -1481,6 +1496,7 @@ function toPrizeRecord(item: Record<string, unknown>): PrizeRecord {
     prizeId: item.prizeId as string,
     name: item.name as string,
     description: item.description as string | undefined,
+    adminNote: item.adminNote as string | undefined,
     quantity: Number(item.quantity ?? 0),
     positions: ((item.positions ?? []) as unknown[]).map(Number),
     imageId: item.imageId as string | undefined,
@@ -1529,6 +1545,7 @@ function toGameRecord(item: Record<string, unknown>): GameRecord {
     majorityPoints: Number(item.majorityPoints ?? 0),
     minorityPoints: Number(item.minorityPoints ?? 0),
     keyword: item.keyword as string | undefined,
+    keywordMaxAttempts: item.keywordMaxAttempts === undefined ? undefined : Number(item.keywordMaxAttempts),
     drawOrder: item.drawOrder as string[] | undefined,
     slots: ((item.slots ?? []) as Record<string, unknown>[]).map((s) => ({
       slotId: s.slotId as string,
@@ -1553,6 +1570,7 @@ function toGameAnswerRecord(item: Record<string, unknown>): GameAnswerRecord {
     targetUserId: item.targetUserId as string | undefined,
     text: item.text as string | undefined,
     entry: item.entry === true ? true : undefined,
+    missCount: item.missCount === undefined ? undefined : Number(item.missCount),
     answeredAt: item.answeredAt as string,
   };
 }

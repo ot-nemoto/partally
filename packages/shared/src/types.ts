@@ -305,8 +305,20 @@ export interface PrizesResponse {
   prizes: PrizeDto[];
 }
 
-export interface PrizeResponse {
-  prize: PrizeDto;
+/** 幹事に返す景品。参加者向けの PrizeDto に、幹事メモを足したもの */
+export interface AdminPrizeDto extends PrizeDto {
+  /** 幹事メモ（参加者には返さない）。無ければ無い */
+  adminNote?: string;
+}
+
+/** 幹事の景品の一覧（GET /api/admin/prizes） */
+export interface AdminPrizesResponse {
+  prizes: AdminPrizeDto[];
+}
+
+/** 幹事の景品の作成・更新の応答 */
+export interface AdminPrizeResponse {
+  prize: AdminPrizeDto;
 }
 
 /** 画像（景品・ゲーム）を 1 枚アップロードするための署名付き POST。保存するときに imageId を景品やゲームに付ける */
@@ -413,6 +425,8 @@ export interface GameDto {
   minorityPoints: number;
   /** 合言葉（管理画面だけ） */
   keyword?: string;
+  /** 合言葉で、1 人が答えられる回数（正解を送った回も数える）。無ければ何度でも */
+  keywordMaxAttempts?: number;
   /** 抽選で、確定したときに決めた順番（userId の並び。確定するまでは無い） */
   drawOrder?: string[];
   /**
@@ -454,6 +468,11 @@ export interface CurrentGameDto {
   myTargetUserId?: string;
   /** 合言葉で、自分が正解したか（合言葉そのものは返さない） */
   myKeywordCorrect?: boolean;
+  /**
+   * 合言葉で、自分があと何回答えられるか（回数が決まっているときだけ。正解した後も返す）。
+   * 0 で正解していなければ、回数を使い切った（はずれ）
+   */
+  myKeywordAttemptsLeft?: number;
   /** 抽選で、自分が参加したか */
   myEntry?: boolean;
 }

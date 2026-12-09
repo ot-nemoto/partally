@@ -31,7 +31,7 @@ function bannerNote(game: CurrentGameDto): string {
     case "number":
       return game.myValue !== undefined ? "回答済み" : "タップして数を予想する";
     case "keyword":
-      return game.myKeywordCorrect ? "正解しました" : "タップして合言葉を入れる";
+      return game.myKeywordCorrect ? "正解しました" : isKeywordExhausted(game) ? "はずれ" : "タップして合言葉を入れる";
     case "lottery":
       return game.myEntry ? "参加済み" : "タップして参加する";
     case "vote":
@@ -62,7 +62,11 @@ function bannerNoteEn(game: CurrentGameDto): string {
     case "number":
       return game.myValue !== undefined ? "Answered" : "Tap to guess the number";
     case "keyword":
-      return game.myKeywordCorrect ? "Correct!" : "Tap to enter the keyword";
+      return game.myKeywordCorrect
+        ? "Correct!"
+        : isKeywordExhausted(game)
+          ? "Out of tries"
+          : "Tap to enter the keyword";
     case "lottery":
       return game.myEntry ? "Entered" : "Tap to enter";
     case "vote":
@@ -72,7 +76,12 @@ function bannerNoteEn(game: CurrentGameDto): string {
   }
 }
 
-/** 答えた（参加した・合言葉に正解した）か。結果入力は答えるものが無いので undefined */
+/** 合言葉で、正解しないまま答えられる回数を使い切ったか（はずれ） */
+export function isKeywordExhausted(game: Pick<CurrentGameDto, "myKeywordCorrect" | "myKeywordAttemptsLeft">): boolean {
+  return game.myKeywordCorrect !== true && game.myKeywordAttemptsLeft === 0;
+}
+
+/** 答えた（参加した・合言葉に正解した・合言葉の回数を使い切った）か。結果入力は答えるものが無いので undefined */
 export function isGameAnswered(game: CurrentGameDto): boolean | undefined {
   switch (game.format) {
     case "quiz":
@@ -85,7 +94,7 @@ export function isGameAnswered(game: CurrentGameDto): boolean | undefined {
     case "vote":
       return game.myTargetUserId !== undefined;
     case "keyword":
-      return game.myKeywordCorrect === true;
+      return game.myKeywordCorrect === true || isKeywordExhausted(game);
     case "lottery":
       return game.myEntry === true;
     default:

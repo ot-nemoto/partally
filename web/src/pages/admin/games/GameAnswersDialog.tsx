@@ -25,8 +25,10 @@ export function GameAnswersDialog(props: { game: GameDto; onClose: () => void })
   // ポイントの計算と同じく、確定したゲームでは確定より後に届いた答えを数えない
   const confirmedAt = data?.game.status === "confirmed" ? data.game.confirmedAt : undefined;
   const isLate = (a: { answeredAt: string }) => confirmedAt !== undefined && a.answeredAt > confirmedAt;
-  const counted = data?.answers.filter((a) => !isLate(a));
-  const late = data?.answers.filter(isLate) ?? [];
+  // 合言葉の不正解だけの人（言葉の無い答え。不正解の回数を数えるためのもの）は、答えとして並べない
+  const answers = data?.answers.filter((a) => data.game.format !== "keyword" || a.text !== undefined);
+  const counted = answers?.filter((a) => !isLate(a));
+  const late = answers?.filter(isLate) ?? [];
   const [error, setError] = useState<string>();
 
   useEffect(() => {

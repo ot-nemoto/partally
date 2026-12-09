@@ -7,6 +7,7 @@ import {
   FavoriteLimitError,
   formatLabel,
   GameAlreadyOpenError,
+  type GameAnswerExpectation,
   type GameAnswerRecord,
   type GameChanges,
   type GameRecord,
@@ -308,7 +309,7 @@ export class MemoryRepository implements Repository {
 
   async updatePrize(
     prizeId: string,
-    changes: Pick<PrizeRecord, "name" | "description" | "quantity" | "positions" | "imageId">,
+    changes: Pick<PrizeRecord, "name" | "description" | "adminNote" | "quantity" | "positions" | "imageId">,
     updatedAt: string,
   ) {
     const prize = this.prizes.get(prizeId);
@@ -316,6 +317,7 @@ export class MemoryRepository implements Repository {
     const updated: PrizeRecord = { ...prize, ...clone(changes), updatedAt };
     if (changes.imageId === undefined) delete updated.imageId;
     if (changes.description === undefined) delete updated.description;
+    if (changes.adminNote === undefined) delete updated.adminNote;
     this.prizes.set(prizeId, updated);
     return clone(updated);
   }
@@ -461,9 +463,13 @@ export class MemoryRepository implements Repository {
     for (const [key, answer] of this.gameAnswers) if (answer.gameId === gameId) this.gameAnswers.delete(key);
   }
 
-  async putGameAnswer(answer: GameAnswerRecord, expected?: { answeredAt: string | undefined }) {
+  async putGameAnswer(answer: GameAnswerRecord, expected?: GameAnswerExpectation) {
     const key = `${answer.userId}#${answer.gameId}`;
-    if (expected && this.gameAnswers.get(key)?.answeredAt !== expected.answeredAt) throw new InvalidStateError();
+    const saved = this.gameAnswers.get(key);
+    if (expected && saved?.answeredAt !== expected.answeredAt) throw new InvalidStateError();
+    if (expected && saved && "missCount" in expected && saved.missCount !== expected.missCount) {
+      throw new InvalidStateError();
+    }
     this.gameAnswers.set(key, clone(answer));
   }
 

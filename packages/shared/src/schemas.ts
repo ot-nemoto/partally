@@ -163,6 +163,8 @@ export type UpdateSettingsRequest = z.infer<typeof updateSettingsRequestSchema>;
 export const PRIZE_NAME_MAX_LENGTH = 50;
 /** 景品の説明（任意）の長さ */
 export const PRIZE_DESCRIPTION_MAX_LENGTH = 200;
+/** 景品の幹事メモ（任意。参加者には見せない）の長さ */
+export const PRIZE_ADMIN_NOTE_MAX_LENGTH = 500;
 export const PRIZE_QUANTITY_MAX = 100;
 /** 割り当てられる順位の上限（参加者は 80 名程度の想定） */
 export const PRIZE_POSITION_MAX = 1000;
@@ -183,6 +185,12 @@ export const prizeRequestSchema = z
       .string()
       .transform((s) => s.trim())
       .pipe(z.string().max(PRIZE_DESCRIPTION_MAX_LENGTH))
+      .optional(),
+    /** 幹事メモ。参加者には見せない。書いたとおり（前後の空白だけ除く）。省くか空ならメモなし */
+    adminNote: z
+      .string()
+      .transform((s) => s.trim())
+      .pipe(z.string().max(PRIZE_ADMIN_NOTE_MAX_LENGTH))
       .optional(),
     quantity: z.number().int().min(1).max(PRIZE_QUANTITY_MAX),
     positions: z.array(z.number().int().min(1).max(PRIZE_POSITION_MAX)).max(PRIZE_QUANTITY_MAX),
@@ -350,6 +358,19 @@ export const GAME_FORMAT_LABEL_EN: Record<(typeof GAME_FORMATS)[number], string>
 
 /** 合言葉の長さの上限 */
 export const GAME_KEYWORD_MAX_LENGTH = 50;
+/** 合言葉で答えられる回数の上限（決めるときの範囲は 1〜この数） */
+export const GAME_KEYWORD_ATTEMPTS_MAX = 100;
+
+/**
+ * 合言葉で、あと何回答えられるか。回数を決めていなければ undefined（何度でも）。
+ * 正解を送った回も 1 回に数えるので、不正解の回数を引いた残り
+ */
+export function keywordAttemptsLeft(
+  maxAttempts: number | undefined,
+  missCount: number | undefined,
+): number | undefined {
+  return maxAttempts === undefined ? undefined : Math.max(0, maxAttempts - (missCount ?? 0));
+}
 const keywordText = z
   .string()
   .transform((s) => s.trim())
@@ -372,7 +393,7 @@ const oneLine = (max: number) =>
  * - result: 枠（0〜20 個。名前だけで作り、枠は後から足せる）ごとに点数と人を決める。1 人は 1 つの枠にだけ入る。choices は送らない
  * - number: 点数の範囲（順位の始まりと終わり・点数。0〜20 個、重ねない）と、正解の数（確定までに入れる）を決める。choices・slots は送らない
  * - vote: 得票の順位の範囲ごとの点数（number と同じ形）と、投票した人の点数を決める。choices・slots は送らない
- * - keyword: 合言葉と、正解した順の範囲ごとの点数（number と同じ形）を決める。choices・slots は送らない
+ * - keyword: 合言葉と、正解した順の範囲ごとの点数（number と同じ形）と、答えられる回数（省くと何度でも）を決める。choices・slots は送らない
  * - lottery: 引いた順番の範囲ごとの点数（number と同じ形）を決める。choices・slots は送らない
  * choiceId・slotId は既存の選択肢・枠を直すときに指定する。新しいものには付けない
  */
@@ -432,6 +453,8 @@ export const gameRequestSchema = z
     minorityPoints: points.optional(),
     /** 合言葉（参加者には見せない）。合言葉の形式だけ。省くとまだ決めていない（開始できない） */
     keyword: keywordText.optional(),
+    /** 合言葉で、1 人が答えられる回数（正解を送った回も数える）。合言葉の形式だけ。省くと何度でも */
+    keywordMaxAttempts: z.number().int().min(1).max(GAME_KEYWORD_ATTEMPTS_MAX).optional(),
     /**
      * 更新のとき、画面が持っているゲームの updatedAt。保存済みのものと違えば（ほかで直されていれば）上書きせず 409 にする。
      * 省くと確かめない
@@ -458,6 +481,10 @@ export const gameRequestSchema = z
   .refine((v) => v.format === "keyword" || v.keyword === undefined, {
     message: "合言葉を付けられるのは合言葉の形式だけです",
     path: ["keyword"],
+  })
+  .refine((v) => v.format === "keyword" || v.keywordMaxAttempts === undefined, {
+    message: "答えられる回数を付けられるのは合言葉の形式だけです",
+    path: ["keywordMaxAttempts"],
   })
   .refine((v) => v.keyword === undefined || normalizeKeyword(v.keyword) !== "", {
     message: "合言葉に文字を入れてください",

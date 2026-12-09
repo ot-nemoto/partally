@@ -1,5 +1,6 @@
 import { randomBytes, randomInt } from "node:crypto";
 import {
+  type AdminPrizeDto,
   DEVICE_ACCOUNTS_MAX,
   formatDisplayName,
   hasGameAnswers,
@@ -232,6 +233,11 @@ export function createContext(deps: AppDeps) {
     imageUrl: imageUrlOf(prize.imageId),
     createdAt: prize.createdAt,
   });
+  /** 幹事に返す景品（参加者向けの形に幹事メモを足す）。参加者向けの応答には toPrizeDto を使い、幹事メモを出さない */
+  const toAdminPrizeDto = (prize: PrizeRecord): AdminPrizeDto => ({
+    ...toPrizeDto(prize),
+    ...(prize.adminNote ? { adminNote: prize.adminNote } : {}),
+  });
 
   /** 一覧に出てくるアップロード者だけを取得する */
   const uploadersOf = async (photos: PhotoRecord[]) =>
@@ -401,6 +407,7 @@ export function createContext(deps: AppDeps) {
     toPhotoDto,
     imageUrlOf,
     toPrizeDto,
+    toAdminPrizeDto,
     uploadersOf,
     gamesWithAnswers,
     scoresOfAll,

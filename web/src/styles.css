@@ -2080,6 +2080,20 @@ table.game-number-answers td.game-voters {
   font-weight: 600;
 }
 
+/* 合言葉の回数を使い切った（はずれ） */
+.game-keyword-result.out {
+  margin: 0;
+  color: var(--danger);
+  font-size: 1.5rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.game-keyword-out-note {
+  margin: 0.25rem 0 0;
+  text-align: center;
+}
+
 .member-picker h2 .small {
   font-weight: normal;
 }
@@ -2193,6 +2207,20 @@ table.game-number-answers td.game-voters {
 .prize-description {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* 景品の幹事メモ（管理画面だけ）。参加者に見える説明と見分けられるよう、枠と見出しを付ける */
+.prize-admin-note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-left: 3px solid var(--border);
+  padding-left: 0.5rem;
+  color: var(--muted);
+}
+
+.prize-admin-note-label {
+  display: block;
+  font-weight: 700;
 }
 
 /* 景品の画像は形がまちまちなので、枠に収めて余白は背景で埋める */

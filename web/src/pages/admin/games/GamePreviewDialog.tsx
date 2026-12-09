@@ -3,6 +3,7 @@ import {
   type GameAnswerResponse,
   type GameDto,
   gameBannerText,
+  keywordAttemptsLeft,
   normalizeKeyword,
   type UserDto,
 } from "@partally/shared";
@@ -22,8 +23,17 @@ function toPreviewGame(game: GameDto): CurrentGameDto {
     imageUrl: game.imageUrl,
     choices: game.choices.map(({ choiceId, text, imageUrl }) => ({ choiceId, text, imageUrl })),
     myKeywordCorrect: game.format === "keyword" ? false : undefined,
+    myKeywordAttemptsLeft: game.format === "keyword" ? keywordAttemptsLeft(game.keywordMaxAttempts, 0) : undefined,
     myEntry: game.format === "lottery" ? false : undefined,
   };
+}
+
+/** 合言葉を送った後。正解なら正解に、不正解なら残りの回数を 1 減らす（API と同じく、正解した後は変えない） */
+function keywordAnswered(current: CurrentGameDto, correct: boolean): CurrentGameDto {
+  if (current.myKeywordCorrect) return current;
+  if (correct) return { ...current, myKeywordCorrect: true };
+  const left = current.myKeywordAttemptsLeft;
+  return left === undefined ? current : { ...current, myKeywordAttemptsLeft: Math.max(0, left - 1) };
 }
 
 /**
@@ -63,7 +73,7 @@ export function GamePreviewDialog(props: { game: GameDto; members: UserDto[]; on
               ? { ...current, myTargetUserId: body.targetUserId }
               : "entry" in body
                 ? { ...current, myEntry: true }
-                : { ...current, myKeywordCorrect: current.myKeywordCorrect || correct };
+                : keywordAnswered(current, correct === true);
     setCurrent(next);
     return { game: next, correct };
   }

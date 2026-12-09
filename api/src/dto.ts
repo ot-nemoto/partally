@@ -4,6 +4,7 @@ import {
   formatDisplayName,
   type GameDto,
   isPinLocked,
+  keywordAttemptsLeft,
   type PhotoStatus,
   type RoundDto,
   type Rules,
@@ -127,6 +128,7 @@ export function toGameDto(
     majorityPoints: game.majorityPoints,
     minorityPoints: game.minorityPoints,
     keyword: game.keyword,
+    keywordMaxAttempts: game.keywordMaxAttempts,
     drawOrder: game.drawOrder,
     answerCount: answers.length,
     storedAnswerCount: allAnswers.length,
@@ -140,7 +142,9 @@ export function toGameDto(
 /** 参加者に返す開催中のゲーム。点数（何をしたら何点か）・正解・合言葉・誰がどの枠に入ったかは含めない（CurrentGameDto） */
 export function toCurrentGameDto(
   game: GameRecord,
-  answer: Pick<GameAnswerRecord, "choiceId" | "choiceIds" | "value" | "targetUserId" | "text" | "entry"> | undefined,
+  answer:
+    | Pick<GameAnswerRecord, "choiceId" | "choiceIds" | "value" | "targetUserId" | "text" | "entry" | "missCount">
+    | undefined,
   imageUrlOf: ImageUrlOf,
 ): CurrentGameDto {
   return {
@@ -156,6 +160,9 @@ export function toCurrentGameDto(
     myTargetUserId: answer?.targetUserId,
     // 合言葉そのものは返さず、正解したかだけ返す
     myKeywordCorrect: game.format === "keyword" ? isKeywordCorrect(game, answer?.text) : undefined,
+    // 回数を決めているときだけ、あと何回答えられるか（合言葉そのものや、ほかの人の回数は返さない）
+    myKeywordAttemptsLeft:
+      game.format === "keyword" ? keywordAttemptsLeft(game.keywordMaxAttempts, answer?.missCount) : undefined,
     myEntry: game.format === "lottery" ? answer?.entry === true : undefined,
   };
 }
