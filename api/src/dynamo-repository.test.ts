@@ -839,9 +839,9 @@ describe("DynamoRepository", () => {
       });
       await repo.updateGame("G1", changes, "t3");
       expect(ddb.commandCalls(UpdateCommand)[1]!.args[0].input.ConditionExpression).toBe("attribute_exists(PK)");
-      // 画像・正解の数・合言葉が無ければ消し、あれば付ける（0 も正解の数として付ける）
+      // 画像・正解の数・合言葉・答えられる回数が無ければ消し、あれば付ける（0 も正解の数として付ける）
       expect(ddb.commandCalls(UpdateCommand)[1]!.args[0].input.UpdateExpression).toMatch(
-        / REMOVE imageId, correctNumber, keyword$/,
+        / REMOVE imageId, correctNumber, keyword, keywordMaxAttempts$/,
       );
       await repo.updateGame(
         "G1",
@@ -849,7 +849,9 @@ describe("DynamoRepository", () => {
         "t3",
       );
       expect(ddb.commandCalls(UpdateCommand)[2]!.args[0].input).toMatchObject({
-        UpdateExpression: expect.stringMatching(/, imageId = :imageId, correctNumber = :correctNumber REMOVE keyword$/),
+        UpdateExpression: expect.stringMatching(
+          /, imageId = :imageId, correctNumber = :correctNumber REMOVE keyword, keywordMaxAttempts$/,
+        ),
         ExpressionAttributeValues: {
           ":imageId": "IMG1",
           ":correctNumber": 0,
@@ -866,6 +868,20 @@ describe("DynamoRepository", () => {
       await expect(repo.updateGame("G1", changes, "t4", "old")).rejects.toBeInstanceOf(InvalidStateError);
       ddb.on(GetCommand).resolves({});
       await expect(repo.updateGame("G1", changes, "t4", "old")).rejects.toBeInstanceOf(NotFoundError);
+    });
+
+    it("合言葉と答えられる回数を付けて更新し、読み戻す", async () => {
+      ddb.on(UpdateCommand).resolves({
+        Attributes: { ...gameItem("open"), format: "keyword", keyword: "かぎ", keywordMaxAttempts: 3 },
+      });
+      const updated = await repo.updateGame("G1", { ...changes, keyword: "かぎ", keywordMaxAttempts: 3 }, "t2");
+      expect(ddb.commandCalls(UpdateCommand)[0]!.args[0].input).toMatchObject({
+        UpdateExpression: expect.stringMatching(
+          /, keyword = :keyword, keywordMaxAttempts = :keywordMaxAttempts REMOVE imageId, correctNumber$/,
+        ),
+        ExpressionAttributeValues: { ":keyword": "かぎ", ":keywordMaxAttempts": 3 },
+      });
+      expect(updated).toMatchObject({ keyword: "かぎ", keywordMaxAttempts: 3 });
     });
 
     it("形式を持つ前に作ったゲームは、結果入力として読む", async () => {
@@ -1023,6 +1039,16 @@ describe("DynamoRepository", () => {
         Item: { PK: "USER#u1", SK: "GANSWER#G1", gameId: "G1", userId: "u1", choiceIds: ["A", "C"], answeredAt: "t1" },
       });
       expect(await repo.getGameAnswer("u1", "G1")).toMatchObject({ choiceIds: ["A", "C"], choiceId: undefined });
+    });
+
+    it("合言葉の不正解の回数は、言葉の無い答えとして保存し、読み戻す", async () => {
+      ddb.on(PutCommand).resolves({});
+      await repo.putGameAnswer({ gameId: "G1", userId: "u1", missCount: 2, answeredAt: "t1" });
+      expect(ddb.commandCalls(PutCommand)[0]!.args[0].input.Item).toMatchObject({ missCount: 2 });
+      ddb.on(GetCommand).resolves({
+        Item: { PK: "USER#u1", SK: "GANSWER#G1", gameId: "G1", userId: "u1", missCount: 2, answeredAt: "t1" },
+      });
+      expect(await repo.getGameAnswer("u1", "G1")).toMatchObject({ missCount: 2, text: undefined });
     });
 
     it("読んだときの答えを渡すと、変わっていないときだけ保存する（変わっていたら InvalidStateError）", async () => {

@@ -10,6 +10,7 @@ import {
   gameRequestSchema,
   gameStartProblem,
   hasGameAnswers,
+  keywordAttemptsLeft,
   majorityResultText,
   type RoundResponse,
   type RoundsResponse,
@@ -23,6 +24,7 @@ import { toCurrentGameDto, toGameDto, toRoundDto } from "../dto.js";
 import { type Env, fail, parseBody } from "../http.js";
 import {
   GameAlreadyOpenError,
+  type GameAnswerRecord,
   type GameChoice,
   type GameRank,
   type GameRecord,
@@ -106,23 +108,33 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       if (target?.status !== "active") return fail(c, 400, "bad_request", "その人には投票できません");
     }
     if (text !== undefined) {
-      // 合言葉は正解したときだけ保存する（不正解は何度でも試せる）。正解した後は、最初に正解した時刻のまま
-      // 続けて送られても先の正解の時刻を上書きしないよう、強い整合性で読み、読んだときのままなら保存する
+      // 合言葉は、正解したら言葉を保存する。不正解は言葉を残さず、不正解の回数（missCount）だけ足す。
+      // 正解した後は、最初に正解した時刻のまま。答えられる回数を決めていれば、使い切った後は正解でも受け付けない
+      // 続けて・同時に送られても、先の正解の時刻を上書きせず回数も取りこぼさないよう、強い整合性で読み、
+      // 読んだときのままなら保存する（変わっていたら読み直してやり直す）
       const correct = isKeywordCorrect(game, text);
-      const existing = await repo.getGameAnswer(userId, game.gameId, { consistent: true });
-      if (!correct || isKeywordCorrect(game, existing?.text)) {
-        return c.json({ game: toCurrentGameDto(game, existing, imageUrlOf), correct });
+      for (let tries = 0; ; tries++) {
+        const existing = await repo.getGameAnswer(userId, game.gameId, { consistent: true });
+        if (isKeywordCorrect(game, existing?.text)) {
+          return c.json({ game: toCurrentGameDto(game, existing, imageUrlOf), correct });
+        }
+        if (keywordAttemptsLeft(game.keywordMaxAttempts, existing?.missCount) === 0) {
+          return fail(c, 409, "already_answered");
+        }
+        const answeredAt = now().toISOString();
+        const answer: GameAnswerRecord = correct
+          ? { gameId: game.gameId, userId, text, missCount: existing?.missCount, answeredAt }
+          : { gameId: game.gameId, userId, missCount: (existing?.missCount ?? 0) + 1, answeredAt };
+        try {
+          await repo.putGameAnswer(answer, { answeredAt: existing?.answeredAt });
+        } catch (e) {
+          // 同時に送られた別の答えが先に保存された（読み直して、その上でもう一度）
+          if (!(e instanceof InvalidStateError)) throw e;
+          if (tries >= 4) return fail(c, 409, "invalid_state", "続けて送られました。もう一度送ってください");
+          continue;
+        }
+        return c.json({ game: toCurrentGameDto(game, answer, imageUrlOf), correct });
       }
-      const answer = { gameId: game.gameId, userId, text, answeredAt: now().toISOString() };
-      try {
-        await repo.putGameAnswer(answer, { answeredAt: existing?.answeredAt });
-      } catch (e) {
-        if (!(e instanceof InvalidStateError)) throw e;
-        // 同時に送られた別の答えが先に保存された（その答えのまま返す）
-        const saved = await repo.getGameAnswer(userId, game.gameId, { consistent: true });
-        return c.json({ game: toCurrentGameDto(game, saved, imageUrlOf), correct });
-      }
-      return c.json({ game: toCurrentGameDto(game, answer, imageUrlOf), correct: true });
     }
     // 答えは「決定」で 1 回だけ（答え直せない）。既に答えていれば 409 にし、先の答えのまま
     // 時刻は開催中を確かめた後に付ける。この後に終了されて保存が遅れた答えは、点数の計算で除かれる
@@ -362,6 +374,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       majorityPoints: body.data.majorityPoints ?? 0,
       minorityPoints: body.data.minorityPoints ?? 0,
       keyword: body.data.keyword,
+      keywordMaxAttempts: body.data.keywordMaxAttempts,
       createdAt: timestamp,
       updatedAt: timestamp,
     };
@@ -440,6 +453,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       majorityPoints: body.data.majorityPoints ?? 0,
       minorityPoints: body.data.minorityPoints ?? 0,
       keyword: body.data.keyword,
+      keywordMaxAttempts: body.data.keywordMaxAttempts,
     };
     const before = gameImageIds(game);
     const after = gameImageIds(changes);

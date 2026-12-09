@@ -33,6 +33,7 @@ const games: GameArchiveItem[] = [
   { ...base, format: "number", name: "身長は?", ranks, correctNumber: 72 },
   { ...base, format: "vote", name: "ベストドレッサー", ranks, voterPoints: 1 },
   { ...base, format: "keyword", name: "宝探し", ranks, keyword: "パーティー" },
+  { ...base, format: "keyword", name: "3 回まで", ranks, keyword: "はなび", keywordMaxAttempts: 3 },
   { ...base, format: "lottery", name: "抽選会", ranks: [{ from: 1, to: 3, points: 5 }] },
   {
     ...base,
@@ -179,6 +180,12 @@ describe("ゲームの ZIP", () => {
     ).toContain("1 件目（Q）: choices");
     expect(errorOf({ "games.json": manifest([{ format: "bingo", name: "B" }]) })).toContain("format");
     expect(errorOf({ "games.json": manifest([{ format: "vote", name: "K", keyword: "a" }]) })).toContain("keyword");
+    expect(errorOf({ "games.json": manifest([{ format: "vote", name: "K", keywordMaxAttempts: 3 }]) })).toContain(
+      "keywordMaxAttempts",
+    );
+    expect(errorOf({ "games.json": manifest([{ format: "keyword", name: "K", keywordMaxAttempts: 0 }]) })).toContain(
+      "keywordMaxAttempts",
+    );
     expect(
       errorOf({
         "games.json": manifest([

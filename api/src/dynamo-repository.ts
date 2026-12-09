@@ -959,6 +959,8 @@ export class DynamoRepository implements Repository {
     else remove.push("correctNumber");
     if (changes.keyword !== undefined) set.push("keyword = :keyword");
     else remove.push("keyword");
+    if (changes.keywordMaxAttempts !== undefined) set.push("keywordMaxAttempts = :keywordMaxAttempts");
+    else remove.push("keywordMaxAttempts");
     try {
       const { Attributes } = await this.client.send(
         new UpdateCommand({
@@ -980,6 +982,7 @@ export class DynamoRepository implements Repository {
             ...(changes.imageId ? { ":imageId": changes.imageId } : {}),
             ...(changes.correctNumber !== undefined ? { ":correctNumber": changes.correctNumber } : {}),
             ...(changes.keyword !== undefined ? { ":keyword": changes.keyword } : {}),
+            ...(changes.keywordMaxAttempts !== undefined ? { ":keywordMaxAttempts": changes.keywordMaxAttempts } : {}),
             ...(check ? { ":expected": expectedUpdatedAt } : {}),
           },
           ReturnValues: "ALL_NEW",
@@ -1534,6 +1537,7 @@ function toGameRecord(item: Record<string, unknown>): GameRecord {
     majorityPoints: Number(item.majorityPoints ?? 0),
     minorityPoints: Number(item.minorityPoints ?? 0),
     keyword: item.keyword as string | undefined,
+    keywordMaxAttempts: item.keywordMaxAttempts === undefined ? undefined : Number(item.keywordMaxAttempts),
     drawOrder: item.drawOrder as string[] | undefined,
     slots: ((item.slots ?? []) as Record<string, unknown>[]).map((s) => ({
       slotId: s.slotId as string,
@@ -1558,6 +1562,7 @@ function toGameAnswerRecord(item: Record<string, unknown>): GameAnswerRecord {
     targetUserId: item.targetUserId as string | undefined,
     text: item.text as string | undefined,
     entry: item.entry === true ? true : undefined,
+    missCount: item.missCount === undefined ? undefined : Number(item.missCount),
     answeredAt: item.answeredAt as string,
   };
 }

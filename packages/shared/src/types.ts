@@ -425,6 +425,8 @@ export interface GameDto {
   minorityPoints: number;
   /** 合言葉（管理画面だけ） */
   keyword?: string;
+  /** 合言葉で、1 人が答えられる回数（正解を送った回も数える）。無ければ何度でも */
+  keywordMaxAttempts?: number;
   /** 抽選で、確定したときに決めた順番（userId の並び。確定するまでは無い） */
   drawOrder?: string[];
   /**
@@ -466,6 +468,11 @@ export interface CurrentGameDto {
   myTargetUserId?: string;
   /** 合言葉で、自分が正解したか（合言葉そのものは返さない） */
   myKeywordCorrect?: boolean;
+  /**
+   * 合言葉で、自分があと何回答えられるか（回数が決まっているときだけ。正解した後も返す）。
+   * 0 で正解していなければ、回数を使い切った（はずれ）
+   */
+  myKeywordAttemptsLeft?: number;
   /** 抽選で、自分が参加したか */
   myEntry?: boolean;
 }
