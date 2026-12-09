@@ -377,6 +377,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       majorityPoints: body.data.majorityPoints ?? 0,
       minorityPoints: body.data.minorityPoints ?? 0,
       keyword: body.data.keyword,
+      keywordAliases: body.data.keywordAliases ?? [],
       keywordMaxAttempts: body.data.keywordMaxAttempts,
       createdAt: timestamp,
       updatedAt: timestamp,
@@ -456,6 +457,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       majorityPoints: body.data.majorityPoints ?? 0,
       minorityPoints: body.data.minorityPoints ?? 0,
       keyword: body.data.keyword,
+      keywordAliases: body.data.keywordAliases ?? [],
       keywordMaxAttempts: body.data.keywordMaxAttempts,
     };
     const before = gameImageIds(game);

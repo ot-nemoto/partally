@@ -11,6 +11,7 @@ import {
   majorityResultText,
   majoritySideLabel,
   majoritySides,
+  matchesKeyword,
   normalizeKeyword,
   rankNumberAnswers,
   rankRangeOf,
@@ -85,6 +86,15 @@ describe("合言葉の比べ方", () => {
     for (const s of ["パーティー2026", "ﾊﾟｰﾃｨｰ ２０２６", " ぱーてぃー　2026 "]) expect(normalizeKeyword(s)).toBe(base);
     expect(normalizeKeyword("ABC")).toBe(normalizeKeyword("ａｂｃ"));
     expect(normalizeKeyword("ぱーてぃ")).not.toBe(base);
+  });
+
+  it("合言葉か別の正解のどれかに合えば正解。合言葉が無ければ、別の正解があっても正解にしない", () => {
+    const game = { keyword: "はなび", keywordAliases: ["花火", "fireworks"] };
+    for (const s of ["ハナビ", "花火", "FIREWORKS", " fire works "]) expect(matchesKeyword(game, s)).toBe(true);
+    expect(matchesKeyword(game, "たいこ")).toBe(false);
+    expect(matchesKeyword(game, undefined)).toBe(false);
+    expect(matchesKeyword({ keyword: "はなび" }, "花火")).toBe(false);
+    expect(matchesKeyword({ keywordAliases: ["花火"] }, "花火")).toBe(false);
   });
 });
 

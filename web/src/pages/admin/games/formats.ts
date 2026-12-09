@@ -89,7 +89,7 @@ const FORMAT_TEXT: Record<GameFormat, FormatText> = {
     descriptionLabel: "説明（任意）",
     description: "例: 会場のどこかに合言葉が隠れています。見つけたら入れてください",
     imageLabel: "画像（任意）",
-    note: "正解した順に番号を付け、番号が入る範囲の点数が入ります（どの範囲にも入らない番号は 0 点）。全角・半角、大文字・小文字、カタカナ・ひらがな、空白の違いは同じ言葉として扱います。答えられる回数を決めると、不正解でその回数を使い切った人は「はずれ」になり、もう送れません（正解を送った回も 1 回に数えます）。点数と合言葉は参加者には見せません。",
+    note: "正解した順に番号を付け、番号が入る範囲の点数が入ります（どの範囲にも入らない番号は 0 点）。全角・半角、大文字・小文字、カタカナ・ひらがな、空白の違いは同じ言葉として扱います。それ以外の言い方（花火・fireworks など）も正解にしたいときは「別の正解」に入れます。答えられる回数を決めると、不正解でその回数を使い切った人は「はずれ」になり、もう送れません（正解を送った回も 1 回に数えます）。点数と合言葉は参加者には見せません。",
   },
   lottery: {
     summary: "参加して抽選",
@@ -166,7 +166,7 @@ const FORMAT_TEXT_EN: Record<GameFormat, FormatText> = {
     descriptionLabel: "Description (optional)",
     description: "e.g. A keyword is hidden somewhere in the venue. Enter it when you find it",
     imageLabel: "Image (optional)",
-    note: "Correct answers are numbered in order, and each range gets its points (numbers outside every range get 0). Full-/half-width, upper/lower case, katakana/hiragana and spaces are treated as the same. If you set the tries per person, people who use them all up without the right answer are out and can’t send again (the try with the right answer counts too). Participants don’t see the points or the keyword.",
+    note: "Correct answers are numbered in order, and each range gets its points (numbers outside every range get 0). Full-/half-width, upper/lower case, katakana/hiragana and spaces are treated as the same. To accept other wordings too, add them as other correct answers. If you set the tries per person, people who use them all up without the right answer are out and can’t send again (the try with the right answer counts too). Participants don’t see the points or the keyword.",
   },
   lottery: {
     summary: "Enter and draw",

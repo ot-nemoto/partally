@@ -158,6 +158,8 @@ export interface GameRecord {
   minorityPoints: number;
   /** 合言葉（ほかの形式では無い） */
   keyword?: string;
+  /** 合言葉の別の正解（無ければ無いか空） */
+  keywordAliases?: string[];
   /** 合言葉で、1 人が答えられる回数（正解を送った回も数える）。無ければ何度でも */
   keywordMaxAttempts?: number;
   /** 抽選で、確定したときに決めた順番（userId の並び）。確定を取り消すと消える */
@@ -205,6 +207,7 @@ export type GameChanges = Pick<
   | "majorityPoints"
   | "minorityPoints"
   | "keyword"
+  | "keywordAliases"
   | "keywordMaxAttempts"
 >;
 

@@ -4,7 +4,7 @@ import {
   type GameDto,
   gameBannerText,
   keywordAttemptsLeft,
-  normalizeKeyword,
+  matchesKeyword,
   type UserDto,
 } from "@partally/shared";
 
@@ -61,7 +61,7 @@ export function GamePreviewDialog(props: { game: GameDto; members: UserDto[]; on
 
   // 送らずに、参加者の画面が答えた後どう変わるかだけ見せる
   async function onAnswer(body: GameAnswerBody): Promise<GameAnswerResponse> {
-    const correct = "text" in body ? normalizeKeyword(body.text) === normalizeKeyword(game.keyword ?? "") : undefined;
+    const correct = "text" in body ? matchesKeyword(game, body.text) : undefined;
     const next: CurrentGameDto =
       "choiceId" in body
         ? { ...current, myChoiceId: body.choiceId }

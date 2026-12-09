@@ -358,6 +358,8 @@ export const GAME_FORMAT_LABEL_EN: Record<(typeof GAME_FORMATS)[number], string>
 
 /** 合言葉の長さの上限 */
 export const GAME_KEYWORD_MAX_LENGTH = 50;
+/** 合言葉の別の正解の数の上限 */
+export const GAME_KEYWORD_ALIASES_MAX = 10;
 /** 合言葉で答えられる回数の上限（決めるときの範囲は 1〜この数） */
 export const GAME_KEYWORD_ATTEMPTS_MAX = 100;
 
@@ -393,7 +395,8 @@ const oneLine = (max: number) =>
  * - result: 枠（0〜20 個。名前だけで作り、枠は後から足せる）ごとに点数と人を決める。1 人は 1 つの枠にだけ入る。choices は送らない
  * - number: 点数の範囲（順位の始まりと終わり・点数。0〜20 個、重ねない）と、正解の数（確定までに入れる）を決める。choices・slots は送らない
  * - vote: 得票の順位の範囲ごとの点数（number と同じ形）と、投票した人の点数を決める。choices・slots は送らない
- * - keyword: 合言葉と、正解した順の範囲ごとの点数（number と同じ形）と、答えられる回数（省くと何度でも）を決める。choices・slots は送らない
+ * - keyword: 合言葉と、別の正解（省くと無し）と、正解した順の範囲ごとの点数（number と同じ形）と、答えられる回数（省くと何度でも）を決める。
+ *   choices・slots は送らない
  * - lottery: 引いた順番の範囲ごとの点数（number と同じ形）を決める。choices・slots は送らない
  * choiceId・slotId は既存の選択肢・枠を直すときに指定する。新しいものには付けない
  */
@@ -453,6 +456,8 @@ export const gameRequestSchema = z
     minorityPoints: points.optional(),
     /** 合言葉（参加者には見せない）。合言葉の形式だけ。省くとまだ決めていない（開始できない） */
     keyword: keywordText.optional(),
+    /** 合言葉の別の正解（表記の揺れでは吸収できない言い方。例: 花火・fireworks）。合言葉の形式だけ。省くと無し */
+    keywordAliases: z.array(keywordText).max(GAME_KEYWORD_ALIASES_MAX).optional(),
     /** 合言葉で、1 人が答えられる回数（正解を送った回も数える）。合言葉の形式だけ。省くと何度でも */
     keywordMaxAttempts: z.number().int().min(1).max(GAME_KEYWORD_ATTEMPTS_MAX).optional(),
     /**
@@ -482,6 +487,29 @@ export const gameRequestSchema = z
     message: "合言葉を付けられるのは合言葉の形式だけです",
     path: ["keyword"],
   })
+  .refine((v) => v.format === "keyword" || !v.keywordAliases?.length, {
+    message: "別の正解を付けられるのは合言葉の形式だけです",
+    path: ["keywordAliases"],
+  })
+  .refine((v) => v.keyword !== undefined || !v.keywordAliases?.length, {
+    message: "別の正解は、合言葉を入れてから付けてください",
+    path: ["keywordAliases"],
+  })
+  .refine((v) => (v.keywordAliases ?? []).every((w) => normalizeKeyword(w) !== ""), {
+    message: "別の正解に文字を入れてください",
+    path: ["keywordAliases"],
+  })
+  // 表記の揺れをなくすと同じになる言葉も、同じ言葉として数える
+  .refine(
+    (v) => {
+      const words = [v.keyword, ...(v.keywordAliases ?? [])]
+        .filter((w) => w !== undefined)
+        .map(normalizeKeyword)
+        .filter((w) => w !== "");
+      return new Set(words).size === words.length;
+    },
+    { message: "合言葉と別の正解に、同じ言葉が入っています", path: ["keywordAliases"] },
+  )
   .refine((v) => v.format === "keyword" || v.keywordMaxAttempts === undefined, {
     message: "答えられる回数を付けられるのは合言葉の形式だけです",
     path: ["keywordMaxAttempts"],
