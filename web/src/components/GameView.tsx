@@ -5,6 +5,7 @@ import {
   GAME_NUMBER_MIN,
   type GameAnswerResponse,
   type GameCandidateDto,
+  isKeywordExhausted,
 } from "@partally/shared";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { ApiError, errorMessage } from "../api";
@@ -383,7 +384,10 @@ function VoteSection(props: {
   );
 }
 
-/** 合言葉。入れて送ると、その場で正解か分かる（不正解なら何度でも。正解した後は送らない） */
+/**
+ * 合言葉。入れて送ると、その場で正解か分かる（不正解なら、回数を決めていれば残りの回数まで、決めていなければ何度でも。
+ * 正解した後・回数を使い切った後は送らない）
+ */
 function KeywordSection(props: {
   game: CurrentGameDto;
   sending: boolean;
@@ -392,6 +396,7 @@ function KeywordSection(props: {
 }) {
   const { game } = props;
   const t = useT();
+  const left = game.myKeywordAttemptsLeft;
   const [text, setText] = useState("");
   /** 直前に送った言葉が正解だったか（まだ送っていなければ undefined） */
   const [result, setResult] = useState<boolean>();
@@ -419,6 +424,12 @@ function KeywordSection(props: {
           <p className="game-keyword-result correct">{t("正解です！", "Correct!")}</p>
           <DoneStamp />
         </section>
+      ) : isKeywordExhausted(game) ? (
+        <section className="card game-keyword-done">
+          <p className="game-keyword-result out">{t("はずれ", "Not this time")}</p>
+          <p className="small muted game-keyword-out-note">{t("回数を使い切りました", "You’ve used all your tries")}</p>
+          <DoneStamp />
+        </section>
       ) : (
         <form className="card game-number-form" onSubmit={onSubmit}>
           <label className="field">
@@ -440,10 +451,21 @@ function KeywordSection(props: {
           </button>
           {props.error && <p className="error">{props.error}</p>}
           <p className="small" aria-live="polite">
-            {result === false && (
+            {result === false ? (
               <span className="game-keyword-result wrong">
-                {t("ちがいます。もう一度どうぞ。", "Not quite. Try again.")}
+                {left === undefined
+                  ? t("ちがいます。もう一度どうぞ。", "Not quite. Try again.")
+                  : t(
+                      `ちがいます。残り ${left} 回です。`,
+                      left === 1 ? "Not quite. 1 try left." : `Not quite. ${left} tries left.`,
+                    )}
               </span>
+            ) : (
+              left !== undefined && (
+                <span className="game-keyword-left">
+                  {t(`残り ${left} 回`, left === 1 ? "1 try left" : `${left} tries left`)}
+                </span>
+              )
             )}
           </p>
         </form>

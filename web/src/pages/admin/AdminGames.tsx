@@ -389,6 +389,12 @@ export function AdminGames() {
                     ) : (
                       <strong>{g.keyword}</strong>
                     )}
+                    {t("・答えられる回数: ", " · Tries: ")}
+                    <strong>
+                      {g.keywordMaxAttempts === undefined
+                        ? t("何度でも", "Unlimited")
+                        : t(`${g.keywordMaxAttempts} 回`, String(g.keywordMaxAttempts))}
+                    </strong>
                   </p>
                 )}
                 {g.ranks.length === 0 ? (

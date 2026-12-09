@@ -3,6 +3,7 @@ import {
   GAME_CHOICES_MAX,
   GAME_CHOICES_MIN,
   GAME_DESCRIPTION_MAX_LENGTH,
+  GAME_KEYWORD_ATTEMPTS_MAX,
   GAME_KEYWORD_MAX_LENGTH,
   GAME_NAME_MAX_LENGTH,
   GAME_NUMBER_MAX,
@@ -132,6 +133,8 @@ export function GameFormDialog(props: {
   const [majorityPoints, setMajorityPoints] = useState(game?.majorityPoints ?? 10);
   const [minorityPoints, setMinorityPoints] = useState(game?.minorityPoints ?? 0);
   const [keyword, setKeyword] = useState(game?.keyword ?? "");
+  // 空欄（NaN）なら何度でも
+  const [keywordMaxAttempts, setKeywordMaxAttempts] = useState(game?.keywordMaxAttempts ?? Number.NaN);
   const [image, setImage] = useState<ImageDraft>({ imageId: game?.imageId, url: game?.imageUrl });
   // 新しく選んだ画像の表示用 URL は、閉じるときにまとめて解放する
   const created = useRef<string[]>([]);
@@ -224,6 +227,7 @@ export function GameFormDialog(props: {
       // 空なら、まだ決めていない（合言葉が無いと開始できない）。開始した後は外せないので、空白だけでもそのまま送り、
       // 「外せません」ではなく「文字を入れてください」で断られるようにする
       keyword: keywordGame && (keywordRequired || keyword.trim() !== "") ? keyword : undefined,
+      keywordMaxAttempts: keywordGame && !Number.isNaN(keywordMaxAttempts) ? keywordMaxAttempts : undefined,
       // 開いた後にほかで直されていたら、上書きせずに知らせる
       baseUpdatedAt: game?.updatedAt,
     };
@@ -248,7 +252,7 @@ export function GameFormDialog(props: {
   }
 
   const incomplete = ranked
-    ? voteGame && Number.isNaN(voterPoints)
+    ? (voteGame && Number.isNaN(voterPoints)) || (keywordGame && keywordMaxAttempts === 0)
     : majorityGame
       ? Number.isNaN(majorityPoints) || Number.isNaN(minorityPoints)
       : rows.some((r) => Number.isNaN(r.points));
@@ -358,6 +362,19 @@ export function GameFormDialog(props: {
                   )}
                 </span>
               </label>
+            )}
+            {keywordGame && (
+              <NumberField
+                label={t(
+                  "答えられる回数（任意・空欄なら何度でも）",
+                  "Tries per person (optional; leave blank for unlimited)",
+                )}
+                value={keywordMaxAttempts}
+                min={1}
+                max={GAME_KEYWORD_ATTEMPTS_MAX}
+                onChange={setKeywordMaxAttempts}
+                optional
+              />
             )}
             <fieldset className="game-form-slots">
               <legend>
@@ -587,11 +604,16 @@ export function GameFormDialog(props: {
         {error && <p className="error">{error}</p>}
         {incomplete && (
           <p className="error">
-            {voteGame
-              ? t("投票した人の点数が空欄です。", "The points for voters are empty.")
-              : majorityGame
-                ? t("多数派・少数派の点数が空欄です。", "The majority or minority points are empty.")
-                : t(`点数が空欄の${label}があります。`, `A ${label.toLowerCase()} has no points.`)}
+            {keywordGame
+              ? t(
+                  `答えられる回数は 1〜${GAME_KEYWORD_ATTEMPTS_MAX} 回にしてください（空欄なら何度でも）。`,
+                  `Set the tries per person to 1–${GAME_KEYWORD_ATTEMPTS_MAX} (leave blank for unlimited).`,
+                )
+              : voteGame
+                ? t("投票した人の点数が空欄です。", "The points for voters are empty.")
+                : majorityGame
+                  ? t("多数派・少数派の点数が空欄です。", "The majority or minority points are empty.")
+                  : t(`点数が空欄の${label}があります。`, `A ${label.toLowerCase()} has no points.`)}
           </p>
         )}
         {rankError && <p className="error">{rankError}</p>}

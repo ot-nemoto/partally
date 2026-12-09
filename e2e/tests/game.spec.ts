@@ -795,6 +795,78 @@ test.describe("形式別", () => {
     await expect(awardOf(a.page, game.name)).toContainText("+10");
   });
 
+  test("P1 合言葉の回数：幹事が回数を決めると、参加者に残りの回数が出て、使い切ると「はずれ」になり送れない。プレビューでも数える", async ({
+    browser,
+  }) => {
+    const a = await participant(browser, admin, unique("回数 一郎"));
+    const keyword = "はなび";
+    const game = await createGame({
+      format: "keyword",
+      name: "2 回まで",
+      keyword,
+      ranks: [{ from: 1, to: 3, points: 10 }],
+    });
+
+    // 編集画面で回数を決めると、カードに出る
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/games");
+    const card = gameCard(adm, game.name);
+    await expect(card).toContainText("答えられる回数: 何度でも");
+    await card.getByRole("button", { name: "編集" }).click();
+    const form = adm.locator("dialog.game-dialog[open]");
+    await form.getByRole("textbox", { name: /^答えられる回数/ }).fill("2");
+    await form.getByRole("button", { name: "保存" }).click();
+    await expect(form).toHaveCount(0);
+    await expect(card).toContainText("答えられる回数: 2 回");
+
+    // プレビュー：回数を数え、使い切ると「はずれ」。「答える前に戻す」で回数も戻る。保存はしない
+    await card.getByRole("button", { name: "プレビュー" }).click();
+    const preview = adm.locator("dialog.game-preview-dialog[open]");
+    await expect(preview).toContainText("残り 2 回");
+    const tryIn = async (word: string) => {
+      await preview.getByRole("textbox").fill(word);
+      await preview.getByRole("button", { name: "送る" }).click();
+    };
+    await tryIn("たいこ");
+    await expect(preview).toContainText("ちがいます。残り 1 回です。");
+    await tryIn("ちょうちん");
+    await expect(preview.locator(".game-keyword-result.out")).toHaveText("はずれ");
+    await expect(preview.locator(".game-done-stamp")).toBeVisible();
+    await expect(preview.locator(".quiz-banner")).toContainText("はずれ");
+    await expect(preview.getByRole("textbox")).toHaveCount(0);
+    await expect(preview).not.toContainText(keyword);
+    await preview.getByRole("button", { name: "答える前に戻す" }).click();
+    await expect(preview).toContainText("残り 2 回");
+    await preview.getByRole("button", { name: "閉じる" }).click();
+    expect((await getGame(game.gameId)).storedAnswerCount).toBe(0);
+
+    // 参加者：残りの回数が出て、不正解で減り、使い切ると入力欄が消えて「はずれ」
+    await admin.post(`/admin/games/${game.gameId}/open`);
+    await a.page.goto("/game");
+    await expect(a.page.getByText("残り 2 回")).toBeVisible();
+    const input = a.page.getByRole("textbox", { name: "合言葉" });
+    await input.fill("たいこ");
+    await a.page.getByRole("button", { name: "送る" }).click();
+    await expect(a.page.getByText("ちがいます。残り 1 回です。")).toBeVisible();
+    await input.fill("ちょうちん");
+    await a.page.getByRole("button", { name: "送る" }).click();
+    await expect(a.page.locator(".game-keyword-result.out")).toHaveText("はずれ");
+    await expect(a.page.getByText("回数を使い切りました")).toBeVisible();
+    await expect(a.page.locator(".game-done-stamp")).toBeVisible();
+    await expect(a.page.getByRole("textbox", { name: "合言葉" })).toHaveCount(0);
+    await expect(a.page.locator("body")).not.toContainText(keyword);
+    await a.page.goto("/");
+    await expect(a.page.locator(".quiz-banner")).toContainText("はずれ");
+    // 画面を通さずに送っても、使い切った後は正しい言葉でも受け付けない
+    const res = await a.page.request.put(`/api/game/${game.gameId}/answer`, { data: { text: keyword } });
+    expect(res.status()).toBe(409);
+
+    // 不正解だけの人は、正解した人に入らない
+    const dialog = await openAnswers(adm, game.name);
+    await expect(dialog).toContainText("まだ正解した人がいません。");
+    await admin.post(`/admin/games/${game.gameId}/confirm`);
+  });
+
   test("P1 抽選：参加は 1 回だけで、終了で当選が決まり、幹事には順番と抽選に入らなかった人が出て、取り消すと引き直しになる", async ({
     browser,
   }) => {

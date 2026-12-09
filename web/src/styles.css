@@ -2080,6 +2080,20 @@ table.game-number-answers td.game-voters {
   font-weight: 600;
 }
 
+/* 合言葉の回数を使い切った（はずれ） */
+.game-keyword-result.out {
+  margin: 0;
+  color: var(--danger);
+  font-size: 1.5rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.game-keyword-out-note {
+  margin: 0.25rem 0 0;
+  text-align: center;
+}
+
 .member-picker h2 .small {
   font-weight: normal;
 }
