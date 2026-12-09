@@ -1061,6 +1061,16 @@ describe("DynamoRepository", () => {
         ConditionExpression: "answeredAt = :expected",
         ExpressionAttributeValues: { ":expected": "2026-01-01T00:01:00.000Z" },
       });
+      // 不正解の回数も渡すと、回数も比べる（回数が無いときは、回数の項目が無いこと）
+      await repo.putGameAnswer(answer, { answeredAt: "t1", missCount: 2 });
+      await repo.putGameAnswer(answer, { answeredAt: "t1", missCount: undefined });
+      expect(ddb.commandCalls(PutCommand)[2]!.args[0].input).toMatchObject({
+        ConditionExpression: "answeredAt = :expected AND missCount = :missCount",
+        ExpressionAttributeValues: { ":expected": "t1", ":missCount": 2 },
+      });
+      expect(ddb.commandCalls(PutCommand)[3]!.args[0].input.ConditionExpression).toBe(
+        "answeredAt = :expected AND attribute_not_exists(missCount)",
+      );
       ddb.on(PutCommand).rejects(new ConditionalCheckFailedException({ message: "failed", $metadata: {} }));
       await expect(repo.putGameAnswer(answer, { answeredAt: undefined })).rejects.toBeInstanceOf(InvalidStateError);
     });

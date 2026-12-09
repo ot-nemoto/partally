@@ -248,6 +248,12 @@ export interface GameAnswerRecord {
   answeredAt: string;
 }
 
+/** 答えを保存するとき、保存済みの答えが読んだときのままかを確かめる値（putGameAnswer） */
+export interface GameAnswerExpectation {
+  answeredAt: string | undefined;
+  missCount?: number | undefined;
+}
+
 /** 管理者のログインを 1 回試す分を数えるときの値（数え方は api/src/admin-login-limit.ts） */
 export interface AdminLoginAttempt {
   /** 数える区切り（区切りの始まりの時刻） */
@@ -587,10 +593,11 @@ export interface Repository {
    */
   /**
    * 答えを保存する（答え直しは上書き）。expected を渡すと、保存済みの答えが読んだときのまま
-   * （answeredAt が同じ。undefined なら答えがまだ無い）のときだけ保存する。
+   * （answeredAt が同じ。undefined なら答えがまだ無い）のときだけ保存する。expected に missCount の項目を入れると、
+   * 不正解の回数も同じとき（undefined なら回数が無いとき）だけ保存する（合言葉の不正解は時刻を変えずに回数だけ足すため）。
    * @throws InvalidStateError expected を渡し、保存済みの答えが変わっていたとき
    */
-  putGameAnswer(answer: GameAnswerRecord, expected?: { answeredAt: string | undefined }): Promise<void>;
+  putGameAnswer(answer: GameAnswerRecord, expected?: GameAnswerExpectation): Promise<void>;
   /** 自分の答えを読む。consistent を付けると、直前の保存も必ず反映した値を読む */
   getGameAnswer(
     userId: string,

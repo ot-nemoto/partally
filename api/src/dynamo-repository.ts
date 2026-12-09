@@ -32,6 +32,7 @@ import {
   FavoriteLimitError,
   formatLabel,
   GameAlreadyOpenError,
+  type GameAnswerExpectation,
   type GameAnswerRecord,
   type GameChanges,
   type GameRecord,
@@ -1264,17 +1265,24 @@ export class DynamoRepository implements Repository {
     await this.batchWrite(answers.map((a) => ({ DeleteRequest: { Key: keys.gameAnswer(a.userId, a.gameId) } })));
   }
 
-  async putGameAnswer(answer: GameAnswerRecord, expected?: { answeredAt: string | undefined }) {
+  async putGameAnswer(answer: GameAnswerRecord, expected?: GameAnswerExpectation) {
     // 全員が一斉に答えるので、ゲームのアイテムを含むトランザクションにはしない（TransactionConflict が多発する）。
     // 呼び出し側の確認と保存の間に確定された答えは、点数の計算で answeredAt > confirmedAt として除く
+    // 合言葉の不正解は時刻を変えずに回数だけ足すので、渡されたときは不正解の回数も比べる
+    const missCheck =
+      expected === undefined || !("missCount" in expected)
+        ? undefined
+        : expected.missCount === undefined
+          ? { expression: " AND attribute_not_exists(missCount)", values: {} }
+          : { expression: " AND missCount = :missCount", values: { ":missCount": expected.missCount } };
     const condition =
       expected === undefined
         ? {}
         : expected.answeredAt === undefined
           ? { ConditionExpression: "attribute_not_exists(PK)" }
           : {
-              ConditionExpression: "answeredAt = :expected",
-              ExpressionAttributeValues: { ":expected": expected.answeredAt },
+              ConditionExpression: `answeredAt = :expected${missCheck?.expression ?? ""}`,
+              ExpressionAttributeValues: { ":expected": expected.answeredAt, ...missCheck?.values },
             };
     try {
       await this.client.send(

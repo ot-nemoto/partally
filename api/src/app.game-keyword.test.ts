@@ -183,6 +183,53 @@ describe("API", () => {
       expect((await a.request("GET", "/api/game/current")).body.game.myKeywordAttemptsLeft).toBe(1);
     });
 
+    it("合言葉を直した後に不正解を送っても、直す前の正解は残り、合言葉を戻すとまた数える", async () => {
+      const admin = await t.adminClient();
+      const base = { format: "keyword", name: "直して戻す", ranks };
+      const game = (await admin("POST", "/api/admin/games", { ...base, keyword: "あ" })).body.game;
+      await admin("POST", `/api/admin/games/${game.gameId}/open`);
+      const a = await participant("先に当てた人");
+      const send = (text: string) => a.request("PUT", `/api/game/${game.gameId}/answer`, { text });
+      expect((await send("あ")).body.correct).toBe(true);
+      const first = await t.repo.getGameAnswer(a.userId, game.gameId);
+      const edit = async (keyword: string) => {
+        const latest = (await admin("GET", "/api/admin/games")).body.games.find((g: any) => g.gameId === game.gameId);
+        return admin("PUT", `/api/admin/games/${game.gameId}`, { ...base, keyword, baseUpdatedAt: latest.updatedAt });
+      };
+      await edit("い");
+      expect((await send("う")).body).toMatchObject({ correct: false, game: { myKeywordCorrect: false } });
+      // 不正解の回数だけ足し、直す前の正解（言葉と時刻）は残す
+      expect(await t.repo.getGameAnswer(a.userId, game.gameId)).toMatchObject({
+        text: "あ",
+        answeredAt: first!.answeredAt,
+        missCount: 1,
+      });
+      expect((await edit("あ")).body.game.answerCount).toBe(1);
+    });
+
+    it("不正解だけの人が不正解を同時に送っても、回数を取りこぼさない（時刻が同じでも回数で比べる）", async () => {
+      const admin = await t.adminClient();
+      const game = (
+        await admin("POST", "/api/admin/games", { format: "keyword", name: "回数で比べる", keyword: "かぎ", ranks })
+      ).body.game;
+      await admin("POST", `/api/admin/games/${game.gameId}/open`);
+      const a = await participant("続けて外す人");
+      await a.request("PUT", `/api/game/${game.gameId}/answer`, { text: "1" });
+      const saved = await t.repo.getGameAnswer(a.userId, game.gameId);
+      // この送信を保存する直前に、別の端末から送った不正解が先に保存された（時刻はそのまま、回数だけ増える）
+      const put = t.repo.putGameAnswer.bind(t.repo);
+      const spy = vi.spyOn(t.repo, "putGameAnswer").mockImplementationOnce(async (answer, expected) => {
+        await put({ ...saved!, missCount: 2 });
+        return put(answer, expected);
+      });
+      try {
+        expect((await a.request("PUT", `/api/game/${game.gameId}/answer`, { text: "2" })).status).toBe(200);
+      } finally {
+        spy.mockRestore();
+      }
+      expect((await t.repo.getGameAnswer(a.userId, game.gameId))?.missCount).toBe(3);
+    });
+
     it("不正解を同時に送っても、回数を取りこぼさず、決めた回数を超えて試せない", async () => {
       const admin = await t.adminClient();
       const game = (

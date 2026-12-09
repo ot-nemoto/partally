@@ -604,11 +604,16 @@ export function GameFormDialog(props: {
         {error && <p className="error">{error}</p>}
         {incomplete && (
           <p className="error">
-            {voteGame
-              ? t("投票した人の点数が空欄です。", "The points for voters are empty.")
-              : majorityGame
-                ? t("多数派・少数派の点数が空欄です。", "The majority or minority points are empty.")
-                : t(`点数が空欄の${label}があります。`, `A ${label.toLowerCase()} has no points.`)}
+            {keywordGame
+              ? t(
+                  `答えられる回数は 1〜${GAME_KEYWORD_ATTEMPTS_MAX} 回にしてください（空欄なら何度でも）。`,
+                  `Set the tries per person to 1–${GAME_KEYWORD_ATTEMPTS_MAX} (leave blank for unlimited).`,
+                )
+              : voteGame
+                ? t("投票した人の点数が空欄です。", "The points for voters are empty.")
+                : majorityGame
+                  ? t("多数派・少数派の点数が空欄です。", "The majority or minority points are empty.")
+                  : t(`点数が空欄の${label}があります。`, `A ${label.toLowerCase()} has no points.`)}
           </p>
         )}
         {rankError && <p className="error">{rankError}</p>}
