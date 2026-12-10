@@ -109,6 +109,68 @@ describe("API", () => {
       expect(changed.body.game).toMatchObject({ answerCount: 0, storedAnswerCount: 5 });
     });
 
+    it("別の正解を登録すると、合言葉か別の正解のどれかで正解になり、直すと数え直す。結果の正解は合言葉だけ", async () => {
+      const admin = await t.adminClient();
+      const base = { format: "keyword", name: "夏祭り", keyword: "はなび", ranks };
+      const created = await admin("POST", "/api/admin/games", { ...base, keywordAliases: [" 花火 ", "fireworks"] });
+      expect(created.status).toBe(201);
+      const game = created.body.game;
+      expect(game).toMatchObject({ keyword: "はなび", keywordAliases: ["花火", "fireworks"] });
+      // 別の正解が無ければ、保存する項目を持たない（画面には空の一覧で返す）
+      const plain = (await admin("POST", "/api/admin/games", { ...base, name: "別の正解なし", keywordAliases: [] }))
+        .body.game;
+      expect(plain.keywordAliases).toEqual([]);
+      expect((await t.repo.getGame(plain.gameId))?.keywordAliases).toBeUndefined();
+      await admin("POST", `/api/admin/games/${game.gameId}/open`);
+      const [a, b, c] = [await participant("漢字の人"), await participant("英語の人"), await participant("ほかの人")];
+      const send = (who: typeof a, text: string) => who.request("PUT", `/api/game/${game.gameId}/answer`, { text });
+      // 参加者には合言葉も別の正解も返さない
+      const current = JSON.stringify((await a.request("GET", "/api/game/current")).body);
+      for (const word of ["はなび", "花火", "fireworks"]) expect(current).not.toContain(word);
+
+      let now = Date.now();
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        const tick = () => {
+          now += 1000;
+          vi.setSystemTime(now);
+        };
+        tick();
+        expect((await send(a, "花火")).body).toMatchObject({ correct: true, game: { myKeywordCorrect: true } });
+        tick();
+        expect((await send(b, "Fire Works")).body.correct).toBe(true);
+        tick();
+        expect((await send(c, "たいこ")).body.correct).toBe(false);
+        tick();
+        await admin("POST", `/api/admin/games/${game.gameId}/confirm`);
+      } finally {
+        vi.useRealTimers();
+      }
+      // 正解した順に点数が入る（どの言葉で正解したかは問わない）
+      expect((await me(a.request)).gamePoints).toBe(20);
+      expect((await me(b.request)).gamePoints).toBe(5);
+
+      // 結果の正解は合言葉だけ
+      const { settings } = (await admin("GET", "/api/admin/settings")).body;
+      await admin("PUT", "/api/admin/settings", { ...settings, gameResultsVisible: true });
+      const result = (await a.request("GET", "/api/game-results")).body.games.find(
+        (g: any) => g.gameId === game.gameId,
+      );
+      expect(result).toMatchObject({ correct: "はなび", myAnswer: "花火" });
+
+      // 終了した後に別の正解を直すと、今の合言葉・別の正解に合う答えだけで数え直す
+      const latest = (await admin("GET", "/api/admin/games")).body.games.find((g: any) => g.gameId === game.gameId);
+      const changed = await admin("PUT", `/api/admin/games/${game.gameId}`, {
+        ...base,
+        keywordAliases: ["fireworks"],
+        baseUpdatedAt: latest.updatedAt,
+      });
+      expect(changed.status).toBe(200);
+      expect(changed.body.game).toMatchObject({ keywordAliases: ["fireworks"], answerCount: 1 });
+      expect((await me(a.request)).gamePoints).toBe(0);
+      expect((await me(b.request)).gamePoints).toBe(20);
+    });
+
     it("答えられる回数を決めると、残りの回数を返し、使い切ると正解でも受け付けない。回数は後から直せる", async () => {
       const admin = await t.adminClient();
       const base = { format: "keyword", name: "3 回まで", keyword: "はなび", ranks };
@@ -296,6 +358,16 @@ describe("API", () => {
       expect(await bad({ keyword: " " })).toBe(400);
       expect(await bad({ keyword: "x".repeat(51) })).toBe(400);
       expect(await bad({ keyword: "a", correctNumber: 1 })).toBe(400);
+      // 別の正解: 合言葉と同じ言葉（揺れをなくすと同じものも）・重なり・空白だけ・11 個以上・合言葉が無いときは 400
+      expect(await bad({ keyword: "はなび", keywordAliases: ["ハナビ"] })).toBe(400);
+      expect(await bad({ keyword: "はなび", keywordAliases: ["花火", "花 火"] })).toBe(400);
+      expect(await bad({ keyword: "はなび", keywordAliases: [" "] })).toBe(400);
+      expect(await bad({ keyword: "a", keywordAliases: Array.from({ length: 11 }, (_, i) => `w${i}`) })).toBe(400);
+      expect(await bad({ keyword: "a", keywordAliases: Array.from({ length: 10 }, (_, i) => `w${i}`) })).toBe(201);
+      expect(await bad({ keywordAliases: ["花火"] })).toBe(400);
+      expect(
+        (await admin("POST", "/api/admin/games", { format: "vote", name: "投票", keywordAliases: ["a"] })).status,
+      ).toBe(400);
       expect(await bad({ keyword: "a", keywordMaxAttempts: 0 })).toBe(400);
       expect(await bad({ keyword: "a", keywordMaxAttempts: 101 })).toBe(400);
       expect(await bad({ keyword: "a", keywordMaxAttempts: 1.5 })).toBe(400);

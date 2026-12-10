@@ -239,6 +239,19 @@ export function normalizeKeyword(input: string): string {
 }
 
 /**
+ * 送った言葉が、合言葉か別の正解のどれかに合うか（表記の揺れは normalizeKeyword でなくす）。
+ * 合言葉が無ければ合わない（別の正解だけでは正解にしない）
+ */
+export function matchesKeyword(
+  game: { keyword?: string; keywordAliases?: readonly string[] },
+  text: string | undefined,
+): boolean {
+  if (game.keyword === undefined || text === undefined) return false;
+  const sent = normalizeKeyword(text);
+  return [game.keyword, ...(game.keywordAliases ?? [])].some((word) => normalizeKeyword(word) === sent);
+}
+
+/**
  * ゲームを開始できない理由（参加者が答えられない）。開始できるなら undefined。
  * 選択肢が 2 個に満たないクイズ・ドボン、合言葉の無い合言葉の形式は開始できない。
  * 点数・枠・正解の数は開始した後に決めてよいので、ここでは見ない（確定のとき gameConfirmProblem で見る）

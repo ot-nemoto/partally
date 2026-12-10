@@ -47,6 +47,8 @@ export interface GameArchiveItem {
   majorityPoints: number;
   minorityPoints: number;
   keyword?: string;
+  /** 合言葉の別の正解（前の版のファイルには無い。無ければ無し） */
+  keywordAliases?: string[];
   /** 合言葉で答えられる回数（前の版のファイルには無い。無ければ何度でも） */
   keywordMaxAttempts?: number;
   /** 入っていたラウンド（名前・ラウンドの並び・ラウンドの中の順）。取り込むとき、同じ名前のラウンドを作り直す */
@@ -152,6 +154,7 @@ export function parseGames(list: unknown[], file: (path: string) => Uint8Array |
       majorityPoints: raw.majorityPoints ?? undefined,
       minorityPoints: raw.minorityPoints ?? undefined,
       keyword: raw.keyword ?? undefined,
+      keywordAliases: raw.keywordAliases ?? undefined,
       keywordMaxAttempts: raw.keywordMaxAttempts ?? undefined,
     });
     if (!parsed.success) return fail(`${label}（${String(raw.name ?? "")}）: ${issueText(parsed.error.issues)}`);
@@ -185,6 +188,7 @@ export function parseGames(list: unknown[], file: (path: string) => Uint8Array |
       majorityPoints: parsed.data.majorityPoints ?? 0,
       minorityPoints: parsed.data.minorityPoints ?? 0,
       ...(parsed.data.keyword !== undefined ? { keyword: parsed.data.keyword } : {}),
+      ...(parsed.data.keywordAliases?.length ? { keywordAliases: parsed.data.keywordAliases } : {}),
       ...(parsed.data.keywordMaxAttempts !== undefined ? { keywordMaxAttempts: parsed.data.keywordMaxAttempts } : {}),
     });
   }

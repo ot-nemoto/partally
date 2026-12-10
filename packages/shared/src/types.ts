@@ -425,6 +425,8 @@ export interface GameDto {
   minorityPoints: number;
   /** 合言葉（管理画面だけ） */
   keyword?: string;
+  /** 合言葉の別の正解（管理画面だけ。無ければ空） */
+  keywordAliases: string[];
   /** 合言葉で、1 人が答えられる回数（正解を送った回も数える）。無ければ何度でも */
   keywordMaxAttempts?: number;
   /** 抽選で、確定したときに決めた順番（userId の並び。確定するまでは無い） */

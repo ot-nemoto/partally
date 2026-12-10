@@ -6,7 +6,7 @@ import {
   type GameDto,
   majoritySideLabel,
   majoritySides,
-  normalizeKeyword,
+  matchesKeyword,
   ordinal,
   rankNumberAnswers,
   rankRangeOf,
@@ -300,13 +300,12 @@ function LotteryAnswers(props: { game: GameDto; answers: GameAnswersResponse["an
   );
 }
 
-/** 合言葉で、正解した順に番号・名前・入れた言葉・点数（今の合言葉に合わない答えは数えない） */
+/** 合言葉で、正解した順に番号・名前・入れた言葉・点数（今の合言葉・別の正解に合わない答えは数えない） */
 function KeywordAnswers(props: { game: GameDto; answers: GameAnswersResponse["answers"] }) {
   const t = useT();
   const { game } = props;
-  const keyword = normalizeKeyword(game.keyword ?? "");
   const correct = props.answers
-    .filter((a) => a.text !== undefined && normalizeKeyword(a.text) === keyword)
+    .filter((a) => matchesKeyword(game, a.text))
     .sort((a, b) => a.answeredAt.localeCompare(b.answeredAt) || a.userId.localeCompare(b.userId));
   const stale = props.answers.length - correct.length;
   if (correct.length === 0 && stale === 0)

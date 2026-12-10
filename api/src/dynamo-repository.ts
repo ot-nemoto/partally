@@ -960,6 +960,8 @@ export class DynamoRepository implements Repository {
     else remove.push("correctNumber");
     if (changes.keyword !== undefined) set.push("keyword = :keyword");
     else remove.push("keyword");
+    if (changes.keywordAliases?.length) set.push("keywordAliases = :keywordAliases");
+    else remove.push("keywordAliases");
     if (changes.keywordMaxAttempts !== undefined) set.push("keywordMaxAttempts = :keywordMaxAttempts");
     else remove.push("keywordMaxAttempts");
     try {
@@ -983,6 +985,7 @@ export class DynamoRepository implements Repository {
             ...(changes.imageId ? { ":imageId": changes.imageId } : {}),
             ...(changes.correctNumber !== undefined ? { ":correctNumber": changes.correctNumber } : {}),
             ...(changes.keyword !== undefined ? { ":keyword": changes.keyword } : {}),
+            ...(changes.keywordAliases?.length ? { ":keywordAliases": changes.keywordAliases } : {}),
             ...(changes.keywordMaxAttempts !== undefined ? { ":keywordMaxAttempts": changes.keywordMaxAttempts } : {}),
             ...(check ? { ":expected": expectedUpdatedAt } : {}),
           },
@@ -1545,6 +1548,7 @@ function toGameRecord(item: Record<string, unknown>): GameRecord {
     majorityPoints: Number(item.majorityPoints ?? 0),
     minorityPoints: Number(item.minorityPoints ?? 0),
     keyword: item.keyword as string | undefined,
+    keywordAliases: Array.isArray(item.keywordAliases) ? (item.keywordAliases as unknown[]).map(String) : undefined,
     keywordMaxAttempts: item.keywordMaxAttempts === undefined ? undefined : Number(item.keywordMaxAttempts),
     drawOrder: item.drawOrder as string[] | undefined,
     slots: ((item.slots ?? []) as Record<string, unknown>[]).map((s) => ({
