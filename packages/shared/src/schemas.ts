@@ -595,12 +595,17 @@ export const ROUND_NAME_MAX_LENGTH = 50;
 /** 1 ラウンドに入れられるゲームの数 */
 export const ROUND_GAMES_MAX = 20;
 
+/** ラウンドの出し方。all: 全問をまとめて出す。sequential: 1 問ずつ順に出す（#367） */
+export const ROUND_MODES = ["all", "sequential"] as const;
+export type RoundMode = (typeof ROUND_MODES)[number];
+
 /**
  * ラウンドの作成・更新。gameIds は参加者に出す順。1 つのゲームが入れるラウンドは 1 つまで。
- * 開始中・終了済みのラウンドのゲームは出し入れできない（名前は直せる）
+ * 開始中・終了済みのラウンドのゲームと出し方は変えられない（名前は直せる）。mode を省くと、作成ではまとめて出す、更新では今のまま
  */
 export const roundRequestSchema = z.object({
   name: normalized(ROUND_NAME_MAX_LENGTH),
+  mode: z.enum(ROUND_MODES).optional(),
   gameIds: z
     .array(idSchema)
     .max(ROUND_GAMES_MAX, `1 つのラウンドに入れられるゲームは ${ROUND_GAMES_MAX} 個までです`)
