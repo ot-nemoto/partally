@@ -3,6 +3,7 @@ import {
   GAME_CHOICES_MAX,
   GAME_CHOICES_MIN,
   GAME_DESCRIPTION_MAX_LENGTH,
+  GAME_KEYWORD_ALIASES_MAX,
   GAME_KEYWORD_ATTEMPTS_MAX,
   GAME_KEYWORD_MAX_LENGTH,
   GAME_NAME_MAX_LENGTH,
@@ -90,6 +91,14 @@ const SLOT_PLACEHOLDERS: [ja: string, en: string][] = [
   ["例: ベスト 4", "e.g. Semifinalist"],
 ];
 
+/** 別の正解の入力（1 行に 1 つ）を、送る形にする（空の行は除く） */
+function aliasLines(text: string): string[] {
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+}
+
 export function GameFormDialog(props: {
   game?: GameDto;
   onClose: () => void;
@@ -133,6 +142,8 @@ export function GameFormDialog(props: {
   const [majorityPoints, setMajorityPoints] = useState(game?.majorityPoints ?? 10);
   const [minorityPoints, setMinorityPoints] = useState(game?.minorityPoints ?? 0);
   const [keyword, setKeyword] = useState(game?.keyword ?? "");
+  // 別の正解は 1 行に 1 つ
+  const [keywordAliases, setKeywordAliases] = useState((game?.keywordAliases ?? []).join("\n"));
   // 空欄（NaN）なら何度でも
   const [keywordMaxAttempts, setKeywordMaxAttempts] = useState(game?.keywordMaxAttempts ?? Number.NaN);
   const [image, setImage] = useState<ImageDraft>({ imageId: game?.imageId, url: game?.imageUrl });
@@ -227,6 +238,7 @@ export function GameFormDialog(props: {
       // 空なら、まだ決めていない（合言葉が無いと開始できない）。開始した後は外せないので、空白だけでもそのまま送り、
       // 「外せません」ではなく「文字を入れてください」で断られるようにする
       keyword: keywordGame && (keywordRequired || keyword.trim() !== "") ? keyword : undefined,
+      keywordAliases: keywordGame ? aliasLines(keywordAliases) : undefined,
       keywordMaxAttempts: keywordGame && !Number.isNaN(keywordMaxAttempts) ? keywordMaxAttempts : undefined,
       // 開いた後にほかで直されていたら、上書きせずに知らせる
       baseUpdatedAt: game?.updatedAt,
@@ -359,6 +371,24 @@ export function GameFormDialog(props: {
                   {t(
                     "参加者には見せません。空のままでも保存できますが、合言葉が無いと開始できません。終了した後に直すと、今の合言葉に合う答えだけで数え直します。",
                     "Not shown to participants. You can save without it, but the game can’t start until it has one. If you change it after ending, only answers that match the new keyword are counted.",
+                  )}
+                </span>
+              </label>
+            )}
+            {keywordGame && (
+              <label className="field">
+                <span>{t("別の正解（任意・1 行に 1 つ）", "Other correct answers (optional, one per line)")}</span>
+                <textarea
+                  value={keywordAliases}
+                  onChange={(e) => setKeywordAliases(e.target.value)}
+                  rows={3}
+                  placeholder={t("例: 花火\nfireworks", "e.g. fireworks\nfirework")}
+                  autoComplete="off"
+                />
+                <span className="muted small">
+                  {t(
+                    `合言葉のほかに正解にする言葉（${GAME_KEYWORD_ALIASES_MAX} 個まで）。全角・半角、大文字・小文字、カタカナ・ひらがな、空白の違いは入れなくても同じ言葉として扱います。参加者には見せません。`,
+                    `Words also accepted besides the keyword (up to ${GAME_KEYWORD_ALIASES_MAX}). Differences in full-/half-width, case, katakana/hiragana and spaces are already treated as the same. Not shown to participants.`,
                   )}
                 </span>
               </label>

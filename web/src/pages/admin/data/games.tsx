@@ -52,6 +52,7 @@ export async function exportGames(): Promise<GameArchiveItem[]> {
       majorityPoints: g.majorityPoints,
       minorityPoints: g.minorityPoints,
       keyword: g.keyword,
+      ...(g.keywordAliases.length ? { keywordAliases: g.keywordAliases } : {}),
       keywordMaxAttempts: g.keywordMaxAttempts,
       round: roundOf.get(g.gameId),
     });
@@ -116,6 +117,7 @@ export async function importGame(item: GameArchiveItem): Promise<string> {
     majorityPoints: item.format === "majority" ? item.majorityPoints : undefined,
     minorityPoints: item.format === "majority" ? item.minorityPoints : undefined,
     keyword: item.keyword,
+    keywordAliases: item.keywordAliases,
     keywordMaxAttempts: item.keywordMaxAttempts,
   };
   return (await api<GameResponse>("POST", "/admin/games", body)).game.gameId;

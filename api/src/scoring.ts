@@ -6,7 +6,7 @@ import {
   type GameAwardDto,
   type GameFormat,
   majoritySideLabel,
-  normalizeKeyword,
+  matchesKeyword,
   type ParticipantRankingResponse,
   type PointKey,
   type RankingEntryDto,
@@ -443,9 +443,12 @@ export function toParticipantRanking(
   return { generatedAt: ranking.generatedAt, hideNames, hidePoints, ranking: result };
 }
 
-/** 合言葉に合っているか（表記の揺れは normalizeKeyword でなくす）。合言葉が無ければ合わない */
-export function isKeywordCorrect(game: Pick<GameRecord, "keyword">, text: string | undefined): boolean {
-  return game.keyword !== undefined && text !== undefined && normalizeKeyword(text) === normalizeKeyword(game.keyword);
+/** 合言葉か別の正解に合っているか（表記の揺れは normalizeKeyword でなくす）。合言葉が無ければ合わない */
+export function isKeywordCorrect(
+  game: Pick<GameRecord, "keyword" | "keywordAliases">,
+  text: string | undefined,
+): boolean {
+  return matchesKeyword(game, text);
 }
 
 /**

@@ -52,6 +52,8 @@ type Game = {
   storedAnswerCount: number;
   /** 抽選を終了したときに決めた順番 */
   drawOrder?: string[];
+  /** 合言葉の別の正解 */
+  keywordAliases?: string[];
 };
 
 /** クイズを下書きで作る（選択肢は「北海道」10 点・「沖縄」0 点）。名前は保存された名前（NFKC でそろう）を返す */
@@ -864,6 +866,53 @@ test.describe("形式別", () => {
     // 不正解だけの人は、正解した人に入らない
     const dialog = await openAnswers(adm, game.name);
     await expect(dialog).toContainText("まだ正解した人がいません。");
+    await admin.post(`/admin/games/${game.gameId}/confirm`);
+  });
+
+  test("P1 合言葉の別の正解：幹事が編集画面で登録すると、別の正解でも正解になり、プレビューでも試せる。参加者には見せない", async ({
+    browser,
+  }) => {
+    const a = await participant(browser, admin, unique("別解 一郎"));
+    const game = await createGame({
+      format: "keyword",
+      name: "夏祭りの合言葉",
+      keyword: "はなび",
+      ranks: [{ from: 1, to: 3, points: 10 }],
+    });
+
+    // 編集画面で 1 行に 1 つ入れると、カードに出る
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/games");
+    const card = gameCard(adm, game.name);
+    await card.getByRole("button", { name: "編集" }).click();
+    const form = adm.locator("dialog.game-dialog[open]");
+    await form.getByRole("textbox", { name: /^別の正解/ }).fill("花火\n\nfireworks\n");
+    await form.getByRole("button", { name: "保存" }).click();
+    await expect(form).toHaveCount(0);
+    await expect(card).toContainText("別の正解: 花火、fireworks");
+    expect((await getGame(game.gameId)).keywordAliases).toEqual(["花火", "fireworks"]);
+
+    // プレビュー：別の正解でも正解になる
+    await card.getByRole("button", { name: "プレビュー" }).click();
+    const preview = adm.locator("dialog.game-preview-dialog[open]");
+    await preview.getByRole("textbox").fill("花火");
+    await preview.getByRole("button", { name: "送る" }).click();
+    await expect(preview).toContainText("正解です！");
+    await preview.getByRole("button", { name: "閉じる" }).click();
+
+    // 参加者：別の正解（大文字でも）で正解になる。合言葉も別の正解も画面には出ない
+    await admin.post(`/admin/games/${game.gameId}/open`);
+    await a.page.goto("/game");
+    await expect(a.page.getByRole("textbox", { name: "合言葉" })).toBeVisible();
+    for (const word of ["はなび", "花火", "fireworks"]) await expect(a.page.locator("body")).not.toContainText(word);
+    await a.page.getByRole("textbox", { name: "合言葉" }).fill("FIREWORKS");
+    await a.page.getByRole("button", { name: "送る" }).click();
+    await expect(a.page.getByText("正解です！")).toBeVisible();
+
+    // 幹事の回答者の一覧には、入れた言葉が出る
+    const dialog = await openAnswers(adm, game.name);
+    await expect(dialog).toContainText("正解 1 人");
+    await expect(dialog.locator("tbody tr").nth(0)).toContainText("FIREWORKS");
     await admin.post(`/admin/games/${game.gameId}/confirm`);
   });
 

@@ -128,6 +128,7 @@ export function toGameDto(
     majorityPoints: game.majorityPoints,
     minorityPoints: game.minorityPoints,
     keyword: game.keyword,
+    keywordAliases: game.keywordAliases ?? [],
     keywordMaxAttempts: game.keywordMaxAttempts,
     drawOrder: game.drawOrder,
     answerCount: answers.length,

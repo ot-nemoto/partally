@@ -389,6 +389,12 @@ export function AdminGames() {
                     ) : (
                       <strong>{g.keyword}</strong>
                     )}
+                    {g.keywordAliases.length > 0 && (
+                      <>
+                        {t("・別の正解: ", " · Also accepted: ")}
+                        <strong>{g.keywordAliases.join(t("、", ", "))}</strong>
+                      </>
+                    )}
                     {t("・答えられる回数: ", " · Tries: ")}
                     <strong>
                       {g.keywordMaxAttempts === undefined

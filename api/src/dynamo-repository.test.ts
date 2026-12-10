@@ -839,9 +839,9 @@ describe("DynamoRepository", () => {
       });
       await repo.updateGame("G1", changes, "t3");
       expect(ddb.commandCalls(UpdateCommand)[1]!.args[0].input.ConditionExpression).toBe("attribute_exists(PK)");
-      // 画像・正解の数・合言葉・答えられる回数が無ければ消し、あれば付ける（0 も正解の数として付ける）
+      // 画像・正解の数・合言葉・別の正解・答えられる回数が無ければ消し、あれば付ける（0 も正解の数として付ける）
       expect(ddb.commandCalls(UpdateCommand)[1]!.args[0].input.UpdateExpression).toMatch(
-        / REMOVE imageId, correctNumber, keyword, keywordMaxAttempts$/,
+        / REMOVE imageId, correctNumber, keyword, keywordAliases, keywordMaxAttempts$/,
       );
       await repo.updateGame(
         "G1",
@@ -850,7 +850,7 @@ describe("DynamoRepository", () => {
       );
       expect(ddb.commandCalls(UpdateCommand)[2]!.args[0].input).toMatchObject({
         UpdateExpression: expect.stringMatching(
-          /, imageId = :imageId, correctNumber = :correctNumber REMOVE keyword, keywordMaxAttempts$/,
+          /, imageId = :imageId, correctNumber = :correctNumber REMOVE keyword, keywordAliases, keywordMaxAttempts$/,
         ),
         ExpressionAttributeValues: {
           ":imageId": "IMG1",
@@ -870,18 +870,21 @@ describe("DynamoRepository", () => {
       await expect(repo.updateGame("G1", changes, "t4", "old")).rejects.toBeInstanceOf(NotFoundError);
     });
 
-    it("合言葉と答えられる回数を付けて更新し、読み戻す", async () => {
-      ddb.on(UpdateCommand).resolves({
-        Attributes: { ...gameItem("open"), format: "keyword", keyword: "かぎ", keywordMaxAttempts: 3 },
-      });
-      const updated = await repo.updateGame("G1", { ...changes, keyword: "かぎ", keywordMaxAttempts: 3 }, "t2");
+    it("合言葉・別の正解・答えられる回数を付けて更新し、読み戻す（別の正解が空なら項目ごと消す）", async () => {
+      const stored = { keyword: "かぎ", keywordAliases: ["鍵", "key"], keywordMaxAttempts: 3 };
+      ddb.on(UpdateCommand).resolves({ Attributes: { ...gameItem("open"), format: "keyword", ...stored } });
+      const updated = await repo.updateGame("G1", { ...changes, ...stored }, "t2");
       expect(ddb.commandCalls(UpdateCommand)[0]!.args[0].input).toMatchObject({
         UpdateExpression: expect.stringMatching(
-          /, keyword = :keyword, keywordMaxAttempts = :keywordMaxAttempts REMOVE imageId, correctNumber$/,
+          /, keyword = :keyword, keywordAliases = :keywordAliases, keywordMaxAttempts = :keywordMaxAttempts REMOVE imageId, correctNumber$/,
         ),
-        ExpressionAttributeValues: { ":keyword": "かぎ", ":keywordMaxAttempts": 3 },
+        ExpressionAttributeValues: { ":keyword": "かぎ", ":keywordAliases": ["鍵", "key"], ":keywordMaxAttempts": 3 },
       });
-      expect(updated).toMatchObject({ keyword: "かぎ", keywordMaxAttempts: 3 });
+      expect(updated).toMatchObject(stored);
+      await repo.updateGame("G1", { ...changes, keyword: "かぎ", keywordAliases: [] }, "t3");
+      expect(ddb.commandCalls(UpdateCommand)[1]!.args[0].input.UpdateExpression).toMatch(
+        / REMOVE imageId, correctNumber, keywordAliases, keywordMaxAttempts$/,
+      );
     });
 
     it("形式を持つ前に作ったゲームは、結果入力として読む", async () => {
