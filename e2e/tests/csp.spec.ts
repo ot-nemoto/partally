@@ -184,6 +184,7 @@ test("CSP 管理画面：ログイン・各画面・QR の印刷・データの�
     "/admin/tokens",
     "/admin/photos",
     "/admin/games",
+    "/admin/games/rounds",
     "/admin/prizes",
     "/admin/schedule",
     "/admin/settings",

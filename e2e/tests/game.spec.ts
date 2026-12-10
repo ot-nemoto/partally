@@ -97,6 +97,13 @@ const gameCard = (page: Page, name: string) =>
 const roundCard = (page: Page, name: string) =>
   page.locator("article.round-card").filter({ has: page.getByRole("heading", { name, exact: true }) });
 
+/** 管理画面の「ゲーム」「ラウンド」の表示を切り替えるタブ（開催中の印も名前に入る） */
+const viewTab = (page: Page, name: "ゲーム" | "ラウンド") =>
+  page.getByRole("navigation", { name: "表示の切り替え" }).getByRole("link", { name: new RegExp(`^${name}`) });
+
+/** ゲームの表示で、ラウンドに入っているゲームも出すかの切り替え */
+const withRoundsSwitch = (page: Page) => page.getByRole("switch", { name: "ラウンドに入っているゲームも出す" });
+
 /** API が 409 で断ったこと（エラーの文は「POST /admin/... → 409 {...}」。パスや本文の「409」には当てない） */
 const CONFLICT = /→ 409 /;
 
@@ -130,22 +137,32 @@ test.describe("ゲーム共通", () => {
     const card = gameCard(adm, other.name);
     await expect(card.getByRole("button", { name: "開始" })).toBeDisabled();
     await expect(card).toContainText("開催中のゲームを終了するか中断すると、開始できます。");
+    // 1 問だけの開催中は、「ゲーム」のタブに印が付く
+    await expect(viewTab(adm, "ゲーム")).toContainText("開催中");
+    await expect(viewTab(adm, "ラウンド")).not.toContainText("開催中");
+    await viewTab(adm, "ラウンド").click();
+    await expect(adm).toHaveURL(/\/admin\/games\/rounds$/);
     await expect(roundCard(adm, round.name).getByRole("button", { name: "開始" })).toBeDisabled();
     // 画面を通さずに送っても断られる
     await expect(admin.post(`/admin/games/${other.gameId}/open`)).rejects.toThrow(CONFLICT);
     await expect(admin.post(`/admin/rounds/${round.roundId}/open`)).rejects.toThrow(CONFLICT);
 
     // 開催中のゲームを中断すると、開始できるようになる
+    await viewTab(adm, "ゲーム").click();
+    await expect(adm).toHaveURL(/\/admin\/games$/);
     await gameCard(adm, live.name).getByRole("button", { name: "中断" }).click();
     await acceptConfirm(adm);
     await expect(card.getByRole("button", { name: "開始" })).toBeEnabled();
+    await viewTab(adm, "ラウンド").click();
     await expect(roundCard(adm, round.name).getByRole("button", { name: "開始" })).toBeEnabled();
 
-    // ラウンドが開催中のときも、ほかのゲームは開始できない
+    // ラウンドが開催中のときも、ほかのゲームは開始できない。「ゲーム」の表示から、開催中のラウンドがどこにあるかが分かる
     await admin.post(`/admin/rounds/${round.roundId}/open`);
-    await adm.reload();
+    await adm.goto("/admin/games");
     await expect(card.getByRole("button", { name: "開始" })).toBeDisabled();
     await expect(card).toContainText("開催中のゲームを終了するか中断すると、開始できます。");
+    await expect(card).toContainText("（開催中のラウンドは「ラウンド」にあります）");
+    await expect(viewTab(adm, "ラウンド")).toContainText("開催中");
     await expect(admin.post(`/admin/games/${other.gameId}/open`)).rejects.toThrow(CONFLICT);
   });
 
@@ -255,20 +272,25 @@ test.describe("ラウンド", () => {
 
     const { page: adm } = await adminPage(browser);
     await adm.goto("/admin/games");
-    // ラウンドに入っているゲームは、1 問だけでは開始できない
+    // ラウンドに入っているゲームは、1 問だけでは開始できない（ゲームの表示では、切り替えると出る）
+    await withRoundsSwitch(adm).check();
     const q1Card = gameCard(adm, q1.name);
     await expect(q1Card.locator(".game-round-chip")).toContainText(round.name);
     await expect(q1Card.getByRole("button", { name: "開始" })).toHaveCount(0);
     await expect(admin.post(`/admin/games/${q1.gameId}/open`)).rejects.toThrow(CONFLICT);
 
     await a.page.goto("/");
+    await adm.goto("/admin/games/rounds");
     const rCard = roundCard(adm, round.name);
     await rCard.getByRole("button", { name: "開始" }).click();
     await acceptConfirm(adm);
     await expect(rCard.locator(".status")).toHaveText("開催中");
     // ラウンドに入っているゲームは、1 問だけでは終了もできない
+    await adm.goto("/admin/games");
+    await expect(q1Card.locator(".status")).toHaveText("開催中");
     await expect(q1Card.getByRole("button", { name: "終了" })).toHaveCount(0);
     await expect(admin.post(`/admin/games/${q1.gameId}/confirm`)).rejects.toThrow(CONFLICT);
+    await adm.goto("/admin/games/rounds");
 
     const banner = a.page.locator(".quiz-banner");
     await expect(banner).toContainText("問題が出ています", { timeout: 15_000 });
@@ -327,9 +349,20 @@ test.describe("ラウンド", () => {
     const name = unique("管理のラウンド");
     const { page: adm } = await adminPage(browser);
     await adm.goto("/admin/games");
-
-    await adm.locator(".rounds-head").getByRole("button", { name: "ラウンドを作る" }).click();
+    await viewTab(adm, "ラウンド").click();
     const dialog = adm.locator("dialog[open]");
+
+    // 作るダイアログを開いたまま「戻る」でゲームの表示へ移ると閉じ、ラウンドの表示に戻っても勝手には開かない
+    await adm.getByRole("button", { name: "ラウンドを作る" }).click();
+    await expect(dialog).toBeVisible();
+    await adm.goBack();
+    await expect(adm).toHaveURL(/\/admin\/games$/);
+    await expect(dialog).toHaveCount(0);
+    await viewTab(adm, "ラウンド").click();
+    await expect(adm.getByRole("button", { name: "ラウンドを作る" })).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+
+    await adm.getByRole("button", { name: "ラウンドを作る" }).click();
     await dialog.getByLabel("名前").fill(name);
     for (const g of [g1, g2, g3]) {
       await dialog.locator("li", { hasText: g.name }).getByRole("button", { name: "追加" }).click();
@@ -349,11 +382,41 @@ test.describe("ラウンド", () => {
     await expect(listed.nth(1)).toContainText(g3.name);
     const mine = (await admin.get("/admin/rounds")).rounds.find((r: { name: string }) => r.name === name);
     expect(mine.gameIds).toEqual([g1.gameId, g3.gameId]);
+
+    // 中のゲームは、ラウンドのカードからプレビュー・編集できる。編集した名前はカードにすぐ出る
+    await listed.nth(0).getByRole("button", { name: "プレビュー" }).click();
+    const preview = adm.locator("dialog.game-preview-dialog[open]");
+    await expect(preview).toContainText(g1.name);
+    await preview.getByRole("button", { name: "閉じる", exact: true }).click();
+    await expect(preview).toHaveCount(0);
+    await listed.nth(0).getByRole("button", { name: "編集" }).click();
+    const form = adm.locator("dialog.game-dialog[open]");
+    const renamed = `${g1.name} 改`;
+    await form.getByLabel("名前", { exact: true }).fill(renamed);
+    await form.getByRole("button", { name: "保存" }).click();
+    await expect(form).toHaveCount(0);
+    await expect(listed.nth(0)).toContainText(renamed);
+
+    // ゲームの表示は、初めはラウンドに入っていないゲームだけを出し、切り替えるとラウンドのゲームも出す（リロードしても表示は同じ）
+    await viewTab(adm, "ゲーム").click();
+    await expect(gameCard(adm, g2.name)).toBeVisible();
     await expect(gameCard(adm, g2.name).locator(".game-round-chip")).toHaveCount(0);
+    await expect(gameCard(adm, renamed)).toHaveCount(0);
+    // 件数はほかのテストのラウンドのゲームも数えるので、数は決めずに案内の文で確かめる
+    await expect(adm.locator(".admin-games")).toContainText(
+      /ラウンドに入っているゲーム \d+ 件は「ラウンド」で見られます/,
+    );
+    await withRoundsSwitch(adm).check();
+    await expect(gameCard(adm, renamed).locator(".game-round-chip")).toContainText(name);
+    await adm.reload();
+    await expect(withRoundsSwitch(adm)).toBeChecked();
+    await expect(gameCard(adm, renamed)).toBeVisible();
+    await withRoundsSwitch(adm).uncheck();
+    await expect(gameCard(adm, renamed)).toHaveCount(0);
 
     // ラウンドの並べ替え：後ろに足したラウンドを「上へ」で 1 つ前に出す
     const { round: later } = await admin.post("/admin/rounds", { name: unique("後のラウンド"), gameIds: [] });
-    await adm.reload();
+    await adm.goto("/admin/games/rounds");
     await roundCard(adm, later.name).getByRole("button", { name: "上へ" }).click();
     await expect
       .poll(async () => {
@@ -366,7 +429,8 @@ test.describe("ラウンド", () => {
     await card.getByRole("button", { name: "削除" }).click();
     await acceptConfirm(adm);
     await expect(card).toHaveCount(0);
-    for (const g of [g1, g3]) {
+    await viewTab(adm, "ゲーム").click();
+    for (const g of [{ ...g1, name: renamed }, g3]) {
       expect((await getGame(g.gameId))?.status).toBe("draft");
       await expect(gameCard(adm, g.name).locator(".game-round-chip")).toHaveCount(0);
       await expect(gameCard(adm, g.name).getByRole("button", { name: "開始" })).toBeVisible();
@@ -387,7 +451,7 @@ test.describe("ラウンド", () => {
     await admin.post(`/admin/rounds/${round.roundId}/open`);
 
     const { page: adm } = await adminPage(browser);
-    await adm.goto("/admin/games");
+    await adm.goto("/admin/games/rounds");
     const card = roundCard(adm, round.name);
     const end = card.getByRole("button", { name: "終了" });
     await expect(end).toBeDisabled();
@@ -436,7 +500,7 @@ test.describe("ラウンド", () => {
       name: unique("作りかけのラウンド"),
       gameIds: [quiz.gameId, keyword.gameId],
     });
-    await adm.reload();
+    await adm.goto("/admin/games/rounds");
     const rc = roundCard(adm, round.name);
     await expect(rc.getByRole("button", { name: "開始" })).toBeDisabled();
     await expect(rc.locator(".game-problem")).toContainText(`「${name}」: 選択肢を 2 個以上入れてから開始してください`);

@@ -62,6 +62,7 @@ function AppRoutes() {
         <Route path="photos" element={<AdminPhotos />} />
         <Route path="quizzes" element={<Navigate to="/admin/games" replace />} />
         <Route path="games" element={<AdminGames />} />
+        <Route path="games/rounds" element={<AdminGames view="rounds" />} />
         <Route path="prizes" element={<AdminPrizes />} />
         <Route path="schedule" element={<AdminSchedule />} />
         <Route path="settings" element={<AdminSettings />} />
