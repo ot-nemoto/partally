@@ -248,6 +248,33 @@ describe("API", () => {
         expect((await admin("POST", `/api/admin/games/${solo.gameId}/open`)).status).toBe(200);
       });
 
+      it("開始中のラウンドのゲームは削除できない。中が空になったラウンドも中断でき、開催中の印が残らない", async () => {
+        const admin = await t.adminClient();
+        const [q1, q2] = [await quiz(admin, "V1"), await quiz(admin, "V2")];
+        const id = (
+          await admin("POST", "/api/admin/rounds", {
+            name: "消す",
+            mode: "sequential",
+            gameIds: [q1.gameId, q2.gameId],
+          })
+        ).body.round.roundId;
+        await step(admin, id, "open");
+        await step(admin, id, "confirm");
+        // 問題の間の、下書きの問題も終了した問題も、開始中のラウンドにあるうちは消せない
+        expect((await admin("DELETE", `/api/admin/games/${q2.gameId}`)).status).toBe(409);
+        expect((await admin("DELETE", `/api/admin/games/${q1.gameId}`)).status).toBe(409);
+        expect(
+          (await admin("GET", `/api/admin/rounds`)).body.rounds.find((r: any) => r.roundId === id).gameIds,
+        ).toEqual([q1.gameId, q2.gameId]);
+
+        // 前の版などで中が空になっても、中断で下書きに戻り、印も消える
+        const round = await t.repo.getRound(id);
+        await t.repo.updateRound(id, { gameIds: [] }, "2026-01-01T00:00:00.000Z", { anyStatus: true });
+        expect(round?.status).toBe("open");
+        expect((await step(admin, id, "stop")).body.round.status).toBe("draft");
+        expect(await t.repo.getOpenState()).toBeUndefined();
+      });
+
       it("出し方は下書きのときだけ変えられる。開始できない問題は、出すときに理由を返す。まとめて出すラウンドに次は無い", async () => {
         const admin = await t.adminClient();
         const q1 = await quiz(admin, "U1");

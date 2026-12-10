@@ -564,6 +564,17 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
   app.delete("/admin/games/:gameId", async (c) => {
     const game = await repo.getGame(c.req.param("gameId"));
     if (!game) return fail(c, 404, "not_found");
+    // 開始中のラウンドのゲームは消さない（1 問ずつ出すラウンドは、開始中でも下書き・終了のゲームがある。
+    // 消すとラウンドを進められず、終了・中断もできなくなる）
+    const inOpenRound = (await repo.listRounds()).some((r) => r.status === "open" && r.gameIds.includes(game.gameId));
+    if (inOpenRound) {
+      return fail(
+        c,
+        409,
+        "invalid_state",
+        "開始中のラウンドに入っているゲームは、ラウンドを終了するか中断してから削除してください",
+      );
+    }
     try {
       await repo.deleteGame(game.gameId);
       await removeImages(gameImageIds(game));
@@ -716,13 +727,16 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       const round = await repo.getRound(c.req.param("roundId") ?? "");
       if (!round) return fail(c, 404, "not_found");
       if (!allowed.includes(round.status)) return fail(c, 409, "invalid_state", message);
-      if (round.gameIds.length === 0) return fail(c, 409, "invalid_state", "ラウンドにゲームが入っていません");
       const games = (await Promise.all(round.gameIds.map((id) => repo.getGame(id)))).filter(
         (g): g is GameRecord => g !== undefined,
       );
-      // 1 問ずつ出すラウンドは、開始・中断・終了で 1 問ずつ進める（終了の取り消しは、まとめて出すときと同じく全問を戻す）
+      // 1 問ずつ出すラウンドの中断は、中が空になっていても通す（開催中の印を残さないように）
+      if (round.mode === "sequential" && round.status === "open" && to === "draft") {
+        return sequentialStep(c, round, games, "draft");
+      }
+      if (round.gameIds.length === 0) return fail(c, 409, "invalid_state", "ラウンドにゲームが入っていません");
+      // 1 問ずつ出すラウンドは、開始・終了で 1 問ずつ進める（終了の取り消しは、まとめて出すときと同じく全問を戻す）
       if (round.mode === "sequential" && to !== "draft") return sequentialStep(c, round, games, to);
-      if (round.mode === "sequential" && round.status === "open") return sequentialStep(c, round, games, "draft");
       // 開始・終了できない問題があれば、まとめて知らせる
       const check = to === "open" ? gameStartProblem : to === "confirmed" ? gameConfirmProblem : undefined;
       if (check) {
