@@ -116,6 +116,11 @@ describe("API", () => {
       expect(created.status).toBe(201);
       const game = created.body.game;
       expect(game).toMatchObject({ keyword: "はなび", keywordAliases: ["花火", "fireworks"] });
+      // 別の正解が無ければ、保存する項目を持たない（画面には空の一覧で返す）
+      const plain = (await admin("POST", "/api/admin/games", { ...base, name: "別の正解なし", keywordAliases: [] }))
+        .body.game;
+      expect(plain.keywordAliases).toEqual([]);
+      expect((await t.repo.getGame(plain.gameId))?.keywordAliases).toBeUndefined();
       await admin("POST", `/api/admin/games/${game.gameId}/open`);
       const [a, b, c] = [await participant("漢字の人"), await participant("英語の人"), await participant("ほかの人")];
       const send = (who: typeof a, text: string) => who.request("PUT", `/api/game/${game.gameId}/answer`, { text });

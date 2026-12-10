@@ -377,7 +377,8 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       majorityPoints: body.data.majorityPoints ?? 0,
       minorityPoints: body.data.minorityPoints ?? 0,
       keyword: body.data.keyword,
-      keywordAliases: body.data.keywordAliases ?? [],
+      // 別の正解が無ければ項目を持たない（直したときに空なら消すのとそろえる）
+      keywordAliases: body.data.keywordAliases?.length ? body.data.keywordAliases : undefined,
       keywordMaxAttempts: body.data.keywordMaxAttempts,
       createdAt: timestamp,
       updatedAt: timestamp,
