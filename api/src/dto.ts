@@ -177,6 +177,7 @@ export function toRoundDto(round: RoundRecord): RoundDto {
   return {
     roundId: round.roundId,
     name: round.name,
+    mode: round.mode ?? "all",
     gameIds: round.gameIds,
     status: round.status,
     openedAt: round.openedAt,

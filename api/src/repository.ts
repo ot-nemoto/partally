@@ -2,6 +2,7 @@ import {
   type GameFormat,
   type GameStatus,
   type PhotoStatus,
+  type RoundMode,
   type ScheduleColor,
   type Settings,
   TIE_BREAK_KEYS,
@@ -176,6 +177,8 @@ export interface GameRecord {
 export interface RoundRecord {
   roundId: string;
   name: string;
+  /** 出し方。無ければまとめて出す（1 問ずつ出すようにする前のラウンドには無い） */
+  mode?: RoundMode;
   /** 入っているゲーム（参加者に出す順） */
   gameIds: string[];
   status: GameStatus;
@@ -189,8 +192,23 @@ export interface RoundRecord {
 
 /** 開催中のもの（1 問だけか、1 ラウンド） */
 export interface OpenState {
+  /** 参加者に出しているゲーム。1 問ずつ出すラウンドの、問題と問題の間は空 */
   gameIds: string[];
   roundId?: string;
+}
+
+/**
+ * 1 問ずつ出すラウンドを 1 歩進めるときに変えるもの。ラウンド・ゲーム・開催中の印を 1 回でまとめて変える。
+ * 印は put（無いことを条件に作る）・set（このラウンドの印で、出しているゲームが expect のときだけ gameIds を変える）・
+ * delete（同じ条件で消す）のどれか
+ */
+export interface RoundStep {
+  round?: { from: GameStatus; to: GameStatus };
+  games: { gameId: string; from: GameStatus; to: GameStatus; drawOrder?: string[] }[];
+  marker:
+    | { kind: "put"; gameIds: string[] }
+    | { kind: "set"; gameIds: string[]; expect: string[] }
+    | { kind: "delete"; expect: string[] };
 }
 
 /** ゲームを直すときに変える項目（形式・状態・時刻は変えない） */
@@ -569,7 +587,7 @@ export interface Repository {
    */
   updateRound(
     roundId: string,
-    changes: Partial<Pick<RoundRecord, "name" | "gameIds" | "position">>,
+    changes: Partial<Pick<RoundRecord, "name" | "gameIds" | "position" | "mode">>,
     updatedAt: string,
     options?: { anyStatus?: boolean },
   ): Promise<RoundRecord>;
@@ -587,6 +605,11 @@ export interface Repository {
     at: string,
     drawOrders?: Record<string, string[]>,
   ): Promise<RoundRecord>;
+  /**
+   * 1 問ずつ出すラウンドを 1 歩進める（step の変更を同じ時刻でまとめて行う）。ラウンドの中身（gameIds）が読んだときのままであることも条件にする
+   * @throws NotFoundError / InvalidStateError 状態か印が違う / GameAlreadyOpenError 印を作るときにほかが開催中
+   */
+  stepRound(round: RoundRecord, step: RoundStep, at: string): Promise<RoundRecord>;
   /** ゲームと、その答えを削除する。@throws NotFoundError / InvalidStateError 開催中 */
   deleteGame(gameId: string): Promise<void>;
 

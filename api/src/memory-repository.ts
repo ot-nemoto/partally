@@ -20,6 +20,7 @@ import {
   type PrizeRecord,
   type Repository,
   type RoundRecord,
+  type RoundStep,
   type ScheduleItemChanges,
   type ScheduleItemRecord,
   type ScheduleLayoutChange,
@@ -418,13 +419,14 @@ export class MemoryRepository implements Repository {
 
   async updateRound(
     roundId: string,
-    changes: Partial<Pick<RoundRecord, "name" | "gameIds" | "position">>,
+    changes: Partial<Pick<RoundRecord, "name" | "gameIds" | "position" | "mode">>,
     updatedAt: string,
     options: { anyStatus?: boolean } = {},
   ) {
     const round = this.rounds.get(roundId);
     if (!round) throw new NotFoundError();
-    if (changes.gameIds && !options.anyStatus && round.status !== "draft") throw new InvalidStateError();
+    const draftOnly = (changes.gameIds !== undefined || changes.mode !== undefined) && !options.anyStatus;
+    if (draftOnly && round.status !== "draft") throw new InvalidStateError();
     Object.assign(round, clone(changes), { updatedAt });
     return clone(round);
   }
@@ -452,6 +454,31 @@ export class MemoryRepository implements Repository {
     if (from === "open") this.openState = undefined;
     for (const game of games) applyStatus(game!, from, to, at, drawOrders[game!.gameId]);
     applyStatus(saved, from, to, at);
+    return clone(saved);
+  }
+
+  async stepRound(round: RoundRecord, step: RoundStep, at: string) {
+    const saved = this.rounds.get(round.roundId);
+    if (!saved) throw new NotFoundError();
+    if (JSON.stringify(saved.gameIds) !== JSON.stringify(round.gameIds)) throw new InvalidStateError();
+    if (step.round && (saved.status !== step.round.from || step.round.from === step.round.to)) {
+      throw new InvalidStateError();
+    }
+    const games = step.games.map((s) => ({ s, game: this.games.get(s.gameId) }));
+    if (games.some(({ s, game }) => game?.status !== s.from || s.from === s.to)) throw new InvalidStateError();
+    const { marker } = step;
+    if (marker.kind === "put") {
+      if (this.openState !== undefined) throw new GameAlreadyOpenError();
+    } else if (
+      this.openState?.roundId !== round.roundId ||
+      JSON.stringify(this.openState.gameIds) !== JSON.stringify(marker.expect)
+    ) {
+      throw new InvalidStateError();
+    }
+    this.openState = marker.kind === "delete" ? undefined : { gameIds: [...marker.gameIds], roundId: round.roundId };
+    for (const { s, game } of games) applyStatus(game!, s.from, s.to, at, s.drawOrder);
+    if (step.round) applyStatus(saved, step.round.from, step.round.to, at);
+    else saved.updatedAt = at;
     return clone(saved);
   }
 

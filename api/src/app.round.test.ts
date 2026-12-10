@@ -153,5 +153,128 @@ describe("API", () => {
       // ラウンドから外れたゲームは 1 問で開始できる
       expect((await admin("POST", `/api/admin/games/${q2.gameId}/open`)).status).toBe(200);
     });
+
+    describe("1 問ずつ出す（#367）", () => {
+      const answerFirst = async (a: Awaited<ReturnType<typeof participant>>) => {
+        const [g] = (await a.request("GET", "/api/game/current")).body.games;
+        expect(
+          (await a.request("PUT", `/api/game/${g.gameId}/answer`, { choiceId: g.choices[0].choiceId })).status,
+        ).toBe(200);
+        return g;
+      };
+      const step = async (admin: Client, roundId: string, action: string) =>
+        admin("POST", `/api/admin/rounds/${roundId}/${action}`);
+
+      it("開始で 1 問目だけを出し、終了・次の問題を開始で順に進め、最後の終了でラウンドも終了する", async () => {
+        const admin = await t.adminClient();
+        const a = await participant("鈴木");
+        const [q1, q2, q3] = [await quiz(admin, "S1"), await quiz(admin, "S2"), await quiz(admin, "S3")];
+        const other = await quiz(admin, "単独");
+        const created = await admin("POST", "/api/admin/rounds", {
+          name: "早押し",
+          mode: "sequential",
+          gameIds: [q1.gameId, q2.gameId, q3.gameId],
+        });
+        const round = created.body.round;
+        expect(round.mode).toBe("sequential");
+        const id = round.roundId;
+
+        // 開始すると 1 問目だけが出る。参加者には 1 問だけのときと同じに見える（ラウンドの名前は付かない）
+        expect((await step(admin, id, "open")).body.round.status).toBe("open");
+        expect(await statuses(admin)).toMatchObject({ S1: "open", S2: "draft", S3: "draft" });
+        const current = (await a.request("GET", "/api/game/current")).body;
+        expect(current.games.map((g: any) => g.name)).toEqual(["S1"]);
+        expect(current).not.toHaveProperty("round");
+        await answerFirst(a);
+        // 出している問題を終了するまで、次は出せない
+        expect((await step(admin, id, "next")).status).toBe(409);
+
+        // 終了すると、その問題だけが終了してポイントが入る。問題の間は参加者に何も出ず、ほかのゲームも開始できない
+        expect((await step(admin, id, "confirm")).body.round.status).toBe("open");
+        expect(await statuses(admin)).toMatchObject({ S1: "confirmed", S2: "draft", S3: "draft" });
+        expect((await a.request("GET", "/api/me")).body.user.gamePoints).toBe(10);
+        expect((await a.request("GET", "/api/game/current")).body).toEqual({ game: null, games: [] });
+        expect((await admin("POST", `/api/admin/games/${other.gameId}/open`)).status).toBe(409);
+        expect((await step(admin, id, "confirm")).status).toBe(409);
+
+        // 次の問題を開始し、中断するとその問題だけが下書きに戻る（答えは残り、次の問題を開始でもう一度出る）
+        await step(admin, id, "next");
+        expect(await statuses(admin)).toMatchObject({ S1: "confirmed", S2: "open", S3: "draft" });
+        await answerFirst(a);
+        expect((await step(admin, id, "stop")).body.round.status).toBe("open");
+        expect(await statuses(admin)).toMatchObject({ S1: "confirmed", S2: "draft", S3: "draft" });
+        await step(admin, id, "next");
+        const again = (await a.request("GET", "/api/game/current")).body.games[0];
+        expect(again.name).toBe("S2");
+        expect(again.myChoiceId).toBeDefined();
+        await step(admin, id, "confirm");
+
+        // 最後の問題を終了すると、ラウンドも終了し、開催中の印が消える
+        await step(admin, id, "next");
+        await answerFirst(a);
+        expect((await step(admin, id, "confirm")).body.round.status).toBe("confirmed");
+        expect(await statuses(admin)).toMatchObject({ S1: "confirmed", S2: "confirmed", S3: "confirmed" });
+        expect((await a.request("GET", "/api/me")).body.user.gamePoints).toBe(30);
+        expect((await admin("POST", `/api/admin/games/${other.gameId}/open`)).status).toBe(200);
+        await admin("POST", `/api/admin/games/${other.gameId}/stop`);
+
+        // 終了の取り消しは、まとめて出すときと同じく全問を下書きに戻し、ポイントも消える
+        expect((await step(admin, id, "unconfirm")).body.round.status).toBe("draft");
+        expect(await statuses(admin)).toMatchObject({ S1: "draft", S2: "draft", S3: "draft" });
+        expect((await a.request("GET", "/api/me")).body.user.gamePoints).toBe(0);
+      });
+
+      it("問題の間の中断で、ラウンドと全問が下書きに戻り、終了した問題のポイントも消える", async () => {
+        const admin = await t.adminClient();
+        const a = await participant("佐藤");
+        const [q1, q2] = [await quiz(admin, "T1"), await quiz(admin, "T2")];
+        const id = (
+          await admin("POST", "/api/admin/rounds", {
+            name: "中断",
+            mode: "sequential",
+            gameIds: [q1.gameId, q2.gameId],
+          })
+        ).body.round.roundId;
+        await step(admin, id, "open");
+        await answerFirst(a);
+        await step(admin, id, "confirm");
+        expect((await a.request("GET", "/api/me")).body.user.gamePoints).toBe(10);
+
+        expect((await step(admin, id, "stop")).body.round.status).toBe("draft");
+        expect(await statuses(admin)).toMatchObject({ T1: "draft", T2: "draft" });
+        expect((await a.request("GET", "/api/me")).body.user.gamePoints).toBe(0);
+        // 印も消えているので、ほかのゲームを開始できる
+        const solo = await quiz(admin, "あとで");
+        expect((await admin("POST", `/api/admin/games/${solo.gameId}/open`)).status).toBe(200);
+      });
+
+      it("出し方は下書きのときだけ変えられる。開始できない問題は、出すときに理由を返す。まとめて出すラウンドに次は無い", async () => {
+        const admin = await t.adminClient();
+        const q1 = await quiz(admin, "U1");
+        const half = (await admin("POST", "/api/admin/games", { format: "quiz", name: "作りかけ", choices: [] })).body
+          .game;
+        const created = (
+          await admin("POST", "/api/admin/rounds", { name: "切り替え", gameIds: [q1.gameId, half.gameId] })
+        ).body.round;
+        expect(created.mode).toBe("all");
+        const id = created.roundId;
+        expect((await step(admin, id, "next")).status).toBe(409);
+        // まとめて出すなら、作りかけの問題があると開始できない。1 問ずつ出すなら、1 問目だけを見て開始できる
+        expect((await step(admin, id, "open")).status).toBe(409);
+        const body = { name: "切り替え", gameIds: [q1.gameId, half.gameId] };
+        expect((await admin("PUT", `/api/admin/rounds/${id}`, { ...body, mode: "sequential" })).body.round.mode).toBe(
+          "sequential",
+        );
+        // 出し方を省くと今のまま
+        expect((await admin("PUT", `/api/admin/rounds/${id}`, body)).body.round.mode).toBe("sequential");
+        expect((await step(admin, id, "open")).status).toBe(200);
+        expect((await admin("PUT", `/api/admin/rounds/${id}`, { ...body, mode: "all" })).status).toBe(409);
+        await step(admin, id, "confirm");
+        const next = await step(admin, id, "next");
+        expect(next.status).toBe(409);
+        expect(next.body.message).toContain("「作りかけ」");
+        await step(admin, id, "stop");
+      });
+    });
   });
 });
