@@ -348,10 +348,21 @@ test.describe("ラウンド", () => {
     const g3 = await createQuiz("出し入れ 3");
     const name = unique("管理のラウンド");
     const { page: adm } = await adminPage(browser);
-    await adm.goto("/admin/games/rounds");
+    await adm.goto("/admin/games");
+    await viewTab(adm, "ラウンド").click();
+    const dialog = adm.locator("dialog[open]");
+
+    // 作るダイアログを開いたまま「戻る」でゲームの表示へ移ると閉じ、ラウンドの表示に戻っても勝手には開かない
+    await adm.getByRole("button", { name: "ラウンドを作る" }).click();
+    await expect(dialog).toBeVisible();
+    await adm.goBack();
+    await expect(adm).toHaveURL(/\/admin\/games$/);
+    await expect(dialog).toHaveCount(0);
+    await viewTab(adm, "ラウンド").click();
+    await expect(adm.getByRole("button", { name: "ラウンドを作る" })).toBeVisible();
+    await expect(dialog).toHaveCount(0);
 
     await adm.getByRole("button", { name: "ラウンドを作る" }).click();
-    const dialog = adm.locator("dialog[open]");
     await dialog.getByLabel("名前").fill(name);
     for (const g of [g1, g2, g3]) {
       await dialog.locator("li", { hasText: g.name }).getByRole("button", { name: "追加" }).click();
@@ -391,7 +402,10 @@ test.describe("ラウンド", () => {
     await expect(gameCard(adm, g2.name)).toBeVisible();
     await expect(gameCard(adm, g2.name).locator(".game-round-chip")).toHaveCount(0);
     await expect(gameCard(adm, renamed)).toHaveCount(0);
-    await expect(adm.locator(".admin-games")).toContainText("ラウンドに入っているゲーム");
+    // 件数はほかのテストのラウンドのゲームも数えるので、数は決めずに案内の文で確かめる
+    await expect(adm.locator(".admin-games")).toContainText(
+      /ラウンドに入っているゲーム \d+ 件は「ラウンド」で見られます/,
+    );
     await withRoundsSwitch(adm).check();
     await expect(gameCard(adm, renamed).locator(".game-round-chip")).toContainText(name);
     await adm.reload();
