@@ -235,7 +235,8 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
     });
   };
 
-  const hasOpen = games?.some((g) => g.status === "open") ?? false;
+  // 1 問ずつ出すラウンドは、問題と問題の間（出しているゲームが無い）も開催中として、ほかを開始させない
+  const hasOpen = (games?.some((g) => g.status === "open") ?? false) || rounds.some((r) => r.status === "open");
   // 開催中のものがどちらの表示にあるか（タブに印を付け、見ていない方にあっても気づけるように）
   const liveRound = rounds.some((r) => r.status === "open");
   const liveSingle = games?.some((g) => g.status === "open" && !g.roundId) ?? false;

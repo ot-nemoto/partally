@@ -3315,6 +3315,41 @@ table.import-table td.nowrap {
   gap: 0.25rem 0.5rem;
 }
 
+/* ラウンドの出し方（作成・編集のダイアログ） */
+.round-mode {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0 0 1rem;
+  padding: 0;
+  border: none;
+}
+
+.round-mode legend {
+  margin-bottom: 0.25rem;
+  font-weight: 600;
+}
+
+.round-mode label {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+}
+
+.round-mode input[type="radio"] {
+  flex: none;
+  width: auto;
+  margin-top: 0.35rem;
+}
+
+.round-mode-text {
+  display: flex;
+  flex-direction: column;
+}
+
+.round-game-name .status {
+  margin-left: 0.4rem;
+}
+
 .round-game-actions {
   display: flex;
   gap: 0.25rem;
