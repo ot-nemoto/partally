@@ -26,11 +26,18 @@ const STATUS_LABEL: Record<GameStatus, [ja: string, en: string]> = {
 
 /**
  * ラウンド（複数のゲームをまとめて開始・終了する単位）の一覧。準備でゲームを入れておき、当日は右上の開始・終了だけで進める。
- * 操作の後は onChanged でゲームとラウンドを読み直す
+ * 中のゲームは出す順に並べ、それぞれの編集・プレビューをここから開ける。操作の後は onChanged でゲームとラウンドを読み直す
  */
 export function RoundsSection(props: {
   rounds: RoundDto[];
   games: GameDto[];
+  /** 出すラウンドの状態（状態の絞り込み） */
+  shown: Set<GameStatus>;
+  /** 「ラウンドを作る」を押した（作るダイアログを開く） */
+  creating: boolean;
+  onCreateClose: () => void;
+  onEditGame: (game: GameDto) => void;
+  onPreviewGame: (game: GameDto) => void;
   /** ゲームかラウンドが開催中（開始できない） */
   hasOpen: boolean;
   onChanged: () => Promise<void>;
@@ -40,9 +47,10 @@ export function RoundsSection(props: {
   onRemoved: (roundId: string) => void;
 }) {
   const { rounds, games } = props;
+  const visible = rounds.filter((r) => props.shown.has(r.status));
   const t = useT();
   const lang = useLang();
-  const [editing, setEditing] = useState<RoundDto | "new">();
+  const [editing, setEditing] = useState<RoundDto>();
   const [busy, setBusy] = useState(false);
   const byId = new Map(games.map((g) => [g.gameId, g]));
   const gamesOf = (r: RoundDto) => r.gameIds.flatMap((id) => byId.get(id) ?? []);
@@ -124,28 +132,42 @@ export function RoundsSection(props: {
       props.onRemoved(r.roundId);
     });
   };
+  /** 出しているラウンドの中で 1 つ上（下）と入れ替える。隠しているラウンドを飛ばして、見えている隣の位置へ動かす */
   const move = (index: number, delta: number) => {
     const ids = rounds.map((r) => r.roundId);
-    const [moved] = ids.splice(index, 1);
-    ids.splice(index + delta, 0, moved!);
+    const from = ids.indexOf(visible[index]!.roundId);
+    const to = ids.indexOf(visible[index + delta]!.roundId);
+    const [moved] = ids.splice(from, 1);
+    ids.splice(to, 0, moved!);
     return run(() => api<RoundsResponse>("PUT", "/admin/rounds/order", { roundIds: ids }));
+  };
+  const hiddenCount = rounds.length - visible.length;
+  const dialogRound = editing ?? (props.creating ? "new" : undefined);
+  const closeDialog = () => {
+    setEditing(undefined);
+    props.onCreateClose();
   };
 
   return (
     <section className="rounds">
-      <div className="rounds-head">
-        <h2>{t("ラウンド", "Rounds")}</h2>
-        <button type="button" onClick={() => setEditing("new")}>
-          {t("ラウンドを作る", "New round")}
-        </button>
-      </div>
       <p className="muted small">
         {t(
           "複数のゲームをまとめて出すときに使います。準備でゲームを入れておき、当日は右上の「開始」で全問を出し、「終了」で全問をまとめて終了します。ラウンドに入れたゲームは、1 問だけでは開始・終了できません。",
           "Use rounds to show several games at once. Add games while preparing; on the day, “Start” shows all questions and “End” ends them all together. Games in a round can’t be started or ended on their own.",
         )}
       </p>
-      {rounds.map((r, i) => {
+      {rounds.length === 0 && <p className="muted">{t("まだラウンドがありません。", "No rounds yet.")}</p>}
+      {hiddenCount > 0 && (
+        <p className="muted small">{t(`${hiddenCount} 件を非表示にしています。`, `${hiddenCount} hidden.`)}</p>
+      )}
+      {rounds.length > 0 && visible.length === 0 && (
+        <p className="muted">
+          {props.shown.size === 0
+            ? t("表示する状態を選んでください。", "Choose which statuses to show.")
+            : t("選んだ状態のラウンドはありません。", "No rounds with the chosen statuses.")}
+        </p>
+      )}
+      {visible.map((r, i) => {
         const inRound = gamesOf(r);
         // 開始・終了できないゲームと理由（下書きは開始、開始中は終了）。ボタンを押せなくし、カードに並べて出す
         const check = r.status === "draft" ? gameStartProblem : r.status === "open" ? gameConfirmProblem : undefined;
@@ -220,10 +242,31 @@ export function RoundsSection(props: {
               <ol className="round-card-games">
                 {inRound.map((g) => (
                   <li key={g.gameId}>
-                    <span aria-hidden="true">{FORMAT_ICON[g.format]} </span>
-                    {g.name}
-                    <span className="muted small">
-                      {t(`（${gameFormatLabel(g.format, lang)}）`, ` (${gameFormatLabel(g.format, lang)})`)}
+                    <span className="round-game-name">
+                      <span aria-hidden="true">{FORMAT_ICON[g.format]} </span>
+                      {g.name}
+                      <span className="muted small">
+                        {t(`（${gameFormatLabel(g.format, lang)}）`, ` (${gameFormatLabel(g.format, lang)})`)}
+                      </span>
+                    </span>
+                    <span className="round-game-actions">
+                      <button
+                        type="button"
+                        className="small"
+                        onClick={() => props.onPreviewGame(g)}
+                        aria-label={t(`「${g.name}」のプレビュー`, `Preview “${g.name}”`)}
+                      >
+                        {t("プレビュー", "Preview")}
+                      </button>
+                      <button
+                        type="button"
+                        className="small"
+                        onClick={() => props.onEditGame(g)}
+                        disabled={busy}
+                        aria-label={t(`「${g.name}」を編集`, `Edit “${g.name}”`)}
+                      >
+                        {t("編集", "Edit")}
+                      </button>
                     </span>
                   </li>
                 ))}
@@ -250,7 +293,7 @@ export function RoundsSection(props: {
               <button
                 type="button"
                 onClick={() => move(i, 1)}
-                disabled={busy || i === rounds.length - 1}
+                disabled={busy || i === visible.length - 1}
                 aria-label={t("下へ", "Move down")}
               >
                 ↓
@@ -267,14 +310,14 @@ export function RoundsSection(props: {
           </article>
         );
       })}
-      {editing && (
+      {dialogRound && (
         <RoundDialog
-          round={editing === "new" ? undefined : editing}
+          round={dialogRound === "new" ? undefined : dialogRound}
           rounds={rounds}
           games={games}
-          onClose={() => setEditing(undefined)}
+          onClose={closeDialog}
           onSaved={async (round) => {
-            setEditing(undefined);
+            closeDialog();
             props.onSaved(round);
             await props.onChanged();
           }}

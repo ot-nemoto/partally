@@ -17,10 +17,12 @@ import {
   type UsersResponse,
 } from "@partally/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { NavLink } from "react-router-dom";
 import { api, errorMessage } from "../../api";
 import { confirmDialog } from "../../components/ConfirmDialog";
 import { PageTitle } from "../../components/PageTitle";
 import { StatusFilter, useShownStatuses } from "../../components/StatusFilter";
+import { SwitchField } from "../../components/SwitchField";
 import { formatRecentTime } from "../../format";
 import { useFreshList } from "../../hooks/useFreshList";
 import { useOnReload } from "../../hooks/useReload";
@@ -48,11 +50,17 @@ const roundIdOf = (r: RoundDto) => r.roundId;
 /** 「更新」で、もう一度取り直すまでの間 */
 const RELOAD_AGAIN_MS = 2_000;
 
+/** ゲームの表示で、ラウンドに入っているゲームも出すか（このブラウザに覚える） */
+const WITH_ROUNDS_KEY = "partally.admin.gamesWithRounds";
+
 /**
  * ゲーム。形式はクイズ・ドボン・多数決・数値予想・投票・合言葉・抽選・結果入力（アイコンと説明は games/formats.ts）。
- * 下書き →（開始）→ 開催中（参加者に知らせる。同時に 1 つだけ）→（終了）→ 終了（その時刻でポイントが入る）と進める
+ * 下書き →（開始）→ 開催中（参加者に知らせる。同時に 1 つだけ）→（終了）→ 終了（その時刻でポイントが入る）と進める。
+ * 「ゲーム」（/admin/games）と「ラウンド」（/admin/games/rounds）の表示をタブで切り替える。ゲームの表示は、
+ * 初めはラウンドに入っていないゲームだけを出す（ラウンドのゲームはラウンドの表示で、ラウンドごとに見る）
  */
-export function AdminGames() {
+export function AdminGames(props: { view?: "games" | "rounds" }) {
+  const view = props.view ?? "games";
   const t = useT();
   const lang = useLang();
   const statusLabels: Record<GameStatus, string> = {
@@ -74,6 +82,22 @@ export function AdminGames() {
   const [previewing, setPreviewing] = useState<GameDto>();
   const [busy, setBusy] = useState(false);
   const { shown, toggle, reveal } = useShownStatuses("partally.admin.gameStatuses", STATUSES);
+  const [withRounds, setWithRounds] = useState(() => {
+    try {
+      return localStorage.getItem(WITH_ROUNDS_KEY) === "true";
+    } catch {
+      return false;
+    }
+  });
+  const changeWithRounds = (value: boolean) => {
+    setWithRounds(value);
+    try {
+      localStorage.setItem(WITH_ROUNDS_KEY, String(value));
+    } catch {
+      // 覚えられなくても、この画面の間は切り替わる
+    }
+  };
+  const [creatingRound, setCreatingRound] = useState(false);
   /** この画面で削除したゲーム（一覧の読み直しが削除の反映より先に返っても、出し直さない） */
   const deleted = useRef(new Set<string>());
   /** 少し前にこの画面で保存したゲーム（作った直後で一覧にまだ出てこなくても、消さずに残す） */
@@ -208,14 +232,25 @@ export function AdminGames() {
   };
 
   const hasOpen = games?.some((g) => g.status === "open") ?? false;
+  // 開催中のものがどちらの表示にあるか（タブに印を付け、見ていない方にあっても気づけるように）
+  const liveRound = rounds.some((r) => r.status === "open");
+  const liveSingle = games?.some((g) => g.status === "open" && !g.roundId) ?? false;
   const roundName = new Map(rounds.map((r) => [r.roundId, r.name]));
-  // 「第 N ゲーム」は作成順の番号。新しいゲームを上にし、選んだ状態のゲームだけを出す
+  // 「第 N ゲーム」は作成順の番号。新しいゲームを上にし、選んだ状態のゲームだけを出す。
+  // ラウンドに入っているゲームは、「ラウンドのゲームも出す」を選んだときだけ出す
   const numbered = (games ?? []).map((game, i) => ({ game, number: i + 1 }));
-  const sorted = numbered.filter(({ game }) => shown.has(game.status)).reverse();
+  const listed = numbered.filter(({ game }) => withRounds || !game.roundId);
+  const sorted = listed.filter(({ game }) => shown.has(game.status)).reverse();
+  const inRoundCount = numbered.length - listed.length;
   const counts: Record<GameStatus, number> = { open: 0, draft: 0, confirmed: 0 };
-  for (const { game } of numbered) counts[game.status]++;
+  for (const item of view === "rounds" ? rounds : listed.map(({ game }) => game)) counts[item.status]++;
   // 前に隠した状態が残っていても気づけるよう、隠しているゲームの数を出す
-  const hiddenCount = numbered.length - sorted.length;
+  const hiddenCount = listed.length - sorted.length;
+  const liveMark = (
+    <span className="game-tab-live small" title={t("開催中", "Live")}>
+      {t("開催中", "Live")}
+    </span>
+  );
 
   return (
     <section className="admin-games">
@@ -223,46 +258,72 @@ export function AdminGames() {
         <div className="title-actions">
           {/* 読み込みの前後で固定した行の高さが変わらないよう、ゲームが無くても出しておく */}
           <StatusFilter statuses={STATUSES} labels={statusLabels} counts={counts} shown={shown} onToggle={toggle} />
-          <button type="button" className="primary" onClick={() => setEditing("new")}>
-            {t("ゲームを作る", "New game")}
-          </button>
+          {view === "rounds" ? (
+            <button type="button" className="primary" onClick={() => setCreatingRound(true)}>
+              {t("ラウンドを作る", "New round")}
+            </button>
+          ) : (
+            <button type="button" className="primary" onClick={() => setEditing("new")}>
+              {t("ゲームを作る", "New game")}
+            </button>
+          )}
         </div>
       </PageTitle>
-      <p className="muted small">
-        {t(
-          "形式は「クイズ」「ドボン」「多数決」「数値予想」「投票」「合言葉」「抽選」「結果入力」から選べます（それぞれの説明は「ゲームを作る」に出ます）。「開始」と参加者の画面にお知らせが出ます（開催中にできるのは 1 問か 1 ラウンドのどちらか 1 つだけ）。「終了」でポイントが入ります。",
-          "Choose a format: Quiz, Bust, Majority, Number guess, Vote, Keyword, Lottery or Result entry (each is explained in “New game”). “Start” shows a notice on participants’ screens (only one game or one round can be live at a time). “End” awards the points.",
-        )}
-      </p>
+      <nav className="tabs game-view-tabs" aria-label={t("表示の切り替え", "View")}>
+        <NavLink to="/admin/games" end className={tabClass}>
+          {t("ゲーム", "Games")}
+          {liveSingle && liveMark}
+        </NavLink>
+        <NavLink to="/admin/games/rounds" className={tabClass}>
+          {t("ラウンド", "Rounds")}
+          {liveRound && liveMark}
+        </NavLink>
+      </nav>
       {error && <p className="error">{error}</p>}
-      {games && (
-        <RoundsSection
-          rounds={rounds}
-          games={games}
-          hasOpen={hasOpen}
-          onChanged={load}
-          onSaved={(round) => {
-            roundsFresh.saved(round);
-            setRounds((prev) => roundsFresh.merge(prev));
-          }}
-          onRemoved={(roundId) => {
-            roundsFresh.removed(roundId);
-            setRounds((prev) => roundsFresh.merge(prev));
-          }}
+      {view === "rounds" ? (
+        games && (
+          <RoundsSection
+            rounds={rounds}
+            games={games}
+            shown={shown}
+            hasOpen={hasOpen}
+            creating={creatingRound}
+            onCreateClose={() => setCreatingRound(false)}
+            onEditGame={setEditing}
+            onPreviewGame={setPreviewing}
+            onChanged={load}
+            onSaved={(round) => {
+              roundsFresh.saved(round);
+              setRounds((prev) => roundsFresh.merge(prev));
+              reveal(round.status);
+            }}
+            onRemoved={(roundId) => {
+              roundsFresh.removed(roundId);
+              setRounds((prev) => roundsFresh.merge(prev));
+            }}
+          />
+        )
+      ) : (
+        <GamesHead
+          withRounds={withRounds}
+          onWithRounds={changeWithRounds}
+          inRoundCount={withRounds ? 0 : inRoundCount}
         />
       )}
-      {games?.length === 0 && <p className="muted">{t("まだゲームがありません。", "No games yet.")}</p>}
-      {hiddenCount > 0 && (
+      {view === "games" && games?.length === 0 && (
+        <p className="muted">{t("まだゲームがありません。", "No games yet.")}</p>
+      )}
+      {view === "games" && hiddenCount > 0 && (
         <p className="muted small">{t(`${hiddenCount} 件を非表示にしています。`, `${hiddenCount} hidden.`)}</p>
       )}
-      {games && games.length > 0 && sorted.length === 0 && (
+      {view === "games" && listed.length > 0 && sorted.length === 0 && (
         <p className="muted">
           {shown.size === 0
             ? t("表示する状態を選んでください。", "Choose which statuses to show.")
             : t("選んだ状態のゲームはありません。", "No games with the chosen statuses.")}
         </p>
       )}
-      {sorted.map(({ game: g, number }) => {
+      {(view === "games" ? sorted : []).map(({ game: g, number }) => {
         // 開始・終了できない理由（下書きは開始、開催中は終了）。ボタンを押せなくし、理由をカードに文字で出す
         const problem =
           g.status === "draft"
@@ -494,7 +555,9 @@ export function AdminGames() {
                   "開催中のゲームを終了するか中断すると、開始できます。",
                   "End or pause the live game to start this one.",
                 )}
-                {!shown.has("open") && t("（開催中のゲームは非表示にしています）", " (the live game is hidden)")}
+                {liveRound
+                  ? t("（開催中のラウンドは「ラウンド」にあります）", " (the live round is under “Rounds”)")
+                  : !shown.has("open") && t("（開催中のゲームは非表示にしています）", " (the live game is hidden)")}
               </p>
             )}
           </article>
@@ -533,6 +596,38 @@ export function AdminGames() {
         />
       )}
     </section>
+  );
+}
+
+const tabClass = ({ isActive }: { isActive: boolean }) => (isActive ? "button active" : "button");
+
+/** ゲームの表示の説明と、ラウンドに入っているゲームも出すかの切り替え */
+function GamesHead(props: { withRounds: boolean; onWithRounds: (value: boolean) => void; inRoundCount: number }) {
+  const t = useT();
+  return (
+    <>
+      <p className="muted small">
+        {t(
+          "形式は「クイズ」「ドボン」「多数決」「数値予想」「投票」「合言葉」「抽選」「結果入力」から選べます（それぞれの説明は「ゲームを作る」に出ます）。「開始」と参加者の画面にお知らせが出ます（開催中にできるのは 1 問か 1 ラウンドのどちらか 1 つだけ）。「終了」でポイントが入ります。",
+          "Choose a format: Quiz, Bust, Majority, Number guess, Vote, Keyword, Lottery or Result entry (each is explained in “New game”). “Start” shows a notice on participants’ screens (only one game or one round can be live at a time). “End” awards the points.",
+        )}
+      </p>
+      <div className="game-with-rounds">
+        <SwitchField
+          label={t("ラウンドに入っているゲームも出す", "Also show games in rounds")}
+          checked={props.withRounds}
+          onChange={props.onWithRounds}
+        />
+      </div>
+      {props.inRoundCount > 0 && (
+        <p className="muted small">
+          {t(
+            `ラウンドに入っているゲーム ${props.inRoundCount} 件は「ラウンド」で見られます。`,
+            `${props.inRoundCount} ${props.inRoundCount === 1 ? "game is" : "games are"} in rounds (see “Rounds”).`,
+          )}
+        </p>
+      )}
+    </>
   );
 }
 
