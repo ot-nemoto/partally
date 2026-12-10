@@ -7,15 +7,17 @@ import {
   ROUND_GAMES_MAX,
   ROUND_NAME_MAX_LENGTH,
   type RoundDto,
+  type RoundMode,
   type RoundResponse,
   type RoundsResponse,
+  roundProgress,
 } from "@partally/shared";
 import { type FormEvent, useState } from "react";
 import { api, errorMessage } from "../../../api";
 import { confirmDialog } from "../../../components/ConfirmDialog";
 import { Modal } from "../../../components/Modal";
 import { formatRecentTime } from "../../../format";
-import { tr, useLang, useT } from "../../../i18n";
+import { type Lang, tr, useLang, useT } from "../../../i18n";
 import { FORMAT_ICON } from "./formats";
 
 const STATUS_LABEL: Record<GameStatus, [ja: string, en: string]> = {
@@ -23,6 +25,43 @@ const STATUS_LABEL: Record<GameStatus, [ja: string, en: string]> = {
   open: ["開催中", "Live"],
   confirmed: ["終了", "Ended"],
 };
+
+/** ラウンドの出し方の選択肢 */
+const ROUND_MODE_OPTIONS: { value: RoundMode; label: [string, string]; description: [string, string] }[] = [
+  {
+    value: "all",
+    label: ["まとめて出す", "All at once"],
+    description: [
+      "「開始」で全問を一度に出し、「終了」で全問をまとめて終了します。",
+      "“Start” shows every question at once, and “End” ends them all together.",
+    ],
+  },
+  {
+    value: "sequential",
+    label: ["1 問ずつ出す", "One at a time"],
+    description: [
+      "「開始」で 1 問目を出し、「終了」でその問題を終了します（正解の発表をはさめます）。「次の問題を開始」で順に進めます。",
+      "“Start” shows the first question, and “End” ends just that one (so you can announce the answer). “Next question” moves on in order.",
+    ],
+  },
+];
+
+/** 1 問ずつ出すラウンドの進み具合（カードの見出しの横に出す） */
+function roundProgressText(
+  status: GameStatus,
+  progress: ReturnType<typeof roundProgress<GameDto>>,
+  games: GameDto[],
+  lang: Lang,
+): string {
+  const { total, done, current } = progress;
+  const ja = lang === "ja";
+  if (status !== "open") return ja ? `${total} 問・1 問ずつ` : `${total} questions · one at a time`;
+  if (current) {
+    const n = games.indexOf(current) + 1;
+    return ja ? `${total} 問中 ${n} 問目を出しています` : `Showing ${n} of ${total}`;
+  }
+  return ja ? `${total} 問中 ${done} 問を終了` : `${done} of ${total} ended`;
+}
 
 /**
  * ラウンド（複数のゲームをまとめて開始・終了する単位）の一覧。準備でゲームを入れておき、当日は右上の開始・終了だけで進める。
@@ -72,10 +111,15 @@ export function RoundsSection(props: {
   const start = async (r: RoundDto) => {
     if (
       !(await confirmDialog(
-        tr(
-          `「${r.name}」を開始し、${r.gameIds.length} 問を参加者に出します。よろしいですか？`,
-          `Start “${r.name}” and show ${r.gameIds.length} questions to participants?`,
-        ),
+        r.mode === "sequential"
+          ? tr(
+              `「${r.name}」を開始し、1 問目を参加者に出します。よろしいですか？`,
+              `Start “${r.name}” and show the first question to participants?`,
+            )
+          : tr(
+              `「${r.name}」を開始し、${r.gameIds.length} 問を参加者に出します。よろしいですか？`,
+              `Start “${r.name}” and show ${r.gameIds.length} questions to participants?`,
+            ),
       ))
     )
       return;
@@ -92,6 +136,59 @@ export function RoundsSection(props: {
     )
       return;
     return post(r, "confirm");
+  };
+  /** 1 問ずつ出すラウンドで、出している問題を終了する（最後の問題ならラウンドも終了する） */
+  const endQuestion = async (r: RoundDto, g: GameDto, last: boolean) => {
+    if (
+      !(await confirmDialog(
+        last
+          ? tr(
+              `「${g.name}」を終了してポイントを入れます。最後の問題なので、ラウンド「${r.name}」も終了します。よろしいですか？`,
+              `End “${g.name}” and award points? It’s the last question, so the round “${r.name}” ends too.`,
+            )
+          : tr(`「${g.name}」を終了してポイントを入れます。よろしいですか？`, `End “${g.name}” and award points?`),
+      ))
+    )
+      return;
+    return post(r, "confirm");
+  };
+  const nextQuestion = async (r: RoundDto, g: GameDto) => {
+    if (
+      !(await confirmDialog(
+        tr(
+          `次の問題「${g.name}」を参加者に出します。よろしいですか？`,
+          `Show the next question “${g.name}” to participants?`,
+        ),
+      ))
+    )
+      return;
+    return post(r, "next");
+  };
+  /** 1 問ずつ出すラウンドで、出している問題だけを下書きに戻す */
+  const pauseQuestion = async (r: RoundDto, g: GameDto) => {
+    if (
+      !(await confirmDialog(
+        tr(
+          `「${g.name}」を中断して下書きに戻します。答えは残り、「次の問題を開始」でもう一度出せます。よろしいですか？`,
+          `Pause “${g.name}” and return it to draft? Answers are kept, and “Next question” shows it again.`,
+        ),
+      ))
+    )
+      return;
+    return post(r, "stop");
+  };
+  /** 1 問ずつ出すラウンドで、問題と問題の間にラウンドごと下書きに戻す（終了した問題のポイントも消える） */
+  const pauseRound = async (r: RoundDto, done: number) => {
+    if (
+      !(await confirmDialog(
+        tr(
+          `「${r.name}」を中断して、全問を下書きに戻します。${done > 0 ? `終了した ${done} 問で入ったポイントも消えます。` : ""}よろしいですか？`,
+          `Pause “${r.name}” and return all questions to draft?${done > 0 ? ` The points from the ${done} ended ${done === 1 ? "question" : "questions"} are removed.` : ""}`,
+        ),
+      ))
+    )
+      return;
+    return post(r, "stop");
   };
   const pause = async (r: RoundDto) => {
     if (
@@ -169,10 +266,21 @@ export function RoundsSection(props: {
       )}
       {visible.map((r, i) => {
         const inRound = gamesOf(r);
-        // 開始・終了できないゲームと理由（下書きは開始、開始中は終了）。ボタンを押せなくし、カードに並べて出す
-        const check = r.status === "draft" ? gameStartProblem : r.status === "open" ? gameConfirmProblem : undefined;
+        const sequential = r.mode === "sequential";
+        // 1 問ずつ出すときの位置（出している問題・次に出す問題・終了した数）
+        const progress = roundProgress(inRound);
+        const between = sequential && r.status === "open" && !progress.current;
+        // 開始・終了できないゲームと理由（下書きは開始、開始中は終了）。ボタンを押せなくし、カードに並べて出す。
+        // 1 問ずつ出すときは、これから開始・終了する問題だけを見る
+        const check =
+          r.status === "draft" || between ? gameStartProblem : r.status === "open" ? gameConfirmProblem : undefined;
+        const targets = !sequential
+          ? inRound
+          : r.status === "draft"
+            ? inRound.slice(0, 1)
+            : [(between ? progress.next : progress.current) ?? []].flat();
         const problems = check
-          ? inRound.flatMap((g) => {
+          ? targets.flatMap((g) => {
               const p = check(g, lang);
               return p ? [{ gameId: g.gameId, text: t(`「${g.name}」: ${p}`, `“${g.name}”: ${p}`) }] : [];
             })
@@ -182,7 +290,11 @@ export function RoundsSection(props: {
           <article key={r.roundId} className={`card round-card game-${r.status}`}>
             <header className="quiz-card-header">
               <span className={`status status-${r.status}`}>{t(...STATUS_LABEL[r.status])}</span>
-              <span className="muted small">{t(`${r.gameIds.length} 問`, `${r.gameIds.length} questions`)}</span>
+              <span className="muted small">
+                {sequential
+                  ? roundProgressText(r.status, progress, inRound, lang)
+                  : t(`${r.gameIds.length} 問`, `${r.gameIds.length} questions`)}
+              </span>
               {r.confirmedAt && (
                 <span className="muted small">
                   {t(`${formatRecentTime(r.confirmedAt)} に終了`, `Ended at ${formatRecentTime(r.confirmedAt)}`)}
@@ -200,15 +312,30 @@ export function RoundsSection(props: {
                   {t("開始", "Start")}
                 </button>
               )}
-              {r.status === "open" && (
+              {r.status === "open" && !between && (
                 <button
                   type="button"
                   className="primary game-start"
-                  onClick={() => end(r)}
+                  onClick={() =>
+                    sequential && progress.current
+                      ? endQuestion(r, progress.current, progress.next === undefined)
+                      : end(r)
+                  }
                   disabled={busy || problems.length > 0}
                   aria-describedby={problems.length > 0 ? problemId : undefined}
                 >
                   {t("終了", "End")}
+                </button>
+              )}
+              {between && progress.next && (
+                <button
+                  type="button"
+                  className="primary game-start"
+                  onClick={() => progress.next && nextQuestion(r, progress.next)}
+                  disabled={busy || problems.length > 0}
+                  aria-describedby={problems.length > 0 ? problemId : undefined}
+                >
+                  {t("次の問題を開始", "Next question")}
                 </button>
               )}
             </header>
@@ -216,7 +343,7 @@ export function RoundsSection(props: {
               <div id={problemId} className="game-problem small">
                 <p>
                   <span aria-hidden="true">⚠ </span>
-                  {r.status === "draft"
+                  {r.status === "draft" || between
                     ? t(
                         "開始できないゲームがあります（各ゲームの「編集」から直せます）",
                         "Some games can’t start yet (fix them with Edit on each game)",
@@ -249,6 +376,12 @@ export function RoundsSection(props: {
                         <span className="muted small">
                           {t(`（${gameFormatLabel(g.format, lang)}）`, ` (${gameFormatLabel(g.format, lang)})`)}
                         </span>
+                        {/* 1 問ずつ出すときは、どの問題を出している・終了したかを並びに出す */}
+                        {sequential && r.status === "open" && g.status !== "draft" && (
+                          <span className={`status status-${g.status} small`}>
+                            {g.status === "open" ? t("出題中", "Live") : t("終了", "Ended")}
+                          </span>
+                        )}
                       </span>
                       <span className="round-game-actions">
                         <button
@@ -276,8 +409,19 @@ export function RoundsSection(props: {
             )}
             <div className="actions game-actions">
               {r.status === "open" ? (
-                <button type="button" className="game-actions-left" onClick={() => pause(r)} disabled={busy}>
-                  {t("中断", "Pause")}
+                <button
+                  type="button"
+                  className="game-actions-left"
+                  onClick={() =>
+                    !sequential
+                      ? pause(r)
+                      : progress.current
+                        ? pauseQuestion(r, progress.current)
+                        : pauseRound(r, progress.done)
+                  }
+                  disabled={busy}
+                >
+                  {between ? t("ラウンドを中断", "Pause round") : t("中断", "Pause")}
                 </button>
               ) : (
                 <button type="button" className="danger game-actions-left" onClick={() => remove(r)} disabled={busy}>
@@ -341,6 +485,7 @@ function RoundDialog(props: {
   const lang = useLang();
   const [name, setName] = useState(props.round?.name ?? "");
   const [gameIds, setGameIds] = useState<string[]>(props.round?.gameIds ?? []);
+  const [mode, setMode] = useState<RoundMode>(props.round?.mode ?? "all");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const editable = (props.round?.status ?? "draft") === "draft";
@@ -364,7 +509,7 @@ function RoundDialog(props: {
     setSaving(true);
     setError(undefined);
     try {
-      const body = { name, gameIds };
+      const body = { name, gameIds, mode };
       const res = props.round
         ? await api<RoundResponse>("PUT", `/admin/rounds/${props.round.roundId}`, body)
         : await api<RoundResponse>("POST", "/admin/rounds", body);
@@ -390,14 +535,32 @@ function RoundDialog(props: {
             required
           />
         </label>
+        <fieldset className="round-mode" disabled={!editable}>
+          <legend className="small">{t("出し方", "How to show")}</legend>
+          {ROUND_MODE_OPTIONS.map((o) => (
+            <label key={o.value}>
+              <input
+                type="radio"
+                name="round-mode"
+                value={o.value}
+                checked={mode === o.value}
+                onChange={() => setMode(o.value)}
+              />
+              <span className="round-mode-text">
+                <strong>{t(...o.label)}</strong>
+                <span className="muted small">{t(...o.description)}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
         <h3 className="small">
           {t(`入れるゲーム（出す順。${ROUND_GAMES_MAX} 問まで）`, `Games (in order, up to ${ROUND_GAMES_MAX})`)}
         </h3>
         {!editable && (
           <p className="muted small">
             {t(
-              "開始中・終了済みのラウンドは、ゲームを出し入れできません（名前は直せます）。",
-              "Games can’t be added or removed while the round is live or ended (the name can be changed).",
+              "開始中・終了済みのラウンドは、ゲームの出し入れと出し方の変更ができません（名前は直せます）。",
+              "Games and how they’re shown can’t be changed while the round is live or ended (the name can be changed).",
             )}
           </p>
         )}

@@ -162,6 +162,26 @@ describe("ゲームの ZIP", () => {
     expect(bad.ok && bad.games.map((g) => g.round)).toEqual([undefined, undefined]);
   });
 
+  it("1 問ずつ出すラウンドは、出し方も書き出して読む。知らない出し方は、まとめて出すとして読む", () => {
+    const withMode: GameArchiveItem[] = [
+      { ...games[0]!, round: { name: "早押し", position: 0, index: 0, mode: "sequential" } },
+      { ...games[1]!, round: { name: "まとめ", position: 1, index: 0 } },
+    ];
+    const read = readGameArchive(buildGameArchive(withMode, "2026-01-01T00:00:00.000Z"));
+    expect(read.ok && read.games.map((g) => g.round)).toEqual([
+      { name: "早押し", position: 0, index: 0, mode: "sequential" },
+      { name: "まとめ", position: 1, index: 0 },
+    ]);
+    const unknown = readGameArchive(
+      zipSync({
+        "games.json": manifest([
+          { ...base, format: "result", name: "A", slots: [], round: { name: "R", position: 0, index: 0, mode: "x" } },
+        ]),
+      }),
+    );
+    expect(unknown.ok && unknown.games.map((g) => g.round)).toEqual([{ name: "R", position: 0, index: 0 }]);
+  });
+
   it("形の違うファイルや、作成の決まりに合わないゲームは、理由を出して何も取り込まない", () => {
     expect(readGameArchive(strToU8("zip ではない"))).toMatchObject({ ok: false });
     expect(errorOf({ "a.txt": strToU8("x") })).toContain("games.json がありません");

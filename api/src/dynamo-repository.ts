@@ -46,6 +46,7 @@ import {
   type PrizeRecord,
   type Repository,
   type RoundRecord,
+  type RoundStep,
   type ScheduleItemChanges,
   type ScheduleItemRecord,
   type ScheduleLayoutChange,
@@ -1124,11 +1125,12 @@ export class DynamoRepository implements Repository {
 
   async updateRound(
     roundId: string,
-    changes: Partial<Pick<RoundRecord, "name" | "gameIds" | "position">>,
+    changes: Partial<Pick<RoundRecord, "name" | "gameIds" | "position" | "mode">>,
     updatedAt: string,
     options: { anyStatus?: boolean } = {},
   ) {
-    const draftOnly = changes.gameIds !== undefined && !options.anyStatus;
+    // ゲームの出し入れと出し方の変更は、下書きのときだけ
+    const draftOnly = (changes.gameIds !== undefined || changes.mode !== undefined) && !options.anyStatus;
     const set = ["updatedAt = :at"];
     const values: Record<string, unknown> = { ":at": updatedAt };
     if (changes.name !== undefined) {
@@ -1138,8 +1140,12 @@ export class DynamoRepository implements Repository {
     if (changes.gameIds !== undefined) {
       set.push("gameIds = :gameIds");
       values[":gameIds"] = changes.gameIds;
-      if (draftOnly) values[":draft"] = "draft";
     }
+    if (changes.mode !== undefined) {
+      set.push("#mode = :mode");
+      values[":mode"] = changes.mode;
+    }
+    if (draftOnly) values[":draft"] = "draft";
     if (changes.position !== undefined) {
       set.push("#position = :position");
       values[":position"] = changes.position;
@@ -1155,6 +1161,7 @@ export class DynamoRepository implements Repository {
           ExpressionAttributeNames: {
             ...(changes.name !== undefined ? { "#name": "name" } : {}),
             ...(changes.position !== undefined ? { "#position": "position" } : {}),
+            ...(changes.mode !== undefined ? { "#mode": "mode" } : {}),
             ...(draftOnly ? { "#status": "status" } : {}),
           },
           ExpressionAttributeValues: values,
@@ -1239,6 +1246,73 @@ export class DynamoRepository implements Repository {
         const saved = await this.getRound(round.roundId);
         if (!saved) throw new NotFoundError();
         if (to === "open" && failed?.[0]) throw new GameAlreadyOpenError();
+        throw new InvalidStateError();
+      }
+      throw e;
+    }
+    return (await this.getRound(round.roundId))!;
+  }
+
+  async stepRound(round: RoundRecord, step: RoundStep, at: string) {
+    const { marker } = step;
+    // 開催中の印: 作るときは無いこと、変える・消すときはこのラウンドの印で、出しているゲームが読んだときのままであること
+    const expectMarker = {
+      ConditionExpression: "roundId = :roundId AND gameIds = :expect",
+      ExpressionAttributeValues: {
+        ":roundId": round.roundId,
+        ":expect": marker.kind === "put" ? [] : marker.expect,
+      } as Record<string, unknown>,
+    };
+    const markerItem =
+      marker.kind === "put"
+        ? {
+            Put: {
+              TableName: this.tableName,
+              Item: { ...keys.openGame, roundId: round.roundId, gameIds: marker.gameIds },
+              ConditionExpression: "attribute_not_exists(PK)",
+            },
+          }
+        : marker.kind === "set"
+          ? {
+              Update: {
+                TableName: this.tableName,
+                Key: keys.openGame,
+                UpdateExpression: "SET gameIds = :gameIds",
+                ConditionExpression: expectMarker.ConditionExpression,
+                ExpressionAttributeValues: { ...expectMarker.ExpressionAttributeValues, ":gameIds": marker.gameIds },
+              },
+            }
+          : { Delete: { TableName: this.tableName, Key: keys.openGame, ...expectMarker } };
+    // ラウンドは、状態を変えないときも、中身と状態が読んだときのままであることを条件に更新の時刻を変える
+    const roundUpdate = step.round
+      ? this.statusUpdate(keys.round(round.roundId), step.round.from, step.round.to, at)
+      : {
+          TableName: this.tableName,
+          Key: keys.round(round.roundId),
+          UpdateExpression: "SET updatedAt = :at",
+          ConditionExpression: "#status = :from",
+          ExpressionAttributeNames: { "#status": "status" },
+          ExpressionAttributeValues: { ":at": at, ":from": round.status } as Record<string, unknown>,
+        };
+    roundUpdate.ConditionExpression = "#status = :from AND gameIds = :gameIds";
+    (roundUpdate.ExpressionAttributeValues as Record<string, unknown>)[":gameIds"] = round.gameIds;
+    try {
+      await this.transactWithRetry(
+        new TransactWriteCommand({
+          TransactItems: [
+            markerItem,
+            { Update: roundUpdate },
+            ...step.games.map((g) => ({
+              Update: this.statusUpdate(keys.game(g.gameId), g.from, g.to, at, g.drawOrder),
+            })),
+          ],
+        }),
+      );
+    } catch (e) {
+      const failed = conditionFailures(e);
+      if (failed || isConditionalCheckFailed(e)) {
+        if (!(await this.getRound(round.roundId))) throw new NotFoundError();
+        if (marker.kind === "put" && failed?.[0]) throw new GameAlreadyOpenError();
         throw new InvalidStateError();
       }
       throw e;
@@ -1519,6 +1593,7 @@ function toRoundRecord(item: Record<string, unknown>): RoundRecord {
     updatedAt: item.updatedAt as string,
     openedAt: item.openedAt as string | undefined,
     confirmedAt: item.confirmedAt as string | undefined,
+    ...(item.mode === "sequential" ? { mode: "sequential" as const } : {}),
   };
 }
 

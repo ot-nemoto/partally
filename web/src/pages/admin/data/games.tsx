@@ -6,6 +6,7 @@ import {
   gameFormatLabel,
   PRIZE_IMAGE_MAX_EDGE,
   ROUND_GAMES_MAX,
+  type RoundMode,
   type RoundResponse,
   type RoundsResponse,
 } from "@partally/shared";
@@ -26,9 +27,14 @@ export async function exportGames(): Promise<GameArchiveItem[]> {
     api<GamesResponse>("GET", "/admin/games"),
     api<RoundsResponse>("GET", "/admin/rounds"),
   ]);
-  // 入っているラウンド（名前・ラウンドの並び・中の順）も書き出す
+  // 入っているラウンド（名前・ラウンドの並び・中の順・1 問ずつ出すか）も書き出す
   const roundOf = new Map(
-    rounds.flatMap((r, position) => r.gameIds.map((id, index) => [id, { name: r.name, position, index }] as const)),
+    rounds.flatMap((r, position) =>
+      r.gameIds.map(
+        (id, index) =>
+          [id, { name: r.name, position, index, ...(r.mode === "sequential" ? { mode: r.mode } : {}) }] as const,
+      ),
+    ),
   );
   const image = (url: string | undefined, name: string) => (url ? fetchImage(url, name) : undefined);
   const items: GameArchiveItem[] = [];
@@ -128,11 +134,15 @@ export async function importGame(item: GameArchiveItem): Promise<string> {
  * ids は items と同じ順の、作ったゲームの ID
  */
 export async function importRounds(items: GameArchiveItem[], ids: string[]): Promise<number> {
-  const rounds = new Map<string, { name: string; position: number; games: { index: number; id: string }[] }>();
+  const rounds = new Map<
+    string,
+    { name: string; position: number; mode?: RoundMode; games: { index: number; id: string }[] }
+  >();
   items.forEach((item, i) => {
     if (!item.round || !ids[i]) return;
     const key = `${item.round.position}\u0000${item.round.name}`;
     const round = rounds.get(key) ?? { name: item.round.name, position: item.round.position, games: [] };
+    if (item.round.mode) round.mode = item.round.mode;
     round.games.push({ index: item.round.index, id: ids[i] });
     rounds.set(key, round);
   });
@@ -142,7 +152,7 @@ export async function importRounds(items: GameArchiveItem[], ids: string[]): Pro
       .sort((a, b) => a.index - b.index)
       .map((g) => g.id)
       .slice(0, ROUND_GAMES_MAX);
-    await api<RoundResponse>("POST", "/admin/rounds", { name: r.name, gameIds });
+    await api<RoundResponse>("POST", "/admin/rounds", { name: r.name, gameIds, ...(r.mode ? { mode: r.mode } : {}) });
   }
   return ordered.length;
 }

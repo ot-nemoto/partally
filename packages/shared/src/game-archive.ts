@@ -8,7 +8,7 @@ import {
   readArchive,
 } from "./archive.js";
 import type { RankRange } from "./game-rules.js";
-import { gameRequestSchema, roundRequestSchema } from "./schemas.js";
+import { gameRequestSchema, type RoundMode, roundRequestSchema } from "./schemas.js";
 import type { GameFormat } from "./types.js";
 
 /**
@@ -61,6 +61,8 @@ export interface GameArchiveRound {
   position: number;
   /** ラウンドの中の順（0 から） */
   index: number;
+  /** ラウンドの出し方（1 問ずつ出すときだけ入れる。無ければまとめて出す。前の版のファイルには無い） */
+  mode?: RoundMode;
 }
 
 export interface ManifestGame extends Omit<GameArchiveItem, "image" | "choices"> {
@@ -200,7 +202,9 @@ function parseRound(raw: unknown): GameArchiveRound | undefined {
   const name = roundRequestSchema.shape.name.safeParse(raw.name);
   const isIndex = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0;
   if (!name.success || !isIndex(raw.position) || !isIndex(raw.index)) return undefined;
-  return { name: name.data, position: raw.position, index: raw.index };
+  // 知らない出し方は、まとめて出すとして読む
+  const sequential = raw.mode === "sequential";
+  return { name: name.data, position: raw.position, index: raw.index, ...(sequential ? { mode: "sequential" } : {}) };
 }
 
 function fail(error: string): GameArchiveResult {

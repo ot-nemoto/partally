@@ -1022,6 +1022,89 @@ describe("DynamoRepository", () => {
       expect(items[3]!.Update!.ExpressionAttributeValues).toMatchObject({ ":drawOrder": ["u1"] });
     });
 
+    it("1 問ずつ出すラウンドは、印・ラウンド・動かすゲームを 1 トランザクションで変える（#367）", async () => {
+      const round = {
+        roundId: "R1",
+        name: "R",
+        mode: "sequential" as const,
+        gameIds: ["G1", "G2"],
+        status: "open" as const,
+        position: 0,
+        createdAt: "t0",
+        updatedAt: "t0",
+      };
+      ddb
+        .on(TransactWriteCommand)
+        .resolvesOnce({})
+        .resolvesOnce({})
+        .rejectsOnce(canceled(["ConditionalCheckFailed", "None", "None"]))
+        .rejectsOnce(canceled(["ConditionalCheckFailed", "None", "None"]));
+      ddb.on(GetCommand).resolves({ Item: { PK: "ROUND#R1", SK: "META", ...round } });
+
+      // 次の問題を開始: 印の出している問題を変え（このラウンドで、何も出していないこと）、ラウンドは状態を変えずに条件だけ見る
+      expect(
+        (
+          await repo.stepRound(
+            round,
+            {
+              games: [{ gameId: "G2", from: "draft", to: "open" }],
+              marker: { kind: "set", gameIds: ["G2"], expect: [] },
+            },
+            "t1",
+          )
+        ).mode,
+      ).toBe("sequential");
+      const items = ddb.commandCalls(TransactWriteCommand)[0]!.args[0].input.TransactItems!;
+      expect(items).toHaveLength(3);
+      expect(items[0]!.Update).toMatchObject({
+        Key: { PK: "GAME_STATE", SK: "OPEN" },
+        UpdateExpression: "SET gameIds = :gameIds",
+        ConditionExpression: "roundId = :roundId AND gameIds = :expect",
+        ExpressionAttributeValues: { ":roundId": "R1", ":expect": [], ":gameIds": ["G2"] },
+      });
+      expect(items[1]!.Update).toMatchObject({
+        Key: { PK: "ROUND#R1", SK: "META" },
+        UpdateExpression: "SET updatedAt = :at",
+        ConditionExpression: "#status = :from AND gameIds = :gameIds",
+        ExpressionAttributeValues: { ":from": "open", ":gameIds": ["G1", "G2"] },
+      });
+      expect(items[2]!.Update).toMatchObject({ Key: { PK: "GAME#G2", SK: "META" } });
+
+      // 最後の問題の終了: 印を消し、ラウンドも終了にする
+      await repo.stepRound(
+        round,
+        {
+          round: { from: "open", to: "confirmed" },
+          games: [{ gameId: "G2", from: "open", to: "confirmed", drawOrder: ["u1"] }],
+          marker: { kind: "delete", expect: ["G2"] },
+        },
+        "t2",
+      );
+      const last = ddb.commandCalls(TransactWriteCommand)[1]!.args[0].input.TransactItems!;
+      expect(last[0]!.Delete).toMatchObject({
+        ConditionExpression: "roundId = :roundId AND gameIds = :expect",
+        ExpressionAttributeValues: { ":expect": ["G2"] },
+      });
+      expect(last[1]!.Update!.UpdateExpression).toBe("SET #status = :to, updatedAt = :at, confirmedAt = :at");
+      expect(last[2]!.Update!.ExpressionAttributeValues).toMatchObject({ ":drawOrder": ["u1"] });
+
+      // 印の条件に合わなければ InvalidStateError、印を作るときにほかが開催中なら GameAlreadyOpenError
+      await expect(
+        repo.stepRound(round, { games: [], marker: { kind: "set", gameIds: [], expect: ["G1"] } }, "t3"),
+      ).rejects.toBeInstanceOf(InvalidStateError);
+      await expect(
+        repo.stepRound(
+          { ...round, status: "draft" },
+          {
+            round: { from: "draft", to: "open" },
+            games: [{ gameId: "G1", from: "draft", to: "open" }],
+            marker: { kind: "put", gameIds: ["G1"] },
+          },
+          "t4",
+        ),
+      ).rejects.toBeInstanceOf(GameAlreadyOpenError);
+    });
+
     it("答えはユーザの下に保存する（ゲームを含むトランザクションにはしない）", async () => {
       ddb.on(PutCommand).resolves({});
       await repo.putGameAnswer({ gameId: "G1", userId: "u1", choiceId: "A", answeredAt: "2026-01-01T00:01:30.000Z" });

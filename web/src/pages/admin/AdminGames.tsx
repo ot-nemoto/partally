@@ -235,11 +235,13 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
     });
   };
 
-  const hasOpen = games?.some((g) => g.status === "open") ?? false;
+  // 1 問ずつ出すラウンドは、問題と問題の間（出しているゲームが無い）も開催中として、ほかを開始させない
+  const hasOpen = (games?.some((g) => g.status === "open") ?? false) || rounds.some((r) => r.status === "open");
   // 開催中のものがどちらの表示にあるか（タブに印を付け、見ていない方にあっても気づけるように）
   const liveRound = rounds.some((r) => r.status === "open");
   const liveSingle = games?.some((g) => g.status === "open" && !g.roundId) ?? false;
   const roundName = new Map(rounds.map((r) => [r.roundId, r.name]));
+  const openRoundIds = new Set(rounds.filter((r) => r.status === "open").map((r) => r.roundId));
   // 「第 N ゲーム」は作成順の番号。新しいゲームを上にし、選んだ状態のゲームだけを出す。
   // ラウンドに入っているゲームは、「ラウンドのゲームも出す」を選んだときだけ出す
   const numbered = (games ?? []).map((game, i) => ({ game, number: i + 1 }));
@@ -526,7 +528,8 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
             )}
             <div className="actions game-actions">
               {/* 削除（開催中は中断）はほかのボタンから離して左端に置く（押し間違えないように） */}
-              {g.status !== "open" && (
+              {/* 開始中のラウンドのゲーム（1 問ずつ出すときは下書き・終了のものもある）は消せない */}
+              {g.status !== "open" && !(g.roundId && openRoundIds.has(g.roundId)) && (
                 <button type="button" className="danger game-actions-left" onClick={() => remove(g)} disabled={busy}>
                   {t("削除", "Delete")}
                 </button>
