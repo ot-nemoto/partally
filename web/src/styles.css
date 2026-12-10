@@ -3301,9 +3301,13 @@ table.import-table td.nowrap {
   padding-left: 1.5rem;
 }
 
-/* ラウンドの中のゲーム（名前と、編集・プレビュー）。狭い画面ではボタンを名前の下に回す */
 .round-card-games li {
   padding: 0.15rem 0;
+}
+
+/* ラウンドの中のゲーム（名前と、編集・プレビュー）。li は出す順の番号を出すため list-item のままにし、中を並べる。
+   狭い画面ではボタンを名前の下に回す */
+.round-game-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;

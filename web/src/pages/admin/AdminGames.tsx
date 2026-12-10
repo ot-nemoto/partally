@@ -98,6 +98,10 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
     }
   };
   const [creatingRound, setCreatingRound] = useState(false);
+  // 2 つの表示は同じ部品なので、タブや「戻る」で表示が変わっても状態が残る。ラウンドの表示を離れたら、作るダイアログを開く指示を消す
+  useEffect(() => {
+    if (view !== "rounds") setCreatingRound(false);
+  }, [view]);
   /** この画面で削除したゲーム（一覧の読み直しが削除の反映より先に返っても、出し直さない） */
   const deleted = useRef(new Set<string>());
   /** 少し前にこの画面で保存したゲーム（作った直後で一覧にまだ出てこなくても、消さずに残す） */

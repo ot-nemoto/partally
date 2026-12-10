@@ -242,32 +242,34 @@ export function RoundsSection(props: {
               <ol className="round-card-games">
                 {inRound.map((g) => (
                   <li key={g.gameId}>
-                    <span className="round-game-name">
-                      <span aria-hidden="true">{FORMAT_ICON[g.format]} </span>
-                      {g.name}
-                      <span className="muted small">
-                        {t(`（${gameFormatLabel(g.format, lang)}）`, ` (${gameFormatLabel(g.format, lang)})`)}
+                    <div className="round-game-row">
+                      <span className="round-game-name">
+                        <span aria-hidden="true">{FORMAT_ICON[g.format]} </span>
+                        {g.name}
+                        <span className="muted small">
+                          {t(`（${gameFormatLabel(g.format, lang)}）`, ` (${gameFormatLabel(g.format, lang)})`)}
+                        </span>
                       </span>
-                    </span>
-                    <span className="round-game-actions">
-                      <button
-                        type="button"
-                        className="small"
-                        onClick={() => props.onPreviewGame(g)}
-                        aria-label={t(`「${g.name}」のプレビュー`, `Preview “${g.name}”`)}
-                      >
-                        {t("プレビュー", "Preview")}
-                      </button>
-                      <button
-                        type="button"
-                        className="small"
-                        onClick={() => props.onEditGame(g)}
-                        disabled={busy}
-                        aria-label={t(`「${g.name}」を編集`, `Edit “${g.name}”`)}
-                      >
-                        {t("編集", "Edit")}
-                      </button>
-                    </span>
+                      <span className="round-game-actions">
+                        <button
+                          type="button"
+                          className="small"
+                          onClick={() => props.onPreviewGame(g)}
+                          aria-label={t(`「${g.name}」のプレビュー`, `Preview “${g.name}”`)}
+                        >
+                          {t("プレビュー", "Preview")}
+                        </button>
+                        <button
+                          type="button"
+                          className="small"
+                          onClick={() => props.onEditGame(g)}
+                          disabled={busy}
+                          aria-label={t(`「${g.name}」を編集`, `Edit “${g.name}”`)}
+                        >
+                          {t("編集", "Edit")}
+                        </button>
+                      </span>
+                    </div>
                   </li>
                 ))}
               </ol>
