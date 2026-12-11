@@ -4,6 +4,7 @@ import {
   gameConfirmProblem,
   gameFormatLabel,
   gameStartProblem,
+  type NextQuestionRequest,
   ROUND_GAMES_MAX,
   ROUND_NAME_MAX_LENGTH,
   type RoundDto,
@@ -105,8 +106,10 @@ export function RoundsSection(props: {
       setBusy(false);
     }
   }
-  const post = (r: RoundDto, action: string) =>
-    run(async () => props.onSaved((await api<RoundResponse>("POST", `/admin/rounds/${r.roundId}/${action}`)).round));
+  const post = (r: RoundDto, action: string, body?: unknown) =>
+    run(async () =>
+      props.onSaved((await api<RoundResponse>("POST", `/admin/rounds/${r.roundId}/${action}`, body)).round),
+    );
 
   const start = async (r: RoundDto) => {
     if (
@@ -166,7 +169,8 @@ export function RoundsSection(props: {
       ))
     )
       return;
-    return post(r, "next");
+    // 終えるつもりの問題を送り、ほかの端末で先に進められていたら断ってもらう
+    return post(r, "next", { currentGameId: current?.gameId ?? null } satisfies NextQuestionRequest);
   };
   /** 1 問ずつ出すラウンドで、出している問題だけを下書きに戻す */
   const pauseQuestion = async (r: RoundDto, g: GameDto) => {

@@ -615,3 +615,10 @@ export type RoundRequest = z.infer<typeof roundRequestSchema>;
 
 /** ラウンドの並び順（全ラウンドの ID を、並べたい順に 1 回ずつ） */
 export const roundOrderRequestSchema = z.object({ roundIds: z.array(idSchema) });
+
+/**
+ * 1 問ずつ出すラウンドの「次の問題へ」。currentGameId は画面が終えるつもりの問題（問題と問題の間なら null）。
+ * 画面が古いまま押されたとき（ほかの端末で先に進めたときなど）に、まだ出したばかりの問題を終えてしまわないよう、今の問題と違えば断る
+ */
+export const nextQuestionRequestSchema = z.object({ currentGameId: idSchema.nullable() });
+export type NextQuestionRequest = z.infer<typeof nextQuestionRequestSchema>;

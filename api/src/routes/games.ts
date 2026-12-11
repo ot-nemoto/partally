@@ -12,6 +12,7 @@ import {
   hasGameAnswers,
   keywordAttemptsLeft,
   majorityResultText,
+  nextQuestionRequestSchema,
   type RoundResponse,
   type RoundsResponse,
   roundOrderRequestSchema,
@@ -785,6 +786,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     round: RoundRecord,
     games: GameRecord[],
     to: GameRecord["status"] | "next",
+    expectedCurrent?: string | null,
   ) => {
     const { current, next } = roundProgress(games);
     const confirmed = games.filter((g) => g.status === "confirmed");
@@ -800,6 +802,10 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
         marker: { kind: "put", gameIds: [first.gameId] },
       };
     } else if (to === "next") {
+      // 画面が見ていた問題と今の問題が違えば（ほかの端末で先に進めたなど）、出したばかりの問題を終えないよう断る
+      if ((current?.gameId ?? null) !== expectedCurrent) {
+        return fail(c, 409, "invalid_state", "ラウンドの状態が変わりました。画面を読み直してください");
+      }
       if (!next) {
         return fail(c, 409, "invalid_state", "次に出す問題がありません（最後の問題は「終了」で終わります）");
       }
@@ -869,6 +875,8 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
   };
 
   app.post("/admin/rounds/:roundId/next", async (c) => {
+    const body = await parseBody(c, nextQuestionRequestSchema);
+    if (!body.ok) return body.response;
     const round = await repo.getRound(c.req.param("roundId") ?? "");
     if (!round) return fail(c, 404, "not_found");
     if (round.mode !== "sequential" || round.status !== "open") {
@@ -877,7 +885,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     const games = (await Promise.all(round.gameIds.map((id) => repo.getGame(id)))).filter(
       (g): g is GameRecord => g !== undefined,
     );
-    return sequentialStep(c, round, games, "next");
+    return sequentialStep(c, round, games, "next", body.data.currentGameId);
   });
 
   app.post("/admin/rounds/:roundId/open", roundAction("open", ["draft"], "開始できるのは下書きのラウンドだけです"));
