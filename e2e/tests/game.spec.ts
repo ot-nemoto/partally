@@ -437,7 +437,7 @@ test.describe("ラウンド", () => {
     }
   });
 
-  test("P1 1 問ずつ出すラウンドは、開始で 1 問目だけを出し、終了・次の問題を開始で順に進め、問題の間は参加者に何も出ない（#367）", async ({
+  test("P1 1 問ずつ出すラウンドは、開始で 1 問目だけを出し、「次の問題へ」で今の問題を終了して次を出し、最後の「終了」でラウンドも終わる（#367・#369）", async ({
     browser,
   }) => {
     const a = await participant(browser, admin, "順番 五郎");
@@ -468,6 +468,8 @@ test.describe("ラウンド", () => {
     await acceptConfirm(adm);
     await expect(header).toContainText("2 問中 1 問目を出しています");
     await expect(listed.nth(0)).toContainText("出題中");
+    // 最後の問題になるまでは「終了」は出ず、「次の問題へ」で進める
+    await expect(rCard.getByRole("button", { name: "終了" })).toHaveCount(0);
     expect([(await getGame(q1.gameId)).status, (await getGame(q2.gameId)).status]).toEqual(["open", "draft"]);
     await a.page.goto("/game");
     await expect(a.page.locator("li.round-game")).toHaveCount(0);
@@ -477,32 +479,31 @@ test.describe("ラウンド", () => {
     await a.page.getByRole("button", { name: "決定" }).click();
     await expect(a.page.locator(".game-done-stamp")).toBeVisible();
 
-    // 終了すると、その問題のポイントだけが入る。問題の間は参加者に何も出ず、ほかのゲームは開始できない
-    await rCard.getByRole("button", { name: "終了" }).click();
-    await acceptConfirm(adm);
-    await expect(header).toContainText("2 問中 1 問を終了");
-    await expect(listed.nth(0)).toContainText("終了");
-    await expect(a.page.getByText("終わりました。結果の発表をお待ちください。")).toBeVisible({ timeout: 15_000 });
-    expect(await homePoints(a.page)).toBe(10);
-    await expect(admin.post(`/admin/games/${other.gameId}/open`)).rejects.toThrow(CONFLICT);
-
-    // 問題の間は「次の問題を開始」で 2 問目を出す。最後の問題を終了すると、ラウンドも終了する
-    await rCard.getByRole("button", { name: "次の問題を開始" }).click();
+    // 「次の問題へ」の 1 回で、1 問目が終了してポイントが入り、2 問目が出る。参加者の画面は開いたまま次の問題に変わる
+    await rCard.getByRole("button", { name: "次の問題へ" }).click();
+    await expect(adm.locator("dialog.confirm-dialog[open]")).toContainText(
+      `「${q1.name}」を終了してポイントを入れ、次の問題「${q2.name}」を参加者に出します。`,
+    );
     await acceptConfirm(adm);
     await expect(header).toContainText("2 問中 2 問目を出しています");
-    await a.page.goto("/game");
-    await expect(a.page.getByText(q2.name)).toBeVisible();
+    await expect(listed.nth(0)).toContainText("終了");
+    await expect(listed.nth(1)).toContainText("出題中");
+    await expect(a.page.getByText(q2.name)).toBeVisible({ timeout: 15_000 });
+    await expect(admin.post(`/admin/games/${other.gameId}/open`)).rejects.toThrow(CONFLICT);
+
+    // 最後の問題では「次の問題へ」が無く、「終了」で最後の問題とラウンドが終わる
+    await expect(rCard.getByRole("button", { name: "次の問題へ" })).toHaveCount(0);
     await a.page.getByRole("button", { name: "北海道", exact: true }).click();
     await a.page.getByRole("button", { name: "決定" }).click();
     await expect(a.page.locator(".game-done-stamp")).toBeVisible();
     await rCard.getByRole("button", { name: "終了" }).click();
-    await expect(adm.locator("dialog.confirm-dialog[open]")).toContainText("ラウンド「");
+    await expect(adm.locator("dialog.confirm-dialog[open]")).toContainText(`ラウンド「${name}」を終了します`);
     await acceptConfirm(adm);
     await expect(header.locator(".status")).toHaveText("終了");
     const [g1, g2] = [await getGame(q1.gameId), await getGame(q2.gameId)];
     expect([g1.status, g2.status]).toEqual(["confirmed", "confirmed"]);
     expect(await homePoints(a.page)).toBe(15);
-    // 1 問ずつ終了したので、問題ごとに別の時刻でポイントが入る
+    // 問題ごとに終了したので、問題ごとに別の時刻でポイントが入る
     expect(g1.confirmedAt).not.toBe(g2.confirmedAt);
   });
 
@@ -527,19 +528,26 @@ test.describe("ラウンド", () => {
     await adm.goto("/admin/games/rounds");
     const rCard = roundCard(adm, round.name);
     const header = rCard.locator("header");
-    // 問題の途中の中断: その問題だけが下書きに戻り、ラウンドは開催中のまま。「次の問題を開始」で同じ問題がもう一度出る
+    // 問題の途中の中断: その問題だけが下書きに戻り、ラウンドは開催中のまま。「次の問題へ」で同じ問題がもう一度出る
     await rCard.getByRole("button", { name: "中断" }).click();
     await acceptConfirm(adm);
     await expect(header).toContainText("2 問中 0 問を終了");
     await expect(header.locator(".status")).toHaveText("開催中");
     expect((await getGame(q1.gameId)).status).toBe("draft");
-    await rCard.getByRole("button", { name: "次の問題を開始" }).click();
+    await rCard.getByRole("button", { name: "次の問題へ" }).click();
+    await expect(adm.locator("dialog.confirm-dialog[open]")).toContainText(
+      `次の問題「${q1.name}」を参加者に出します。`,
+    );
     await acceptConfirm(adm);
     await expect(header).toContainText("2 問中 1 問目を出しています");
-    await rCard.getByRole("button", { name: "終了" }).click();
+    await rCard.getByRole("button", { name: "次の問題へ" }).click();
+    await acceptConfirm(adm);
+    await expect(header).toContainText("2 問中 2 問目を出しています");
+    expect(await homePoints(a.page)).toBe(10);
+    // 2 問目を中断して問題の間にする
+    await rCard.getByRole("button", { name: "中断" }).click();
     await acceptConfirm(adm);
     await expect(header).toContainText("2 問中 1 問を終了");
-    expect(await homePoints(a.page)).toBe(10);
 
     // 問題の間の「ラウンドを中断」: ラウンドと全問が下書きに戻り、終了した問題のポイントも消える（確認で知らせる）
     await rCard.getByRole("button", { name: "ラウンドを中断" }).click();
