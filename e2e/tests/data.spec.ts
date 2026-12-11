@@ -46,7 +46,7 @@ test.afterEach(async ({ browser }) => {
 });
 
 type Game = { gameId: string; name: string; status: string; format: string; correctNumber?: number };
-type Round = { roundId: string; name: string; gameIds: string[] };
+type Round = { roundId: string; name: string; mode: string; gameIds: string[] };
 type Prize = { prizeId: string; name: string; description?: string; imageId?: string; positions: number[] };
 type Item = { itemId: string; title: string; hidden: boolean; columnName?: string };
 
@@ -105,7 +105,8 @@ test("P1 ZIP に書き出したゲーム（ラウンドを含む）・景品（�
     correctNumber: 42,
     ranks: [{ from: 1, to: 1, points: 10 }],
   });
-  await admin.post("/admin/rounds", { name: roundName, gameIds: [quiz.gameId, number.gameId] });
+  // ラウンドは 1 問ずつ出す（出し方も移る。#367）
+  await admin.post("/admin/rounds", { name: roundName, mode: "sequential", gameIds: [quiz.gameId, number.gameId] });
   await admin.post("/admin/schedule", {
     title: itemTitle,
     detail: "移すと見せないまま",
@@ -151,9 +152,9 @@ test("P1 ZIP に書き出したゲーム（ラウンドを含む）・景品（�
     settings: Record<string, unknown>;
   };
   const games = manifest.games.filter((g) => g.name === quizName || g.name === numberName);
-  expect(games.map((g) => [g.name, g.round?.name, g.round?.index])).toEqual([
-    [quizName, roundName, 0],
-    [numberName, roundName, 1],
+  expect(games.map((g) => [g.name, g.round?.name, g.round?.index, g.round?.mode])).toEqual([
+    [quizName, roundName, 0, "sequential"],
+    [numberName, roundName, 1, "sequential"],
   ]);
   const prizes = manifest.prizes.filter((p) => p.name === prizeName);
   expect(prizes).toHaveLength(1);
@@ -219,7 +220,10 @@ test("P1 ZIP に書き出したゲーム（ラウンドを含む）・景品（�
   expect(importedQuiz?.status).toBe("draft");
   expect(importedNumber?.correctNumber).toBe(42);
   const rounds = ((await admin.get("/admin/rounds")).rounds as Round[]).filter((r) => r.name === roundName);
-  expect(rounds.map((r) => r.gameIds)).toContainEqual([importedQuiz!.gameId, importedNumber!.gameId]);
+  expect(rounds.map((r) => [r.gameIds, r.mode])).toContainEqual([
+    [importedQuiz!.gameId, importedNumber!.gameId],
+    "sequential",
+  ]);
   // 景品は画像・説明ごと、スケジュールは見せない列・列の名前のまま追加される
   const importedPrizes = await prizesNamed(prizeName);
   expect(importedPrizes).toHaveLength(2);

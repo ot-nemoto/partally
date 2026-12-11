@@ -1,4 +1,4 @@
-import type { GAME_FORMATS, POINT_KEYS, ScheduleColor, TIE_BREAK_KEYS } from "./schemas.js";
+import type { GAME_FORMATS, POINT_KEYS, RoundMode, ScheduleColor, TIE_BREAK_KEYS } from "./schemas.js";
 
 export type UserStatus = "active" | "unbound";
 export type TokenStatus = "unbound" | "bound";
@@ -503,6 +503,8 @@ export interface CurrentGameResponse {
 export interface RoundDto {
   roundId: string;
   name: string;
+  /** 出し方（まとめて出す／1 問ずつ出す） */
+  mode: RoundMode;
   /** 入っているゲーム（参加者に出す順） */
   gameIds: string[];
   status: GameStatus;
