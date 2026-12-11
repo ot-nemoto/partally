@@ -45,7 +45,8 @@ export function Game() {
     );
   }
 
-  if (!round) return <GameItem game={games[0]!} />;
+  // 1 問ずつ出すラウンドでは round が無く、問題が直接切り替わるので、key で作り直して前の問題の表示を残さない
+  if (!round) return <GameItem key={games[0]!.gameId} game={games[0]!} />;
   return (
     <>
       <h1>{round.name}</h1>
