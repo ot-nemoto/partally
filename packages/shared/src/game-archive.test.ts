@@ -31,6 +31,7 @@ const games: GameArchiveItem[] = [
   },
   { ...base, format: "result", name: "ビンゴ", slots: [{ name: "優勝", points: 30 }] },
   { ...base, format: "number", name: "身長は?", ranks, correctNumber: 72 },
+  { ...base, format: "number", name: "間違いはいくつ?", ranks, correctNumber: 7, overIsOut: true },
   { ...base, format: "vote", name: "ベストドレッサー", ranks, voterPoints: 1 },
   { ...base, format: "keyword", name: "宝探し", ranks, keyword: "パーティー" },
   { ...base, format: "keyword", name: "3 回まで", ranks, keyword: "はなび", keywordMaxAttempts: 3 },

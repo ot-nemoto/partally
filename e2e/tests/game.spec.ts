@@ -875,6 +875,55 @@ test.describe("形式別", () => {
     await expect(rows.nth(1).locator("td")).toHaveText(["2 位", "40", "3", new RegExp(a.user.name), "5 点"]);
   });
 
+  test("P1 数値予想：正解を超えたらアウトをオンにすると、超えた人は 0 点で、回答者を見るにオーバーと出る（#372）", async ({
+    browser,
+  }) => {
+    const a = await participant(browser, admin, unique("超過 一郎"));
+    const b = await participant(browser, admin, unique("超過 二郎"));
+    const game = await createGame({
+      format: "number",
+      name: "間違いはいくつ",
+      ranks: [{ from: 1, to: 2, points: 10 }],
+      correctNumber: 7,
+    });
+
+    // 編集画面のスイッチでオンにする。カードにも出る
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/games");
+    const card = gameCard(adm, game.name);
+    await card.getByRole("button", { name: "編集" }).click();
+    const form = adm.locator("dialog.game-dialog[open]");
+    const over = form.getByRole("switch", { name: /正解を超えたらアウト/ });
+    await expect(over).not.toBeChecked();
+    await over.check();
+    await form.getByRole("button", { name: "保存" }).click();
+    await expect(form).toHaveCount(0);
+    await expect(card).toContainText("正解の数: 7（超えたらアウト）");
+
+    await admin.post(`/admin/games/${game.gameId}/open`);
+    // a は 6（差 1）、b は 8（差 1 だが超えている）
+    await answer(a.page, game.gameId, { value: 6 });
+    await answer(b.page, game.gameId, { value: 8 });
+    await adm.goto("/admin/games");
+    await card.getByRole("button", { name: "終了" }).click();
+    await expect(adm.locator("dialog.confirm-dialog[open]")).toContainText("正解を超えた人はアウト（0 点）です。");
+    await acceptConfirm(adm);
+    await expect(card.locator(".status")).toHaveText("終了");
+
+    await a.page.goto("/");
+    await expect(awardOf(a.page, game.name)).toContainText("1 位（予想 6）");
+    await b.page.goto("/");
+    await expect(awardOf(b.page, game.name)).toHaveCount(0);
+
+    // 回答者を見るでは、アウトの人は順位の付いた人の後に「オーバー」と出る
+    const answers = await openAnswers(adm, game.name);
+    await expect(answers).toContainText("正解: 7（超えたらアウト）");
+    const rows = answers.locator(".game-number-answers tbody tr");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(0).locator("td")).toHaveText(["1 位", "6", "1", new RegExp(a.user.name), "10 点"]);
+    await expect(rows.nth(1).locator("td")).toHaveText(["オーバー", "8", "1", new RegExp(b.user.name), "0 点"]);
+  });
+
   test("P1 投票：名前・二つ名で絞り込めて自分は選べず、参加者には票が見えず、幹事には集計が見える", async ({
     browser,
   }) => {

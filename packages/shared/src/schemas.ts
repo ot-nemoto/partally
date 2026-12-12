@@ -448,6 +448,8 @@ export const gameRequestSchema = z
       .optional(),
     /** 数値予想の正解の数。省くとまだ決めていない（確定できない） */
     correctNumber: gameNumber.optional(),
+    /** 数値予想で、正解を超えた答えをアウト（順位なし・0 点）にするか。省くとしない */
+    overIsOut: z.boolean().optional(),
     /** 投票で、投票した人に入る点数。省くと 0（入らない） */
     voterPoints: points.optional(),
     /** 多数決で、票の最も多い選択肢を選んだ人に入る点数。省くと 0（入らない） */
@@ -481,6 +483,10 @@ export const gameRequestSchema = z
   .refine((v) => v.format === "number" || v.correctNumber === undefined, {
     message: "正解の数を付けられるのは数値予想だけです",
     path: ["correctNumber"],
+  })
+  .refine((v) => v.format === "number" || !v.overIsOut, {
+    message: "正解を超えたらアウトにできるのは数値予想だけです",
+    path: ["overIsOut"],
   })
   // 合言葉は省ける（作りかけを保存できる）。無いと開始できない（gameStartProblem）
   .refine((v) => v.format === "keyword" || v.keyword === undefined, {

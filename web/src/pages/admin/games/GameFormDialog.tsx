@@ -26,6 +26,7 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ApiError, api, errorMessage } from "../../../api";
 import { Modal } from "../../../components/Modal";
 import { NumberField } from "../../../components/NumberField";
+import { SwitchField } from "../../../components/SwitchField";
 import { tr, useLang, useT } from "../../../i18n";
 import { type ImageDraft, ImageField } from "../ImageField";
 import { ImageUploads, uploadGameImage } from "../prizeImage";
@@ -137,6 +138,7 @@ export function GameFormDialog(props: {
     game?.ranks.map((r) => newRank(r.from, r.to, r.points)) ?? [newRank(1, 1, 10), newRank(2, 3, 5)],
   );
   const [correctNumber, setCorrectNumber] = useState(game?.correctNumber ?? Number.NaN);
+  const [overIsOut, setOverIsOut] = useState(game?.overIsOut ?? false);
   const [voterPoints, setVoterPoints] = useState(game?.voterPoints ?? 0);
   // 多数決は、多数派 10 点・少数派 0 点で始める
   const [majorityPoints, setMajorityPoints] = useState(game?.majorityPoints ?? 10);
@@ -232,6 +234,7 @@ export function GameFormDialog(props: {
         : [],
       ranks: ranked ? ranks.map(({ from, to, points }) => ({ from, to, points })) : [],
       correctNumber: numberGame && !Number.isNaN(correctNumber) ? correctNumber : undefined,
+      overIsOut: numberGame && overIsOut ? true : undefined,
       voterPoints: voteGame ? voterPoints : undefined,
       majorityPoints: majorityGame ? majorityPoints : undefined,
       minorityPoints: majorityGame ? minorityPoints : undefined,
@@ -346,6 +349,17 @@ export function GameFormDialog(props: {
                 max={GAME_NUMBER_MAX}
                 onChange={setCorrectNumber}
                 optional={!lockAnswer}
+              />
+            )}
+            {numberGame && (
+              <SwitchField
+                label={t("正解を超えたらアウト", "Over the correct number is out")}
+                description={t(
+                  "オンにすると、正解より大きい数を答えた人は順位が付かず 0 点になり、正解以下の人だけで近い順に順位を付けます（間違い探しの「間違いはいくつ？」など）。参加者には見えないので、必要ならゲームの説明に書いてください。",
+                  "When on, anyone who guesses more than the correct number gets no rank and 0 points, and only guesses at or below it are ranked by closeness (e.g. “How many differences?”). Participants can’t see this setting, so mention it in the description if needed.",
+                )}
+                checked={overIsOut}
+                onChange={setOverIsOut}
               />
             )}
             {voteGame && (

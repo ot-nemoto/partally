@@ -417,6 +417,8 @@ export interface GameDto {
   ranks: GameRankDto[];
   /** 数値予想の正解の数。まだ決めていなければ無い */
   correctNumber?: number;
+  /** 数値予想で、正解を超えた答えをアウト（順位なし・0 点）にするか */
+  overIsOut: boolean;
   /** 投票で、投票した人に入る点数（0 なら入らない） */
   voterPoints: number;
   /** 多数決で、票の最も多い選択肢を選んだ人に入る点数（0 なら入らない） */

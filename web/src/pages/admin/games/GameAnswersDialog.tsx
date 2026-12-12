@@ -193,13 +193,18 @@ function NumberAnswers(props: { game: GameDto; answers: GameAnswersResponse["ans
     answers.map((a) => a.value),
     correct,
     game.ranks,
+    game.overIsOut,
   );
-  const rows = answers.map((a, i) => ({ answer: a, ...results[i]! })).sort((a, b) => a.rank - b.rank);
+  // 正解を超えてアウトの人（順位なし）は、順位の付いた人の後に、近い順に並べる
+  const rows = answers
+    .map((a, i) => ({ answer: a, ...results[i]! }))
+    .sort((a, b) => (a.rank ?? Number.POSITIVE_INFINITY) - (b.rank ?? Number.POSITIVE_INFINITY) || a.diff - b.diff);
   return (
     <>
       <p className="small">
         {t("正解: ", "Correct: ")}
         <strong>{correct}</strong>
+        {game.overIsOut && <span className="muted">{t("（超えたらアウト）", " (over is out)")}</span>}
       </p>
       <table className="game-number-answers">
         <thead>
@@ -214,7 +219,9 @@ function NumberAnswers(props: { game: GameDto; answers: GameAnswersResponse["ans
         <tbody>
           {rows.map((r) => (
             <tr key={r.answer.userId}>
-              <td className="num">{t(`${r.rank} 位`, ordinal(r.rank))}</td>
+              <td className="num">
+                {r.rank === undefined ? t("オーバー", "Over") : t(`${r.rank} 位`, ordinal(r.rank))}
+              </td>
               <td className="num">{r.answer.value}</td>
               <td className="num">{r.diff}</td>
               <td>{r.answer.displayName ?? t("（不明なユーザ）", "(unknown user)")}</td>
