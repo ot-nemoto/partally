@@ -440,6 +440,7 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
                     ) : (
                       <strong>{g.correctNumber}</strong>
                     )}
+                    {g.overIsOut && <span className="muted">{t("（超えたらアウト）", " (over is out)")}</span>}
                   </p>
                 )}
                 {g.format === "vote" && (
@@ -658,8 +659,8 @@ function confirmNote(g: GameDto): string {
       );
     case "number":
       return tr(
-        `終了すると答えの受付が終わり、正解 ${g.correctNumber} に近い順の順位で点数（${g.answerCount} 人）がポイントに入ります。`,
-        `Answers close, and points are awarded by how close each guess is to ${g.correctNumber} (${people(g.answerCount)}).`,
+        `終了すると答えの受付が終わり、正解 ${g.correctNumber} に近い順の順位で点数（${g.answerCount} 人）がポイントに入ります。${g.overIsOut ? `正解を超えた人はアウト（0 点）です。` : ""}`,
+        `Answers close, and points are awarded by how close each guess is to ${g.correctNumber} (${people(g.answerCount)}).${g.overIsOut ? " Guesses over it are out (0 points)." : ""}`,
       );
     case "vote":
       return tr(
