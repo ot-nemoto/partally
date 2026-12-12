@@ -113,6 +113,55 @@ describe("API", () => {
       expect(pointsByName).toEqual({ A: 0, B: 0, C: 3, D: 3, E: 3, F: 10, G: 10 });
     });
 
+    it("正解を超えたらアウトなら、超えた人は 0 点で、正解以下の人だけで順位を付ける。終了後に切り替えると数え直す", async () => {
+      const admin = await t.adminClient();
+      const three = [{ from: 1, to: 3, points: 10 }];
+      const created = await admin("POST", "/api/admin/games", {
+        format: "number",
+        name: "間違いはいくつ？",
+        ranks: three,
+        correctNumber: 7,
+        overIsOut: true,
+      });
+      expect(created.status).toBe(201);
+      const game = created.body.game;
+      expect(game.overIsOut).toBe(true);
+      // ほかの形式には付けられない。省けばしない
+      expect(
+        (await admin("POST", "/api/admin/games", { format: "vote", name: "v", ranks: three, overIsOut: true })).status,
+      ).toBe(400);
+      expect(
+        (await admin("POST", "/api/admin/games", { format: "number", name: "n", ranks: three })).body.game.overIsOut,
+      ).toBe(false);
+
+      const people: Awaited<ReturnType<typeof participant>>[] = [];
+      for (const n of ["O1", "O2", "O3", "O4"]) people.push(await participant(n));
+      expect((await admin("POST", `/api/admin/games/${game.gameId}/open`)).status).toBe(200);
+      // 正解 7: 7・6・8・5 → 1 位・2 位・アウト・3 位
+      for (const [i, v] of [7, 6, 8, 5].entries()) {
+        expect((await people[i]!.request("PUT", `/api/game/${game.gameId}/answer`, { value: v })).status).toBe(200);
+      }
+      expect((await admin("POST", `/api/admin/games/${game.gameId}/confirm`)).status).toBe(200);
+      const pts = async () => Promise.all(people.map(async (p) => (await me(p.request)).gamePoints));
+      expect(await pts()).toEqual([10, 10, 0, 10]);
+      expect((await me(people[2]!.request)).gameAwards).toEqual([]);
+      expect((await me(people[3]!.request)).gameAwards).toEqual([
+        expect.objectContaining({ slotName: "3 位（予想 5）", points: 10 }),
+      ]);
+
+      // 終了した後にオフにすると、今までどおり差だけで数え直す（6・8 が 2 位、5 は 4 位で範囲の外）
+      const latest = (await admin("GET", "/api/admin/games")).body.games.find((g: any) => g.gameId === game.gameId);
+      const off = await admin("PUT", `/api/admin/games/${game.gameId}`, {
+        format: "number",
+        name: game.name,
+        ranks: three,
+        correctNumber: 7,
+        baseUpdatedAt: latest.updatedAt,
+      });
+      expect(off.body.game.overIsOut).toBe(false);
+      expect(await pts()).toEqual([10, 10, 10, 0]);
+    });
+
     it("点数の範囲が無いと確定できず、範囲の重なりや逆転は受け付けない", async () => {
       const admin = await t.adminClient();
       const bad = (body: Record<string, unknown>) =>

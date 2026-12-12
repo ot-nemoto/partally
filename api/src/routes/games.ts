@@ -379,6 +379,8 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       choices,
       ranks: sortRanks(body.data.ranks ?? []),
       correctNumber: body.data.correctNumber,
+      // 正解を超えたらアウトは、するときだけ持つ
+      overIsOut: body.data.overIsOut ? (true as const) : undefined,
       voterPoints: body.data.voterPoints ?? 0,
       majorityPoints: body.data.majorityPoints ?? 0,
       minorityPoints: body.data.minorityPoints ?? 0,
@@ -460,6 +462,8 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       choices,
       ranks: sortRanks(body.data.ranks ?? []),
       correctNumber: body.data.correctNumber,
+      // 正解を超えたらアウトは、するときだけ持つ
+      overIsOut: body.data.overIsOut ? (true as const) : undefined,
       voterPoints: body.data.voterPoints ?? 0,
       majorityPoints: body.data.majorityPoints ?? 0,
       minorityPoints: body.data.minorityPoints ?? 0,

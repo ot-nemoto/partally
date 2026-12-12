@@ -959,6 +959,8 @@ export class DynamoRepository implements Repository {
     else remove.push("imageId");
     if (changes.correctNumber !== undefined) set.push("correctNumber = :correctNumber");
     else remove.push("correctNumber");
+    if (changes.overIsOut) set.push("overIsOut = :overIsOut");
+    else remove.push("overIsOut");
     if (changes.keyword !== undefined) set.push("keyword = :keyword");
     else remove.push("keyword");
     if (changes.keywordAliases?.length) set.push("keywordAliases = :keywordAliases");
@@ -985,6 +987,7 @@ export class DynamoRepository implements Repository {
             ":minorityPoints": changes.minorityPoints,
             ...(changes.imageId ? { ":imageId": changes.imageId } : {}),
             ...(changes.correctNumber !== undefined ? { ":correctNumber": changes.correctNumber } : {}),
+            ...(changes.overIsOut ? { ":overIsOut": true } : {}),
             ...(changes.keyword !== undefined ? { ":keyword": changes.keyword } : {}),
             ...(changes.keywordAliases?.length ? { ":keywordAliases": changes.keywordAliases } : {}),
             ...(changes.keywordMaxAttempts !== undefined ? { ":keywordMaxAttempts": changes.keywordMaxAttempts } : {}),
@@ -1619,6 +1622,7 @@ function toGameRecord(item: Record<string, unknown>): GameRecord {
       points: Number(r.points ?? 0),
     })),
     correctNumber: item.correctNumber === undefined ? undefined : Number(item.correctNumber),
+    overIsOut: item.overIsOut === true ? true : undefined,
     voterPoints: Number(item.voterPoints ?? 0),
     majorityPoints: Number(item.majorityPoints ?? 0),
     minorityPoints: Number(item.minorityPoints ?? 0),
