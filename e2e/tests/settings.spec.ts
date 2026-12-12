@@ -10,6 +10,7 @@ import {
   issueToken,
   jpeg,
   participant,
+  stopOpenGamesAndRounds,
   unique,
   updateSettings,
   useDefaultSettings,
@@ -35,9 +36,7 @@ test.afterAll(async () => {
 test.afterEach(async ({ browser }) => {
   for (const context of browser.contexts()) await context.close();
   if (!admin) return;
-  for (const g of (await admin.get("/admin/games")).games) {
-    if (g.status === "open" && !g.roundId) await admin.post(`/admin/games/${g.gameId}/stop`);
-  }
+  await stopOpenGamesAndRounds(admin);
 });
 
 /** 結果入力のゲームで、その人に点数を入れる（作って開始し、終了する）。保存された名前（NFKC でそろう）を返す */

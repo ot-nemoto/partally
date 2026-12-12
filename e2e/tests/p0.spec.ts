@@ -11,6 +11,7 @@ import {
   PHONE,
   participant,
   postPhoto,
+  stopOpenGamesAndRounds,
   todayAt,
   unique,
   updateSettings,
@@ -33,12 +34,7 @@ test.afterAll(async () => {
 
 /** 開催中のゲーム・ラウンドを残さない（ほかのテストが開始できるように） */
 test.afterEach(async () => {
-  for (const r of (await admin.get("/admin/rounds")).rounds) {
-    if (r.status === "open") await admin.post(`/admin/rounds/${r.roundId}/stop`);
-  }
-  for (const g of (await admin.get("/admin/games")).games) {
-    if (g.status === "open" && !g.roundId) await admin.post(`/admin/games/${g.gameId}/stop`);
-  }
+  await stopOpenGamesAndRounds(admin);
 });
 
 test("P0-1 QR から名前と暗証番号で登録すると、二つ名が授けられホームに出る", async ({ browser }) => {

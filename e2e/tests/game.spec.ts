@@ -8,6 +8,7 @@ import {
   homePoints,
   jpeg,
   participant,
+  stopOpenGamesAndRounds,
   unique,
   updateSettings,
   useDefaultSettings,
@@ -36,12 +37,7 @@ test.afterAll(async () => {
 test.afterEach(async ({ browser }) => {
   for (const context of browser.contexts()) await context.close();
   if (!admin) return;
-  for (const r of (await admin.get("/admin/rounds")).rounds) {
-    if (r.status === "open") await admin.post(`/admin/rounds/${r.roundId}/stop`);
-  }
-  for (const g of (await admin.get("/admin/games")).games) {
-    if (g.status === "open" && !g.roundId) await admin.post(`/admin/games/${g.gameId}/stop`);
-  }
+  await stopOpenGamesAndRounds(admin);
 });
 
 type Game = {
