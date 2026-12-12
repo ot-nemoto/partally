@@ -42,6 +42,8 @@ export interface GameArchiveItem {
   /** 数値予想・投票・合言葉・抽選の点数の範囲 */
   ranks: RankRange[];
   correctNumber?: number;
+  /** 数値予想で、正解を超えたらアウトにするか（前の版のファイルには無い。無ければしない） */
+  overIsOut?: true;
   voterPoints: number;
   /** 多数決の多数派・少数派の点数（前の版のファイルには無い。無ければ 0） */
   majorityPoints: number;
@@ -152,6 +154,7 @@ export function parseGames(list: unknown[], file: (path: string) => Uint8Array |
       slots: rawSlots.map((s) => ({ name: s.name, points: s.points, userIds: [] })),
       ranks: raw.ranks,
       correctNumber: raw.correctNumber ?? undefined,
+      overIsOut: raw.overIsOut ?? undefined,
       voterPoints: raw.voterPoints ?? undefined,
       majorityPoints: raw.majorityPoints ?? undefined,
       minorityPoints: raw.minorityPoints ?? undefined,
@@ -186,6 +189,7 @@ export function parseGames(list: unknown[], file: (path: string) => Uint8Array |
       slots: (parsed.data.slots ?? []).map(({ name, points }) => ({ name, points })),
       ranks: [...(parsed.data.ranks ?? [])].sort((a, b) => a.from - b.from),
       ...(parsed.data.correctNumber !== undefined ? { correctNumber: parsed.data.correctNumber } : {}),
+      ...(parsed.data.overIsOut ? { overIsOut: true as const } : {}),
       voterPoints: parsed.data.voterPoints ?? 0,
       majorityPoints: parsed.data.majorityPoints ?? 0,
       minorityPoints: parsed.data.minorityPoints ?? 0,

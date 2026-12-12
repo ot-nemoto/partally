@@ -152,6 +152,8 @@ export interface GameRecord {
   ranks: GameRank[];
   /** 数値予想の正解の数。まだ決めていなければ無い */
   correctNumber?: number;
+  /** 数値予想で、正解を超えた答えをアウト（順位なし・0 点）にするか。しないなら無い */
+  overIsOut?: true;
   /** 投票で、投票した人に入る点数（ほかの形式では 0） */
   voterPoints: number;
   /** 多数決で、多数派・少数派を選んだ人に入る点数（ほかの形式では 0） */
@@ -221,6 +223,7 @@ export type GameChanges = Pick<
   | "choices"
   | "ranks"
   | "correctNumber"
+  | "overIsOut"
   | "voterPoints"
   | "majorityPoints"
   | "minorityPoints"
