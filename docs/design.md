@@ -232,6 +232,7 @@ SSM Parameter Store の標準パラメータは無料。Lambda のコールド�
 | `slots` | list | 結果入力の枠 `{slotId, name, points, userIds}` の配列（0〜20 個、name は 1〜30 文字、points は 0〜100）。1 人は 1 つの枠にだけ入る。ほかの形式では空 |
 | `ranks` | list | 数値予想・投票・合言葉・抽選の順位の範囲 `{from, to, points}` の配列（0〜20 個、順位は 1〜1000 で from ≤ to、範囲は重ならない、points は 0〜100）。from の小さい順に保存する。ほかの形式では空（無いアイテムは空として読む） |
 | `correctNumber` | number? | 数値予想の正解の数（0〜100 の整数）。終了までに入れる（無いと終了できない） |
+| `overIsOut` | boolean? | 数値予想で、正解を超えた答えをアウト（順位なし・0 点）にするとき `true`。しないなら項目を持たない（API の `GameDto` では常に真偽値） |
 | `voterPoints` | number | 投票で、投票した人に入る点数（0〜100。0 なら入らない）。ほかの形式では 0（無いアイテムは 0 として読む） |
 | `majorityPoints`・`minorityPoints` | number | 多数決で、票の最も多い選択肢（多数派）・最も少ない選択肢（少数派）を選んだ人に入る点数（それぞれ 0〜100。0 なら入らない）。ほかの形式では 0（無いアイテムは 0 として読む） |
 | `keyword` | string? | 合言葉（前後の空白を除いて 1〜50 文字）。合言葉の形式だけ。省けるが、無いと開始できない。開催中・終了後は外せない（409）。参加者には返さない |
@@ -272,7 +273,7 @@ SSM Parameter Store の標準パラメータは無料。Lambda のコールド�
 ポイント = approvedCount × uploadPoints + favoritesReceived × favoritePoints + favoritesGiven × favoriteGivenPoints + ゲームの点数
 ゲームの点数 = 終了したゲームの点数の合計
   クイズ: 終了した時刻までに選んだ選択肢の points
-  数値予想: 終了した時刻までの答えを |value − correctNumber| の小さい順に並べた順位（差が同じなら同じ順位）が入る ranks の points（どの範囲にも入らなければ 0）
+  数値予想: 終了した時刻までの答えを |value − correctNumber| の小さい順に並べた順位（差が同じなら同じ順位）が入る ranks の points（どの範囲にも入らなければ 0）。overIsOut なら value > correctNumber の答えはアウト（順位なし・0 点で、点数の記録も残さない）にし、残りの答えだけで順位を付ける
   投票: 終了した時刻までの票を選ばれた人ごとに数え、票の多い順の順位（同じ票数なら同じ順位）が入る ranks の points（0 票・範囲外は 0）。投票した人には voterPoints
   合言葉: 終了した時刻までの答えのうち、今の keyword か keywordAliases のどれかに合う（matchesKeyword。normalizeKeyword で比べる）ものを answeredAt の順に並べた番号が入る ranks の points
   抽選: drawOrder の何番目かが入る ranks の points
@@ -511,7 +512,7 @@ sequenceDiagram
 | GET | `/api/admin/games` | ゲームの一覧（作成順、結果入力以外は回答数（合言葉は正解した人数、抽選は参加した人数）、抽選は終了後の順番 `drawOrder`、クイズ・ドボン・多数決は選択肢ごとの回答数も付く。ドボンは選んだ選択肢ごとに数える）。回答数 `answerCount` と選択肢ごとの人数は、ポイントの計算と同じ数え方（終了より後に届いた答え・今の合言葉と別の正解のどれにも合わない答え・終了した抽選で抽選に入らなかった人を数えない）。保存されている答えの数は `storedAnswerCount` |
 | GET | `/api/admin/games/{gameId}/answers` | 結果入力以外のゲームと、答えた人の一覧（選んだ選択肢（ドボンは `choiceIds`）か、答えた数か、選んだ人とその表示名か、正解した言葉か、抽選への参加） |
 | POST | `/api/admin/games/image-upload` | ゲームの画像（問題・選択肢）を 1 枚、受け口へアップロードする署名付き POST と `imageId` を発行（景品と同じ受け口・置き場） |
-| POST | `/api/admin/games` | ゲームを作る `{format, name, description?, imageId?, choices?: [{text, points, imageId?}], slots?: [{name, points, userIds}], ranks?: [{from, to, points}], correctNumber?, voterPoints?, majorityPoints?, minorityPoints?, keyword?, keywordAliases?, keywordMaxAttempts?}`（下書き）。`imageId` は受け口にアップロード済みであること（無い・ほかで使った画像は 400 `image_not_uploaded`、同じ画像を 2 か所は 400）。保存時に配信する領域へ移す。クイズ・ドボン・多数決は選択肢 0〜10 個で枠なし（2 個に満たないと開始できない）、結果入力は選択肢なし（枠は空でもよい）、数値予想・投票・合言葉は選択肢・枠なし（`ranks` は数値予想・投票・合言葉だけ、`correctNumber` は数値予想だけ、`voterPoints` は投票だけ、`majorityPoints`・`minorityPoints` は多数決だけ、`keyword`・`keywordAliases`（10 個まで。合言葉が要る）・`keywordMaxAttempts`（1〜100）は合言葉だけで省ける。範囲の逆転・重なりは 400）。同じ人が 2 つの枠に入る・登録されていない人や紐づけを解除した人を新しく選ぶと 400 |
+| POST | `/api/admin/games` | ゲームを作る `{format, name, description?, imageId?, choices?: [{text, points, imageId?}], slots?: [{name, points, userIds}], ranks?: [{from, to, points}], correctNumber?, overIsOut?, voterPoints?, majorityPoints?, minorityPoints?, keyword?, keywordAliases?, keywordMaxAttempts?}`（下書き）。`imageId` は受け口にアップロード済みであること（無い・ほかで使った画像は 400 `image_not_uploaded`、同じ画像を 2 か所は 400）。保存時に配信する領域へ移す。クイズ・ドボン・多数決は選択肢 0〜10 個で枠なし（2 個に満たないと開始できない）、結果入力は選択肢なし（枠は空でもよい）、数値予想・投票・合言葉は選択肢・枠なし（`ranks` は数値予想・投票・合言葉だけ、`correctNumber`・`overIsOut` は数値予想だけ、`voterPoints` は投票だけ、`majorityPoints`・`minorityPoints` は多数決だけ、`keyword`・`keywordAliases`（10 個まで。合言葉が要る）・`keywordMaxAttempts`（1〜100）は合言葉だけで省ける。範囲の逆転・重なりは 400）。同じ人が 2 つの枠に入る・登録されていない人や紐づけを解除した人を新しく選ぶと 400 |
 | PUT | `/api/admin/games/{gameId}` | 名前・説明・選択肢・枠・選んだ人・順位の範囲・正解の数・投票した人の点数・多数派と少数派の点数・合言葉・別の正解・答えられる回数を直す（作るときと同じ形。既存の選択肢・枠は `choiceId`・`slotId` を付けて送る）。開催中・終了済みでも直せる。差し替えた・外した画像は消す（保存できなかったときは、新しく移した画像を消す）。形式を変えると 400。クイズ・ドボン・多数決の選択肢の増減は、答えが無い下書きの間だけ（それ以外は 409）。終了した結果入力から枠を、終了した数値予想から正解の数か順位の範囲を、終了した投票・合言葉・抽選から順位の範囲を全部外すと 409。画面が持っている `updatedAt` を `baseUpdatedAt` で送ると、ほかで直されていたとき（保存済みと違うとき）は上書きせず 409 |
 | POST | `/api/admin/games/{gameId}/open` | 開催。下書きでない・別のゲームかラウンドが開催中・ラウンドに入っているゲーム・開始の条件（`gameStartProblem`: クイズ・ドボン・多数決は選択肢 2 個以上、合言葉は合言葉）を満たさないなら 409（開始・中断・終了・取り消しのどれも、ラウンドに入っているゲームは 409） |
 | POST | `/api/admin/games/{gameId}/stop` | 中断して下書きに戻す（結果入力以外の答えは残る）。開催中でなければ 409 |
@@ -595,7 +596,7 @@ sequenceDiagram
 
 | 種類 | `data.json` の中身 | 取り込み |
 |---|---|---|
-| `games` | `[{format, name, description, image?, choices: [{text, points, image?}], slots: [{name, points}], ranks, correctNumber?, voterPoints, majorityPoints, minorityPoints, keyword?, keywordAliases?, keywordMaxAttempts?, round?: {name, position, index, mode?}}]`（作成順。`round` は入っていたラウンドの名前・ラウンドの並び・中の順と、1 問ずつ出すなら `mode: "sequential"`。状態・答え・抽選の順番・枠に選んだ人は入れない） | 下書きとして追加か置き換え（`POST /api/admin/games`。ラウンドに入っていたゲームは、作った後に `POST /api/admin/rounds` でラウンドを作り直す。置き換えは、ラウンドまで作り直してから、押した時点の今のラウンド → ゲームを `DELETE /api/admin/rounds`・`DELETE /api/admin/games` で消す。終了したゲームのポイントも消える。開催中のゲーム・ラウンドがあれば取り込まない） |
+| `games` | `[{format, name, description, image?, choices: [{text, points, image?}], slots: [{name, points}], ranks, correctNumber?, overIsOut?, voterPoints, majorityPoints, minorityPoints, keyword?, keywordAliases?, keywordMaxAttempts?, round?: {name, position, index, mode?}}]`（作成順。`round` は入っていたラウンドの名前・ラウンドの並び・中の順と、1 問ずつ出すなら `mode: "sequential"`。状態・答え・抽選の順番・枠に選んだ人は入れない） | 下書きとして追加か置き換え（`POST /api/admin/games`。ラウンドに入っていたゲームは、作った後に `POST /api/admin/rounds` でラウンドを作り直す。置き換えは、ラウンドまで作り直してから、押した時点の今のラウンド → ゲームを `DELETE /api/admin/rounds`・`DELETE /api/admin/games` で消す。終了したゲームのポイントも消える。開催中のゲーム・ラウンドがあれば取り込まない） |
 | `prizes` | `[{name, description?, adminNote?, quantity, positions, image?}]`（作成順。`image` は ZIP の中のパス） | 追加か置き換え（`POST`・`DELETE /api/admin/prizes`） |
 | `schedule` | `{date?, items: [{title, detail, startMinute, durationMinutes, column?, hidden?, color?}]}`（`hidden` は見せない項目だけ `true`、`color` は色を選んだ項目だけ）（開始時刻の早い順） | 追加か置き換え（`POST`・`DELETE /api/admin/schedule`）。項目は今の列の右に、ファイルの列の並びのまま（列の小さい順に）作る。日付は選んだときだけ設定に入れる |
 | `settings` | 設定（`scheduleDate` を除く） | 今の設定に重ねて `PUT /api/admin/settings`（イベントの日付は今のまま） |
