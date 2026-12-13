@@ -39,8 +39,10 @@ export interface RankRange {
 export interface NumberResult {
   /** 正解との差 */
   diff: number;
-  /** 順位。差が小さい順で、同じ差は同じ順位（1, 1, 3…） */
-  rank: number;
+  /** 正解を超えたらアウトのゲームで、正解を超えた答え（順位なし・0 点） */
+  over: boolean;
+  /** 順位。差が小さい順で、同じ差は同じ順位（1, 1, 3…）。アウトの答えには無い */
+  rank?: number;
   /** その順位が入る範囲の点数（どの範囲にも入らなければ 0） */
   points: number;
 }
@@ -55,20 +57,29 @@ export function rankRangeOf<T extends Pick<RankRange, "from" | "to">>(
 
 /**
  * 数値予想の答えを順位付けする。答えの順はそのままで、それぞれの差・順位・点数を返す。
- * 順位は「自分より差の小さい人の数 + 1」（同じ差の人は同じ順位で、次はその人数分飛ばす）
+ * 順位は「自分より差の小さい人の数 + 1」（同じ差の人は同じ順位で、次はその人数分飛ばす）。
+ * overIsOut なら、正解を超えた答えはアウト（順位なし・0 点）にし、残りの答えだけで順位を付ける
  */
-export function rankNumberAnswers(values: number[], correct: number, ranks: RankRange[]): NumberResult[] {
-  const diffs = values.map((v) => Math.abs(v - correct));
-  // 差ごとの順位（並べたときに、その差が最初に出る位置）
+export function rankNumberAnswers(
+  values: number[],
+  correct: number,
+  ranks: RankRange[],
+  overIsOut = false,
+): NumberResult[] {
+  const answers = values.map((v) => ({ diff: Math.abs(v - correct), over: overIsOut && v > correct }));
+  // 差ごとの順位（アウトでない答えを並べたときに、その差が最初に出る位置）
   const rankOf = new Map<number, number>();
-  [...diffs]
+  answers
+    .filter((a) => !a.over)
+    .map((a) => a.diff)
     .sort((a, b) => a - b)
     .forEach((diff, i) => {
       if (!rankOf.has(diff)) rankOf.set(diff, i + 1);
     });
-  return diffs.map((diff) => {
+  return answers.map(({ diff, over }) => {
+    if (over) return { diff, over, points: 0 };
     const rank = rankOf.get(diff)!;
-    return { diff, rank, points: rankRangeOf(ranks, rank)?.points ?? 0 };
+    return { diff, over, rank, points: rankRangeOf(ranks, rank)?.points ?? 0 };
   });
 }
 

@@ -153,9 +153,8 @@ describe("API", () => {
       // 結果の正解は合言葉だけ
       const { settings } = (await admin("GET", "/api/admin/settings")).body;
       await admin("PUT", "/api/admin/settings", { ...settings, gameResultsVisible: true });
-      const result = (await a.request("GET", "/api/game-results")).body.games.find(
-        (g: any) => g.gameId === game.gameId,
-      );
+      await t.roundOf();
+      const result = (await t.gameResults(a.request)).find((g: any) => g.gameId === game.gameId);
       expect(result).toMatchObject({ correct: "はなび", myAnswer: "花火" });
 
       // 終了した後に別の正解を直すと、今の合言葉・別の正解に合う答えだけで数え直す

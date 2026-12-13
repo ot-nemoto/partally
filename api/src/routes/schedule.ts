@@ -3,16 +3,22 @@ import {
   placedScheduleColumnName,
   placedScheduleHidden,
   SCHEDULE_COLUMNS_MAX,
+  type ScheduleLockResponse,
   scheduleColumnDeleteRequestSchema,
   scheduleColumnRequestSchema,
   scheduleItemRequestSchema,
+  scheduleLockRequestSchema,
   visibleSchedule,
 } from "@partally/shared";
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import { sortSchedule, toScheduleItemDto } from "../dto.js";
 import { type Env, fail, parseBody } from "../http.js";
 import { NotFoundError, type ScheduleItemRecord, type ScheduleLayoutChange } from "../repository.js";
 import type { AppContext } from "./context.js";
+
+/** ロック中にスケジュールを変えようとしたときの理由 */
+export const SCHEDULE_LOCKED_MESSAGE =
+  "スケジュールはロック中です。変えるときは、スケジュールの画面でロックを外してください";
 
 export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
   const { repo, now, newId, requireUser } = ctx;
@@ -58,27 +64,54 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
   app.get("/schedule", requireUser, async (c) => {
     const settings = await repo.getSettings();
     if (!settings.scheduleVisible) return fail(c, 404, "not_found");
-    // 見せない列の項目は出さず、残った列を詰める
-    const items = visibleSchedule(sortSchedule(await repo.listScheduleItems()));
+    // 見せない列の項目は出さず、残った列を詰める。紐づけたラウンドは幹事の画面だけで使うので返さない（#381）
+    const items = visibleSchedule(sortSchedule(await repo.listScheduleItems())).map(({ roundId: _, ...i }) => i);
     return c.json({ items, date: settings.scheduleDate });
   });
 
   app.get("/admin/schedule", async (c) => {
-    const [items, settings] = await Promise.all([repo.listScheduleItems(), repo.getSettings()]);
-    return c.json({ items: sortSchedule(items), date: settings.scheduleDate });
+    const [items, settings, locked] = await Promise.all([
+      repo.listScheduleItems(),
+      repo.getSettings(),
+      repo.getScheduleLocked(),
+    ]);
+    return c.json({ items: sortSchedule(items), date: settings.scheduleDate, locked });
   });
+
+  // ロックの切り替え（#379）。ロック中は、下の項目・列の変更をすべて断る（ほかの幹事の画面・データの取り込みからも）
+  app.put("/admin/schedule/lock", async (c) => {
+    const body = await parseBody(c, scheduleLockRequestSchema);
+    if (!body.ok) return body.response;
+    await repo.setScheduleLocked(body.data.locked, now().toISOString());
+    return c.json({ locked: body.data.locked } satisfies ScheduleLockResponse);
+  });
+  app.on(["POST", "PUT", "DELETE"], ["/admin/schedule", "/admin/schedule/*"], async (c, next) => {
+    if (c.req.path.endsWith("/admin/schedule/lock")) return next();
+    if (await repo.getScheduleLocked()) return fail(c, 409, "invalid_state", SCHEDULE_LOCKED_MESSAGE);
+    return next();
+  });
+
+  /** 紐づけるラウンドがあるか。無ければ 400 のレスポンス（"" は外すので確かめない） */
+  const checkRound = async (c: Context, roundId: string | undefined) =>
+    roundId && !(await repo.getRound(roundId))
+      ? fail(c, 400, "bad_request", "紐づけるラウンドがありません。ラウンドの一覧を読み直してください")
+      : undefined;
 
   app.post("/admin/schedule", async (c) => {
     const body = await parseBody(c, scheduleItemRequestSchema);
     if (!body.ok) return body.response;
+    const problem = await checkRound(c, body.data.roundId);
+    if (problem) return problem;
     const timestamp = now().toISOString();
-    // 列を省いたら左端の列に置く（重なれば、すぐ右に列を足して移す）。色の "" は標準（色を持たない）、列の名前の "" は名前なし
-    const { color, columnName, ...data } = body.data;
+    // 列を省いたら左端の列に置く（重なれば、すぐ右に列を足して移す）。色の "" は標準（色を持たない）、列の名前の "" は名前なし。
+    // ラウンドの "" は紐づけない
+    const { color, columnName, roundId, ...data } = body.data;
     const item: ScheduleItemRecord = {
       itemId: newId(),
       ...data,
       ...(color ? { color } : {}),
       ...(columnName ? { columnName } : {}),
+      ...(roundId ? { roundId } : {}),
       column: body.data.column ?? 0,
       createdAt: timestamp,
       updatedAt: timestamp,
@@ -154,8 +187,10 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
   app.put("/admin/schedule/:itemId", async (c) => {
     const body = await parseBody(c, scheduleItemRequestSchema);
     if (!body.ok) return body.response;
+    const problem = await checkRound(c, body.data.roundId);
+    if (problem) return problem;
     try {
-      // 列・見せるか・色・列の名前を省いたら今のまま
+      // 列・見せるか・色・列の名前・ラウンドを省いたら今のまま
       const item = await repo.updateScheduleItem(c.req.param("itemId"), body.data, now().toISOString());
       const { columns, placed } = await settleLayout({ placed: item });
       return c.json({ item: toScheduleItemDto(placed!, columns.get(item.itemId) ?? 0) });

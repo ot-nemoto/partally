@@ -1341,24 +1341,35 @@ button.more {
   margin: 0;
 }
 
-:is(.settings, .game-with-rounds) .checkbox {
+:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox {
   display: flex;
   gap: 0.75rem;
   align-items: flex-start;
 }
 
-:is(.settings, .game-with-rounds) .checkbox input {
+:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox input {
   width: auto;
   margin-top: 0.35rem;
 }
 
-:is(.settings, .game-with-rounds) .checkbox span {
+:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox span {
   display: flex;
   flex-direction: column;
 }
 
+/* スケジュールのロック（#379）。上部のスイッチは日付・ボタンと高さをそろえる */
+.schedule-lock .checkbox {
+  align-items: center;
+  gap: 0.5rem;
+  white-space: nowrap;
+}
+
+.schedule-lock .checkbox input {
+  margin-top: 0;
+}
+
 /* オン／オフの設定（SwitchField）はトグルスイッチで見せる（role="switch" のチェックボックス。キーボード操作と読み上げはそのまま） */
-:is(.settings, .game-with-rounds) .checkbox input.switch {
+:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox input.switch {
   position: relative;
   flex: none;
   width: 2.5rem;
@@ -1374,7 +1385,7 @@ button.more {
   transition: background 0.2s;
 }
 
-:is(.settings, .game-with-rounds) .checkbox input.switch::before {
+:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox input.switch::before {
   content: "";
   position: absolute;
   top: 3px;
@@ -1387,54 +1398,54 @@ button.more {
   transition: transform 0.2s;
 }
 
-:is(.settings, .game-with-rounds) .checkbox input.switch:checked {
+:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox input.switch:checked {
   background: var(--accent);
 }
 
-:is(.settings, .game-with-rounds) .checkbox input.switch:checked::before {
+:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox input.switch:checked::before {
   transform: translateX(1rem);
 }
 
-:is(.settings, .game-with-rounds) .checkbox input.switch:disabled {
+:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox input.switch:disabled {
   opacity: 0.4;
   cursor: default;
 }
 
 /* 押せないスイッチは、横の文字も薄くする */
-:is(.settings, .game-with-rounds) .checkbox:has(input:disabled) {
+:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox:has(input:disabled) {
   color: var(--muted);
 }
 
-:is(.settings, .game-with-rounds) .checkbox input.switch:focus-visible {
+:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox input.switch:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
 /* 強制カラー（Windows のハイコントラストなど）では背景色が消えるので、枠と色の名前で描く */
 @media (forced-colors: active) {
-  :is(.settings, .game-with-rounds) .checkbox input.switch {
+  :is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox input.switch {
     border: 1px solid ButtonText;
     background: Canvas;
   }
 
-  :is(.settings, .game-with-rounds) .checkbox input.switch::before {
+  :is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox input.switch::before {
     top: 2px;
     left: 2px;
     background: ButtonText;
   }
 
-  :is(.settings, .game-with-rounds) .checkbox input.switch:checked {
+  :is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox input.switch:checked {
     background: Highlight;
   }
 
-  :is(.settings, .game-with-rounds) .checkbox input.switch:checked::before {
+  :is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox input.switch:checked::before {
     background: HighlightText;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :is(.settings, .game-with-rounds) .checkbox input.switch,
-  :is(.settings, .game-with-rounds) .checkbox input.switch::before {
+  :is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox input.switch,
+  :is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox input.switch::before {
     transition: none;
   }
 }
@@ -2184,6 +2195,16 @@ table.game-number-answers td.game-voters {
   font-size: 1.1rem;
 }
 
+.prize-totals {
+  margin: 0 0 12px;
+}
+
+/* 割り当てていない景品が残っているときは目立たせる */
+.prize-totals-left {
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .prize-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
@@ -2455,6 +2476,15 @@ table.import-table td.nowrap {
   white-space: nowrap;
 }
 
+.schedule-locked {
+  margin: 0 0 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .schedule-extend {
   display: block;
   margin: 0.25rem 0 0.25rem 3.5rem;
@@ -2579,6 +2609,32 @@ table.import-table td.nowrap {
   white-space: nowrap;
 }
 
+/* 紐づけたラウンドの名前と状態（#381。管理画面のブロックだけ） */
+.schedule-block-round {
+  overflow: hidden;
+  max-width: 100%;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.schedule-block-round-state {
+  font-weight: 400;
+}
+
+.schedule-block-round.missing {
+  color: var(--danger);
+}
+
+.schedule-block.tiny .schedule-block-round {
+  display: none;
+}
+
+.schedule-round-link {
+  margin-right: auto;
+}
+
 /* 項目の中の詳細。入る行数（-webkit-line-clamp）だけ出し、入りきらなければ「…」で切る */
 .schedule-block-detail {
   display: -webkit-box;
@@ -2651,6 +2707,11 @@ table.import-table td.nowrap {
 
 .schedule-dialog {
   max-width: 30rem;
+}
+
+/* 紐づけたラウンドの操作（#381）。ラウンドのカードと下のボタンが折り返さない幅にする */
+.schedule-round-dialog {
+  max-width: 34rem;
 }
 
 .schedule-time-fields {
@@ -3212,7 +3273,20 @@ table.import-table td.nowrap {
   font-size: 1rem;
 }
 
-/* 参加者のゲームの結果（イベント情報） */
+/* 参加者のゲームの結果（イベント情報）。終了したラウンドごとに、名前の下に中のゲームを並べる */
+.round-results {
+  display: grid;
+  gap: 1.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.round-result-name {
+  margin: 0 0 0.5rem;
+  font-size: 1.05rem;
+}
+
 .game-results {
   display: grid;
   gap: 0.75rem;
@@ -3221,12 +3295,13 @@ table.import-table td.nowrap {
   list-style: none;
 }
 
-.game-result h3 {
+.game-result h4 {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
   margin: 0 0 0.5rem;
+  font-size: 1rem;
 }
 
 .game-result-awards {
@@ -3285,6 +3360,30 @@ table.import-table td.nowrap {
   background: var(--accent);
   color: var(--accent-text);
   font-size: 0.95rem;
+}
+
+/* ラウンドの残り時間（#380。参加者の画面と、管理画面のラウンドのカード） */
+.round-timer {
+  margin: 0 0 1rem;
+  padding: 0.4rem 0.75rem;
+  border-radius: 0.5rem;
+  background: var(--notice-bg);
+}
+
+.round-timer-left {
+  font-size: 1.2rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.round-timer-up {
+  background: var(--error-bg);
+  color: var(--danger);
+  font-weight: bold;
+}
+
+.round-card .round-timer {
+  margin: 0.25rem 0 0;
+  padding: 0.2rem 0.6rem;
 }
 
 /* ラウンド（管理画面のゲームの上） */
@@ -3483,4 +3582,10 @@ table.import-table td.nowrap {
 }
 .privacy li + li {
   margin-top: 0.4em;
+}
+
+/* スケジュールの画面の、紐づけたラウンドの操作のダイアログの中のカード（#381。.round-card の後に置く） */
+.schedule-round-dialog .round-card {
+  margin: 0.5rem 0 1rem;
+  padding-left: 0.75rem;
 }

@@ -8,6 +8,7 @@ import {
   type PhotoStatus,
   type RoundDto,
   type Rules,
+  roundEndsAt,
   type ScheduleItemDto,
   type Settings,
   type TokenDto,
@@ -82,6 +83,7 @@ export function toScheduleItemDto(item: ScheduleItemRecord, column: number): Sch
     hidden: item.hidden === true,
     ...(item.color ? { color: item.color } : {}),
     ...(item.columnName ? { columnName: item.columnName } : {}),
+    ...(item.roundId ? { roundId: item.roundId } : {}),
   };
 }
 
@@ -124,6 +126,7 @@ export function toGameDto(
     })),
     ranks: game.ranks.map((r) => ({ ...r })),
     correctNumber: game.correctNumber,
+    overIsOut: game.overIsOut === true,
     voterPoints: game.voterPoints,
     majorityPoints: game.majorityPoints,
     minorityPoints: game.minorityPoints,
@@ -180,6 +183,8 @@ export function toRoundDto(round: RoundRecord): RoundDto {
     mode: round.mode ?? "all",
     gameIds: round.gameIds,
     status: round.status,
+    ...(round.timeLimitMinutes ? { timeLimitMinutes: round.timeLimitMinutes } : {}),
+    ...(roundEndsAt(round) ? { endsAt: roundEndsAt(round) } : {}),
     openedAt: round.openedAt,
     confirmedAt: round.confirmedAt,
     createdAt: round.createdAt,

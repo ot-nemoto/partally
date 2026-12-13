@@ -91,6 +91,8 @@ export interface ScheduleItemRecord {
   color?: ScheduleColor;
   /** 置いた列の名前（列ごとに付け、同じ列の項目はそろえる）。無ければ名前なし */
   columnName?: string;
+  /** 紐づけたラウンド（#381）。ラウンドを消しても残る（画面では見つからないと出す） */
+  roundId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -103,6 +105,8 @@ export type ScheduleItemChanges = Pick<
   color?: ScheduleColor | "";
   /** 省いたら今のまま、"" なら消す */
   columnName?: string;
+  /** 省いたら今のまま、"" なら外す */
+  roundId?: string;
 };
 
 export interface ScheduleLayoutChange {
@@ -152,6 +156,8 @@ export interface GameRecord {
   ranks: GameRank[];
   /** 数値予想の正解の数。まだ決めていなければ無い */
   correctNumber?: number;
+  /** 数値予想で、正解を超えた答えをアウト（順位なし・0 点）にするか。しないなら無い */
+  overIsOut?: true;
   /** 投票で、投票した人に入る点数（ほかの形式では 0） */
   voterPoints: number;
   /** 多数決で、多数派・少数派を選んだ人に入る点数（ほかの形式では 0） */
@@ -182,6 +188,8 @@ export interface RoundRecord {
   /** 入っているゲーム（参加者に出す順） */
   gameIds: string[];
   status: GameStatus;
+  /** 制限時間（開始からの分）。無ければ自動では終了しない（#380） */
+  timeLimitMinutes?: number;
   /** ラウンドの並び（小さい順） */
   position: number;
   createdAt: string;
@@ -200,7 +208,7 @@ export interface OpenState {
 /**
  * 1 問ずつ出すラウンドを 1 歩進めるときに変えるもの。ラウンド・ゲーム・開催中の印を 1 回でまとめて変える。
  * 印は put（無いことを条件に作る）・set（このラウンドの印で、出しているゲームが expect のときだけ gameIds を変える）・
- * delete（同じ条件で消す）のどれか
+ * delete（同じ条件で消す）・keep（印に触れない。開始中でないラウンドの、終了の取り消しに使う）のどれか
  */
 export interface RoundStep {
   round?: { from: GameStatus; to: GameStatus };
@@ -208,8 +216,14 @@ export interface RoundStep {
   marker:
     | { kind: "put"; gameIds: string[] }
     | { kind: "set"; gameIds: string[]; expect: string[] }
-    | { kind: "delete"; expect: string[] };
+    | { kind: "delete"; expect: string[] }
+    | { kind: "keep" };
 }
+
+/** ラウンドを直すときに変える項目。timeLimitMinutes は null で無しにする */
+export type RoundChanges = Partial<Pick<RoundRecord, "name" | "gameIds" | "position" | "mode">> & {
+  timeLimitMinutes?: number | null;
+};
 
 /** ゲームを直すときに変える項目（形式・状態・時刻は変えない） */
 export type GameChanges = Pick<
@@ -221,6 +235,7 @@ export type GameChanges = Pick<
   | "choices"
   | "ranks"
   | "correctNumber"
+  | "overIsOut"
   | "voterPoints"
   | "majorityPoints"
   | "minorityPoints"
@@ -581,13 +596,13 @@ export interface Repository {
   /** 並び（position）の順 */
   listRounds(): Promise<RoundRecord[]>;
   /**
-   * 名前・ゲーム・並びを変える。gameIds を変えるときは下書きのラウンドだけ（違えば InvalidStateError）。
-   * anyStatus を付けると状態によらず変える（ゲームを削除したときに、入っていたラウンドから外す）
+   * 名前・ゲーム・並び・制限時間を変える。gameIds を変えるときは下書きのラウンドだけ（違えば InvalidStateError）。
+   * timeLimitMinutes は null で無しにする。anyStatus を付けると状態によらず変える（ゲームを削除したときに、入っていたラウンドから外す）
    * @throws NotFoundError / InvalidStateError
    */
   updateRound(
     roundId: string,
-    changes: Partial<Pick<RoundRecord, "name" | "gameIds" | "position" | "mode">>,
+    changes: RoundChanges,
     updatedAt: string,
     options?: { anyStatus?: boolean },
   ): Promise<RoundRecord>;
@@ -637,6 +652,12 @@ export interface Repository {
 
   getSettings(): Promise<Settings>;
   putSettings(settings: Settings): Promise<void>;
+
+  // ---- スケジュールのロック（#379） ----
+
+  /** ロック中か（記録が無ければロックしていない） */
+  getScheduleLocked(): Promise<boolean>;
+  setScheduleLocked(locked: boolean, at: string): Promise<void>;
 
   // ---- イベントの終了 ----
 

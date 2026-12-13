@@ -53,6 +53,29 @@ describe("数値予想の順位", () => {
     expect(rankNumberAnswers([], 15, ranks)).toEqual([]);
   });
 
+  it("正解を超えたらアウトなら、超えた答えは順位なし・0 点にし、正解以下の答えだけで順位を付ける", () => {
+    const three = [{ from: 1, to: 3, points: 10 }];
+    // 正解 7: 7・6・8・5 → 1 位・2 位・アウト・3 位
+    expect(rankNumberAnswers([7, 6, 8, 5], 7, three, true)).toEqual([
+      { diff: 0, over: false, rank: 1, points: 10 },
+      { diff: 1, over: false, rank: 2, points: 10 },
+      { diff: 1, over: true, points: 0 },
+      { diff: 2, over: false, rank: 3, points: 10 },
+    ]);
+    // オフなら今までどおり、8 は 6 と同じ 2 位
+    expect(rankNumberAnswers([7, 6, 8, 5], 7, three).map((r) => [r.rank, r.over])).toEqual([
+      [1, false],
+      [2, false],
+      [2, false],
+      [4, false],
+    ]);
+    // 全員が超えたら、誰も順位が付かない
+    expect(rankNumberAnswers([9, 10], 7, three, true).map((r) => [r.rank, r.points])).toEqual([
+      [undefined, 0],
+      [undefined, 0],
+    ]);
+  });
+
   it("範囲の書き方", () => {
     expect(formatRankRange({ from: 1, to: 5 })).toBe("1〜5 位");
     expect(formatRankRange({ from: 3, to: 3 })).toBe("3 位");

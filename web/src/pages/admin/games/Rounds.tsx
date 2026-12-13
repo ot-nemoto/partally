@@ -1,31 +1,23 @@
 import {
   type GameDto,
   type GameStatus,
-  gameConfirmProblem,
   gameFormatLabel,
-  gameStartProblem,
-  type NextQuestionRequest,
   ROUND_GAMES_MAX,
   ROUND_NAME_MAX_LENGTH,
+  ROUND_TIME_LIMIT_MAX,
   type RoundDto,
   type RoundMode,
   type RoundResponse,
   type RoundsResponse,
-  roundProgress,
 } from "@partally/shared";
 import { type FormEvent, useState } from "react";
 import { api, errorMessage } from "../../../api";
 import { confirmDialog } from "../../../components/ConfirmDialog";
 import { Modal } from "../../../components/Modal";
-import { formatRecentTime } from "../../../format";
-import { type Lang, tr, useLang, useT } from "../../../i18n";
+import { NumberField } from "../../../components/NumberField";
+import { tr, useLang, useT } from "../../../i18n";
 import { FORMAT_ICON } from "./formats";
-
-const STATUS_LABEL: Record<GameStatus, [ja: string, en: string]> = {
-  draft: ["下書き", "Draft"],
-  open: ["開催中", "Live"],
-  confirmed: ["終了", "Ended"],
-};
+import { RoundControls, roundPauseLabel, roundView, useRoundActions } from "./roundActions";
 
 /** ラウンドの出し方の選択肢 */
 const ROUND_MODE_OPTIONS: { value: RoundMode; label: [string, string]; description: [string, string] }[] = [
@@ -46,23 +38,6 @@ const ROUND_MODE_OPTIONS: { value: RoundMode; label: [string, string]; descripti
     ],
   },
 ];
-
-/** 1 問ずつ出すラウンドの進み具合（カードの見出しの横に出す） */
-function roundProgressText(
-  status: GameStatus,
-  progress: ReturnType<typeof roundProgress<GameDto>>,
-  games: GameDto[],
-  lang: Lang,
-): string {
-  const { total, done, current } = progress;
-  const ja = lang === "ja";
-  if (status !== "open") return ja ? `${total} 問・1 問ずつ` : `${total} questions · one at a time`;
-  if (current) {
-    const n = games.indexOf(current) + 1;
-    return ja ? `${total} 問中 ${n} 問目を出しています` : `Showing ${n} of ${total}`;
-  }
-  return ja ? `${total} 問中 ${done} 問を終了` : `${done} of ${total} ended`;
-}
 
 /**
  * ラウンド（複数のゲームをまとめて開始・終了する単位）の一覧。準備でゲームを入れておき、当日は右上の開始・終了だけで進める。
@@ -91,137 +66,8 @@ export function RoundsSection(props: {
   const t = useT();
   const lang = useLang();
   const [editing, setEditing] = useState<RoundDto>();
-  const [busy, setBusy] = useState(false);
-  const byId = new Map(games.map((g) => [g.gameId, g]));
-  const gamesOf = (r: RoundDto) => r.gameIds.flatMap((id) => byId.get(id) ?? []);
-
-  async function run(action: () => Promise<unknown>) {
-    setBusy(true);
-    try {
-      await action();
-    } catch (e) {
-      alert(errorMessage(e));
-    } finally {
-      await props.onChanged();
-      setBusy(false);
-    }
-  }
-  const post = (r: RoundDto, action: string, body?: unknown) =>
-    run(async () =>
-      props.onSaved((await api<RoundResponse>("POST", `/admin/rounds/${r.roundId}/${action}`, body)).round),
-    );
-
-  const start = async (r: RoundDto) => {
-    if (
-      !(await confirmDialog(
-        r.mode === "sequential"
-          ? tr(
-              `「${r.name}」を開始し、1 問目を参加者に出します。よろしいですか？`,
-              `Start “${r.name}” and show the first question to participants?`,
-            )
-          : tr(
-              `「${r.name}」を開始し、${r.gameIds.length} 問を参加者に出します。よろしいですか？`,
-              `Start “${r.name}” and show ${r.gameIds.length} questions to participants?`,
-            ),
-      ))
-    )
-      return;
-    return post(r, "open");
-  };
-  const end = async (r: RoundDto) => {
-    if (
-      !(await confirmDialog(
-        tr(
-          `「${r.name}」の ${r.gameIds.length} 問をまとめて終了し、ポイントを入れます。よろしいですか？`,
-          `End all ${r.gameIds.length} questions in “${r.name}” and award points?`,
-        ),
-      ))
-    )
-      return;
-    return post(r, "confirm");
-  };
-  /** 1 問ずつ出すラウンドで、出している問題を終了する（最後の問題ならラウンドも終了する） */
-  const endLast = async (r: RoundDto, g: GameDto) => {
-    if (
-      !(await confirmDialog(
-        tr(
-          `最後の問題「${g.name}」を終了してポイントを入れ、ラウンド「${r.name}」を終了します。よろしいですか？`,
-          `End the last question “${g.name}”, award points, and end the round “${r.name}”?`,
-        ),
-      ))
-    )
-      return;
-    return post(r, "confirm");
-  };
-  /** 次の問題へ。出している問題があれば、その終了と次の問題の開始を 1 回で行う */
-  const nextQuestion = async (r: RoundDto, current: GameDto | undefined, next: GameDto) => {
-    if (
-      !(await confirmDialog(
-        current
-          ? tr(
-              `「${current.name}」を終了してポイントを入れ、次の問題「${next.name}」を参加者に出します。よろしいですか？`,
-              `End “${current.name}”, award points, and show the next question “${next.name}” to participants?`,
-            )
-          : tr(
-              `次の問題「${next.name}」を参加者に出します。よろしいですか？`,
-              `Show the next question “${next.name}” to participants?`,
-            ),
-      ))
-    )
-      return;
-    // 終えるつもりの問題を送り、ほかの端末で先に進められていたら断ってもらう
-    return post(r, "next", { currentGameId: current?.gameId ?? null } satisfies NextQuestionRequest);
-  };
-  /** 1 問ずつ出すラウンドで、出している問題だけを下書きに戻す */
-  const pauseQuestion = async (r: RoundDto, g: GameDto) => {
-    if (
-      !(await confirmDialog(
-        tr(
-          `「${g.name}」を中断して下書きに戻します。答えは残り、「次の問題へ」でもう一度出せます。よろしいですか？`,
-          `Pause “${g.name}” and return it to draft? Answers are kept, and “Next question” shows it again.`,
-        ),
-      ))
-    )
-      return;
-    return post(r, "stop");
-  };
-  /** 1 問ずつ出すラウンドで、問題と問題の間にラウンドごと下書きに戻す（終了した問題のポイントも消える） */
-  const pauseRound = async (r: RoundDto, done: number) => {
-    if (
-      !(await confirmDialog(
-        tr(
-          `「${r.name}」を中断して、全問を下書きに戻します。${done > 0 ? `終了した ${done} 問で入ったポイントも消えます。` : ""}よろしいですか？`,
-          `Pause “${r.name}” and return all questions to draft?${done > 0 ? ` The points from the ${done} ended ${done === 1 ? "question" : "questions"} are removed.` : ""}`,
-        ),
-      ))
-    )
-      return;
-    return post(r, "stop");
-  };
-  const pause = async (r: RoundDto) => {
-    if (
-      !(await confirmDialog(
-        tr(
-          `「${r.name}」を中断して、全問を下書きに戻します。答えは残ります。よろしいですか？`,
-          `Pause “${r.name}” and return all questions to draft? Answers are kept.`,
-        ),
-      ))
-    )
-      return;
-    return post(r, "stop");
-  };
-  const undo = async (r: RoundDto) => {
-    if (
-      !(await confirmDialog(
-        tr(
-          `「${r.name}」の終了を取り消して、全問を下書きに戻します。入ったポイントも消えます。よろしいですか？`,
-          `Undo ending “${r.name}” and return all questions to draft? The awarded points are removed.`,
-        ),
-      ))
-    )
-      return;
-    return post(r, "unconfirm");
-  };
+  const actions = useRoundActions({ onSaved: props.onSaved, onChanged: props.onChanged });
+  const { busy, run, pause, undo } = actions;
   const remove = async (r: RoundDto) => {
     if (
       !(await confirmDialog(
@@ -273,111 +119,17 @@ export function RoundsSection(props: {
         </p>
       )}
       {visible.map((r, i) => {
-        const inRound = gamesOf(r);
-        const sequential = r.mode === "sequential";
-        // 1 問ずつ出すときの位置（出している問題・次に出す問題・終了した数）
-        const progress = roundProgress(inRound);
-        const between = sequential && r.status === "open" && !progress.current;
-        // 開始・終了できないゲームと理由（下書きは開始、開始中は終了）。ボタンを押せなくし、カードに並べて出す。
-        // 1 問ずつ出すときは、次の操作で終了する問題（今の問題）と開始する問題（次の問題）だけを見る
-        type Check = (game: GameDto, lang: Lang) => string | undefined;
-        const checks: [GameDto, Check][] = !sequential
-          ? r.status === "draft"
-            ? inRound.map((g) => [g, gameStartProblem])
-            : r.status === "open"
-              ? inRound.map((g) => [g, gameConfirmProblem])
-              : []
-          : r.status === "draft"
-            ? inRound.slice(0, 1).map((g) => [g, gameStartProblem])
-            : r.status === "open"
-              ? [
-                  ...(progress.current ? [[progress.current, gameConfirmProblem] as [GameDto, Check]] : []),
-                  ...(progress.next ? [[progress.next, gameStartProblem] as [GameDto, Check]] : []),
-                ]
-              : [];
-        const problems = checks.flatMap(([g, check]) => {
-          const p = check(g, lang);
-          return p ? [{ gameId: g.gameId, text: t(`「${g.name}」: ${p}`, `“${g.name}”: ${p}`) }] : [];
-        });
-        // 右上のボタン。1 問ずつ出すときは、次の問題があれば「次の問題へ」、最後の問題を出していれば「終了」
-        const showNext = sequential && r.status === "open" && progress.next !== undefined;
-        const showEnd = r.status === "open" && (!sequential || (progress.current !== undefined && !progress.next));
-        const problemId = `round-problem-${r.roundId}`;
+        const view = roundView(r, games, lang);
+        const { games: inRound, sequential } = view;
         return (
           <article key={r.roundId} className={`card round-card game-${r.status}`}>
-            <header className="quiz-card-header">
-              <span className={`status status-${r.status}`}>{t(...STATUS_LABEL[r.status])}</span>
-              <span className="muted small">
-                {sequential
-                  ? roundProgressText(r.status, progress, inRound, lang)
-                  : t(`${r.gameIds.length} 問`, `${r.gameIds.length} questions`)}
-              </span>
-              {r.confirmedAt && (
-                <span className="muted small">
-                  {t(`${formatRecentTime(r.confirmedAt)} に終了`, `Ended at ${formatRecentTime(r.confirmedAt)}`)}
-                </span>
-              )}
-              {r.status === "draft" && (
-                <button
-                  type="button"
-                  className="primary game-start"
-                  onClick={() => start(r)}
-                  disabled={busy || props.hasOpen || r.gameIds.length === 0 || problems.length > 0}
-                  title={r.gameIds.length === 0 ? t("ゲームを入れてください", "Add games first") : undefined}
-                  aria-describedby={problems.length > 0 ? problemId : undefined}
-                >
-                  {t("開始", "Start")}
-                </button>
-              )}
-              {showEnd && (
-                <button
-                  type="button"
-                  className="primary game-start"
-                  onClick={() => (sequential && progress.current ? endLast(r, progress.current) : end(r))}
-                  disabled={busy || problems.length > 0}
-                  aria-describedby={problems.length > 0 ? problemId : undefined}
-                >
-                  {t("終了", "End")}
-                </button>
-              )}
-              {showNext && (
-                <button
-                  type="button"
-                  className="primary game-start"
-                  onClick={() => progress.next && nextQuestion(r, progress.current, progress.next)}
-                  disabled={busy || problems.length > 0}
-                  aria-describedby={problems.length > 0 ? problemId : undefined}
-                >
-                  {t("次の問題へ", "Next question")}
-                </button>
-              )}
-            </header>
-            {problems.length > 0 && (
-              <div id={problemId} className="game-problem small">
-                <p>
-                  <span aria-hidden="true">⚠ </span>
-                  {showNext && progress.current
-                    ? t(
-                        "次へ進めないゲームがあります（各ゲームの「編集」から直せます）",
-                        "Some games block moving on (fix them with Edit on each game)",
-                      )
-                    : r.status === "draft" || between
-                      ? t(
-                          "開始できないゲームがあります（各ゲームの「編集」から直せます）",
-                          "Some games can’t start yet (fix them with Edit on each game)",
-                        )
-                      : t(
-                          "終了できないゲームがあります（各ゲームの「編集」から直せます）",
-                          "Some games can’t end yet (fix them with Edit on each game)",
-                        )}
-                </p>
-                <ul>
-                  {problems.map((p) => (
-                    <li key={p.gameId}>{p.text}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
+            <RoundControls
+              round={r}
+              view={view}
+              actions={actions}
+              hasOpen={props.hasOpen}
+              onTimeUp={() => void props.onChanged()}
+            />
             <h3 className="game-name">{r.name}</h3>
             {inRound.length === 0 ? (
               <p className="muted small">
@@ -427,19 +179,8 @@ export function RoundsSection(props: {
             )}
             <div className="actions game-actions">
               {r.status === "open" ? (
-                <button
-                  type="button"
-                  className="game-actions-left"
-                  onClick={() =>
-                    !sequential
-                      ? pause(r)
-                      : progress.current
-                        ? pauseQuestion(r, progress.current)
-                        : pauseRound(r, progress.done)
-                  }
-                  disabled={busy}
-                >
-                  {between ? t("ラウンドを中断", "Pause round") : t("中断", "Pause")}
+                <button type="button" className="game-actions-left" onClick={() => pause(r, view)} disabled={busy}>
+                  {roundPauseLabel(view)}
                 </button>
               ) : (
                 <button type="button" className="danger game-actions-left" onClick={() => remove(r)} disabled={busy}>
@@ -504,6 +245,8 @@ function RoundDialog(props: {
   const [name, setName] = useState(props.round?.name ?? "");
   const [gameIds, setGameIds] = useState<string[]>(props.round?.gameIds ?? []);
   const [mode, setMode] = useState<RoundMode>(props.round?.mode ?? "all");
+  // 制限時間（分）。空欄（NaN）は無し
+  const [timeLimit, setTimeLimit] = useState(props.round?.timeLimitMinutes ?? Number.NaN);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const editable = (props.round?.status ?? "draft") === "draft";
@@ -527,7 +270,7 @@ function RoundDialog(props: {
     setSaving(true);
     setError(undefined);
     try {
-      const body = { name, gameIds, mode };
+      const body = { name, gameIds, mode, timeLimitMinutes: Number.isNaN(timeLimit) ? null : timeLimit };
       const res = props.round
         ? await api<RoundResponse>("PUT", `/admin/rounds/${props.round.roundId}`, body)
         : await api<RoundResponse>("POST", "/admin/rounds", body);
@@ -571,6 +314,20 @@ function RoundDialog(props: {
             </label>
           ))}
         </fieldset>
+        <NumberField
+          label={t("制限時間（分）", "Time limit (minutes)")}
+          value={timeLimit}
+          min={1}
+          max={ROUND_TIME_LIMIT_MAX}
+          onChange={setTimeLimit}
+          optional
+        />
+        <p className="muted small round-time-limit-note">
+          {t(
+            "開始からこの時間がたつと、自動で終了してポイントが入ります（1 問ずつ出すときは、出している問題で終わり、残りの問題は出しません）。空欄なら自動では終了しません。開始中にも直せます。",
+            "When this much time has passed since the start, the round ends automatically and points are awarded (one at a time: it ends on the current question, and the rest aren’t shown). Leave it empty to never end automatically. You can change it while the round is live.",
+          )}
+        </p>
         <h3 className="small">
           {t(`入れるゲーム（出す順。${ROUND_GAMES_MAX} 問まで）`, `Games (in order, up to ${ROUND_GAMES_MAX})`)}
         </h3>

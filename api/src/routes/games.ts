@@ -14,7 +14,9 @@ import {
   majorityResultText,
   nextQuestionRequestSchema,
   type RoundResponse,
+  type RoundResultDto,
   type RoundsResponse,
+  roundEndsAt,
   roundOrderRequestSchema,
   roundProgress,
   roundRequestSchema,
@@ -40,6 +42,9 @@ import { gameResults, isKeywordCorrect } from "../scoring.js";
 import type { AppContext } from "./context.js";
 
 const GAME_CONFLICT_MESSAGE = "ほかの画面でこのゲームが変更されました。開き直してから直してください";
+const ROUND_TIME_UP_MESSAGE = "制限時間になったため、ラウンドは終了しました";
+/** 制限時間で抽選を終えるとき、直前の参加の保存を待つのは、終了の時刻からこの間だけ */
+const LOTTERY_SETTLE_WINDOW_MS = 5_000;
 
 /** 数値予想の点数の範囲を、順位の小さい順に */
 function sortRanks(ranks: GameRank[]): GameRank[] {
@@ -69,6 +74,13 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       state?.roundId ? repo.getRound(state.roundId) : undefined,
       Promise.all((state?.gameIds ?? []).map((id) => repo.getGame(id))),
     ]);
+    // 制限時間を過ぎたラウンドは、ここで終了する（幹事が画面を開いていなくても終わるように）。
+    // ほかの人が先に終了した・終了できない問題があって終わらないときも、答えは受け付けないので、終わったとして返す
+    const endsAt = round ? roundEndsAt(round) : undefined;
+    if (endsAt && now().toISOString() >= endsAt) {
+      await expireRound(round);
+      return c.json({ game: null, games: [] } satisfies CurrentGameResponse);
+    }
     const open = games.filter((g): g is GameRecord => g?.status === "open");
     // 1 問なら自分の答えを 1 件だけ読み、ラウンドなら自分の答えをまとめて 1 回で読む（数秒ごとに呼ばれるため）
     const answers =
@@ -87,6 +99,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       ...(round && round.mode !== "sequential" && dtos.length > 0
         ? { round: { roundId: round.roundId, name: round.name } }
         : {}),
+      ...(endsAt && dtos.length > 0 ? { endsAt } : {}),
     } satisfies CurrentGameResponse);
   });
 
@@ -102,6 +115,14 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     const fits = field !== undefined && body.data[field] !== undefined;
     if (!fits) return fail(c, 400, "bad_request", "このゲームには、その形では答えられません");
     if (game.status !== "open") return fail(c, 409, "game_closed");
+    // 制限時間を過ぎたラウンドの問題には答えられない（ついでにラウンドを終了する）
+    const state = await repo.getOpenState();
+    const round = state?.roundId ? await repo.getRound(state.roundId) : undefined;
+    const endsAt = round?.gameIds.includes(game.gameId) ? roundEndsAt(round) : undefined;
+    if (endsAt && now().toISOString() >= endsAt) {
+      await expireRound(round);
+      return fail(c, 409, "game_closed", "制限時間を過ぎたため、答えを受け付けられません");
+    }
     if (choiceId !== undefined && !game.choices.some((ch) => ch.choiceId === choiceId)) {
       return fail(c, 400, "bad_request", "選択肢がありません");
     }
@@ -171,92 +192,114 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     });
   });
 
-  // 終了したゲームの結果（設定で見せるときだけ。見せないときは空にする）
+  // 終了したラウンドの結果（設定で見せるときだけ。見せないときは空にする）。ラウンドに入っていないゲームと、
+  // 開催中のラウンドの中のゲーム（1 問ずつ出すラウンドで終えた問題を含む）は返さない（#382）
   app.get("/game-results", requireUser, async (c) => {
     const settings = await repo.getSettings();
-    if (!settings.gameResultsVisible) return c.json({ games: [] } satisfies GameResultsResponse);
+    if (!settings.gameResultsVisible) return c.json({ rounds: [] } satisfies GameResultsResponse);
     const me = c.get("user").userId;
-    const [entries, end, users] = await Promise.all([gamesWithAnswers(), repo.getEventEnd(), repo.listUsers()]);
+    const [entries, end, users, allRounds] = await Promise.all([
+      gamesWithAnswers(),
+      repo.getEventEnd(),
+      repo.listUsers(),
+      repo.listRounds(),
+    ]);
+    const confirmedRounds = allRounds
+      .filter((r): r is RoundRecord & { confirmedAt: string } => r.status === "confirmed" && !!r.confirmedAt)
+      .sort((a, b) => a.confirmedAt.localeCompare(b.confirmedAt));
+    const shownGameIds = new Set(confirmedRounds.flatMap((r) => r.gameIds));
     const names = new Map(users.map((u) => [u.userId, formatDisplayName(u.epithet, u.name)]));
     const nameOf = (userId: string) => names.get(userId) ?? "?";
-    const games: GameResultDto[] = gameResults(entries, end?.endedAt).map(({ game, uncounted, answers, awards }) => {
-      const mine = answers.find((a) => a.userId === me);
-      const myAward = awards.find((a) => a.userId === me && a.slotName !== "投票");
-      // 結果: 結果入力は枠ごと（枠の順）、ほかは点数が入った順位ごと（点数の高い順）。投票した人の点数は除く
-      const groups = new Map<string, { label: string; names: string[]; points: number }>();
-      const shown =
-        game.format === "result"
-          ? awards
-          : // 選択肢から選ぶ形式は、誰がどれを選んだか（多数決は各側の人数も）を参加者に見せない
-            game.format === "quiz" || game.format === "dobon" || game.format === "majority"
-            ? []
-            : awards.filter((a) => a.points > 0 && a.slotName !== "投票");
-      // 多数決の結果（多数派・少数派の選択肢。すべて同じ票数なら引き分け）
-      const majority =
-        game.format === "majority"
-          ? tallyMajority(
-              game.choices,
-              answers.map((a) => a.choiceId),
-            )
-          : [];
-      for (const a of shown) {
-        const group = groups.get(a.slotName) ?? { label: a.slotName, names: [], points: a.points };
-        group.names.push(nameOf(a.userId));
-        groups.set(a.slotName, group);
-      }
-      const winners = [...groups.values()];
-      if (game.format !== "result") winners.sort((a, b) => b.points - a.points);
-      const top = Math.max(0, ...game.choices.map((ch) => ch.points));
-      const correctChoices = top > 0 ? game.choices.filter((ch) => ch.points === top) : [];
-      const correct =
-        game.format === "quiz"
-          ? correctChoices.map((ch) => ch.text).join("・") || undefined
-          : game.format === "dobon"
-            ? game.choices
-                .filter((ch) => ch.points > 0)
-                .map((ch) => ch.text)
-                .join("・") || undefined
-            : game.format === "majority"
-              ? majorityResultText(game.choices, majority)
-              : game.format === "number"
-                ? game.correctNumber?.toString()
-                : game.format === "keyword"
-                  ? game.keyword
-                  : undefined;
-      const myAnswer =
-        mine === undefined
-          ? undefined
-          : game.format === "quiz" || game.format === "majority"
-            ? game.choices.find((ch) => ch.choiceId === mine.choiceId)?.text
+    const shownEntries = entries.filter((e) => shownGameIds.has(e.game.gameId));
+    const games: GameResultDto[] = gameResults(shownEntries, end?.endedAt).map(
+      ({ game, uncounted, answers, awards }) => {
+        const mine = answers.find((a) => a.userId === me);
+        const myAward = awards.find((a) => a.userId === me && a.slotName !== "投票");
+        // 結果: 結果入力は枠ごと（枠の順）、ほかは点数が入った順位ごと（点数の高い順）。投票した人の点数は除く
+        const groups = new Map<string, { label: string; names: string[]; points: number }>();
+        const shown =
+          game.format === "result"
+            ? awards
+            : // 選択肢から選ぶ形式は、誰がどれを選んだか（多数決は各側の人数も）を参加者に見せない
+              game.format === "quiz" || game.format === "dobon" || game.format === "majority"
+              ? []
+              : awards.filter((a) => a.points > 0 && a.slotName !== "投票");
+        // 多数決の結果（多数派・少数派の選択肢。すべて同じ票数なら引き分け）
+        const majority =
+          game.format === "majority"
+            ? tallyMajority(
+                game.choices,
+                answers.map((a) => a.choiceId),
+              )
+            : [];
+        for (const a of shown) {
+          const group = groups.get(a.slotName) ?? { label: a.slotName, names: [], points: a.points };
+          group.names.push(nameOf(a.userId));
+          groups.set(a.slotName, group);
+        }
+        const winners = [...groups.values()];
+        if (game.format !== "result") winners.sort((a, b) => b.points - a.points);
+        const top = Math.max(0, ...game.choices.map((ch) => ch.points));
+        const correctChoices = top > 0 ? game.choices.filter((ch) => ch.points === top) : [];
+        const correct =
+          game.format === "quiz"
+            ? correctChoices.map((ch) => ch.text).join("・") || undefined
             : game.format === "dobon"
               ? game.choices
-                  .filter((ch) => mine.choiceIds?.includes(ch.choiceId))
+                  .filter((ch) => ch.points > 0)
                   .map((ch) => ch.text)
                   .join("・") || undefined
-              : game.format === "number"
-                ? mine.value?.toString()
-                : game.format === "vote"
-                  ? mine.targetUserId && nameOf(mine.targetUserId)
+              : game.format === "majority"
+                ? majorityResultText(game.choices, majority)
+                : game.format === "number"
+                  ? game.correctNumber?.toString()
                   : game.format === "keyword"
-                    ? mine.text
+                    ? game.keyword
                     : undefined;
-      return {
-        gameId: game.gameId,
-        name: game.name,
-        format: game.format,
-        confirmedAt: game.confirmedAt,
-        ...(uncounted ? { uncounted } : {}),
-        answered: mine !== undefined,
-        ...(correct !== undefined ? { correct } : {}),
-        ...(myAnswer !== undefined ? { myAnswer } : {}),
-        ...(game.format === "quiz" && mine && correctChoices.length > 0
-          ? { myCorrect: correctChoices.some((ch) => ch.choiceId === mine.choiceId) }
-          : {}),
-        ...(myAward && game.format !== "quiz" ? { myResult: myAward.slotName } : {}),
-        winners: winners.map(({ label, names }) => ({ label, names })),
-      };
-    });
-    return c.json({ games } satisfies GameResultsResponse);
+        const myAnswer =
+          mine === undefined
+            ? undefined
+            : game.format === "quiz" || game.format === "majority"
+              ? game.choices.find((ch) => ch.choiceId === mine.choiceId)?.text
+              : game.format === "dobon"
+                ? game.choices
+                    .filter((ch) => mine.choiceIds?.includes(ch.choiceId))
+                    .map((ch) => ch.text)
+                    .join("・") || undefined
+                : game.format === "number"
+                  ? mine.value?.toString()
+                  : game.format === "vote"
+                    ? mine.targetUserId && nameOf(mine.targetUserId)
+                    : game.format === "keyword"
+                      ? mine.text
+                      : undefined;
+        return {
+          gameId: game.gameId,
+          name: game.name,
+          format: game.format,
+          confirmedAt: game.confirmedAt,
+          ...(uncounted ? { uncounted } : {}),
+          answered: mine !== undefined,
+          ...(correct !== undefined ? { correct } : {}),
+          ...(myAnswer !== undefined ? { myAnswer } : {}),
+          ...(game.format === "quiz" && mine && correctChoices.length > 0
+            ? { myCorrect: correctChoices.some((ch) => ch.choiceId === mine.choiceId) }
+            : {}),
+          ...(myAward && game.format !== "quiz" ? { myResult: myAward.slotName } : {}),
+          winners: winners.map(({ label, names }) => ({ label, names })),
+        };
+      },
+    );
+    const byId = new Map(games.map((g) => [g.gameId, g]));
+    const rounds: RoundResultDto[] = confirmedRounds
+      .map((r) => ({
+        roundId: r.roundId,
+        name: r.name,
+        confirmedAt: r.confirmedAt,
+        games: r.gameIds.flatMap((id) => byId.get(id) ?? []),
+      }))
+      .filter((r) => r.games.length > 0);
+    return c.json({ rounds } satisfies GameResultsResponse);
   });
 
   // 投票で選べる人（自分と、紐づけを解除した人を除く）。ゲームの画面を開いたときに 1 回だけ読む
@@ -280,6 +323,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
   app.post("/admin/games/image-upload", createImageUpload);
 
   app.get("/admin/games", async (c) => {
+    await expireOpenRound();
     const entries = await gamesWithAnswers();
     const roundOf = roundIdsByGame(await repo.listRounds());
     return c.json({
@@ -379,6 +423,8 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       choices,
       ranks: sortRanks(body.data.ranks ?? []),
       correctNumber: body.data.correctNumber,
+      // 正解を超えたらアウトは、するときだけ持つ
+      overIsOut: body.data.overIsOut ? (true as const) : undefined,
       voterPoints: body.data.voterPoints ?? 0,
       majorityPoints: body.data.majorityPoints ?? 0,
       minorityPoints: body.data.minorityPoints ?? 0,
@@ -460,6 +506,8 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       choices,
       ranks: sortRanks(body.data.ranks ?? []),
       correctNumber: body.data.correctNumber,
+      // 正解を超えたらアウトは、するときだけ持つ
+      overIsOut: body.data.overIsOut ? (true as const) : undefined,
       voterPoints: body.data.voterPoints ?? 0,
       majorityPoints: body.data.majorityPoints ?? 0,
       minorityPoints: body.data.minorityPoints ?? 0,
@@ -526,6 +574,70 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
   };
 
   /** ゲームが入っているラウンド */
+  /**
+   * 制限時間を過ぎた開始中のラウンドを、終了の時刻で終了する（#380）。終了したら true。
+   * まとめて出すラウンドは全問を、1 問ずつ出すラウンドは出している問題とラウンドを終了する（出していない問題は下書きのまま）。
+   * 同時に何人が呼んでも、条件付きの書き込みで 1 回だけ終了する（先を越されたら false）。
+   * 終了できない問題（枠の無い結果入力など）があれば終了しない（答えは時刻で断るので、結果は変わらない）
+   */
+  const expireRound = async (round: RoundRecord | undefined): Promise<boolean> => {
+    const endsAt = round ? roundEndsAt(round) : undefined;
+    if (!round || !endsAt || now().toISOString() < endsAt) return false;
+    const games = (await Promise.all(round.gameIds.map((id) => repo.getGame(id)))).filter(
+      (g): g is GameRecord => g !== undefined,
+    );
+    const sequential = round.mode === "sequential";
+    const { current } = roundProgress(games);
+    const ending = sequential ? (current ? [current] : []) : games;
+    if (ending.some((g) => gameConfirmProblem(g))) return false;
+    // 抽選は、終了の時刻までに参加した人で順番を決める。終了の時刻の直後だけ、直前に受け付けた参加の保存を少し待つ
+    // （時間になった瞬間は参加者の確認が重なるので、それより後は待たない）
+    const lotteries = ending.filter((g) => g.format === "lottery");
+    const entryOf = async (g: GameRecord) =>
+      (await repo.listGameAnswersByGame(g.gameId)).filter((a) => a.entry && a.answeredAt <= endsAt);
+    const first = await Promise.all(lotteries.map(entryOf));
+    const wait = lotteries.length > 0 && now().getTime() - Date.parse(endsAt) < LOTTERY_SETTLE_WINDOW_MS;
+    if (wait) {
+      await settle();
+      // 待つ間に幹事が中断して開始し直していたら、古い終了の時刻で終えない（開始し直したラウンドは数え直す）
+      const fresh = await repo.getRound(round.roundId);
+      if (fresh?.status !== "open" || fresh.openedAt !== round.openedAt) return false;
+    }
+    const second = wait ? await Promise.all(lotteries.map(entryOf)) : first;
+    const drawOrders: Record<string, string[]> = {};
+    for (const [i, game] of lotteries.entries()) {
+      drawOrders[game.gameId] = await drawLottery([...new Set([...first[i]!, ...second[i]!].map((a) => a.userId))]);
+    }
+    try {
+      if (sequential) {
+        await repo.stepRound(
+          round,
+          {
+            round: { from: "open", to: "confirmed" },
+            games: current
+              ? [{ gameId: current.gameId, from: "open", to: "confirmed", drawOrder: drawOrders[current.gameId] }]
+              : [],
+            marker: { kind: "delete", expect: current ? [current.gameId] : [] },
+          },
+          endsAt,
+        );
+      } else {
+        await repo.changeRoundStatus(round, "open", "confirmed", endsAt, drawOrders);
+      }
+      return true;
+    } catch (e) {
+      // ほかの人が先に終了した・幹事が先に操作した
+      if (e instanceof InvalidStateError || e instanceof NotFoundError) return false;
+      throw e;
+    }
+  };
+
+  /** 開始中のラウンドがあれば、制限時間を過ぎていないかを確かめる（管理画面の一覧を読む前に） */
+  const expireOpenRound = async () => {
+    const state = await repo.getOpenState();
+    if (state?.roundId) await expireRound(await repo.getRound(state.roundId));
+  };
+
   const roundIdOf = async (gameId: string) => roundIdsByGame(await repo.listRounds()).get(gameId);
 
   /** 状態の操作。allowed は操作できる今の状態 */
@@ -537,6 +649,8 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       check?: (game: GameRecord) => string | undefined,
     ) =>
     async (c: Context) => {
+      // 制限時間を過ぎたラウンドが残っていれば先に終える（開始が「ほかが開催中」で断られないように）
+      if (to === "open") await expireOpenRound();
       const game = await repo.getGame(c.req.param("gameId") ?? "");
       if (!game) return fail(c, 404, "not_found");
       // ラウンドに入っているゲームは、ラウンドでまとめて開始・終了する
@@ -622,6 +736,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
   };
 
   app.get("/admin/rounds", async (c) => {
+    await expireOpenRound();
     const rounds = await repo.listRounds();
     return c.json({ rounds: rounds.map(toRoundDto) } satisfies RoundsResponse);
   });
@@ -643,6 +758,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       createdAt: at,
       updatedAt: at,
       ...(body.data.mode === "sequential" ? { mode: "sequential" as const } : {}),
+      ...(body.data.timeLimitMinutes ? { timeLimitMinutes: body.data.timeLimitMinutes } : {}),
     };
     await repo.createRound(round);
     return c.json({ round: toRoundDto(round) } satisfies RoundResponse, 201);
@@ -679,6 +795,16 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     if (mode !== undefined && round.status !== "draft") {
       return fail(c, 409, "invalid_state", "開始中・終了済みのラウンドは、出し方を変えられません（名前は直せます）");
     }
+    // 制限時間は、省くか今と同じなら変えない。開始中に直すときは、開始の時刻から数えてまだ過ぎていない時間だけ
+    const limit = body.data.timeLimitMinutes;
+    const timeLimitMinutes = limit !== undefined && limit !== (round.timeLimitMinutes ?? null) ? limit : undefined;
+    if (timeLimitMinutes && round.status === "open") {
+      if (await expireRound(round)) return fail(c, 409, "invalid_state", ROUND_TIME_UP_MESSAGE);
+      const endsAt = roundEndsAt({ ...round, timeLimitMinutes });
+      if (endsAt && endsAt <= now().toISOString()) {
+        return fail(c, 409, "invalid_state", "開始からもう過ぎている時間です。もっと長い制限時間にしてください");
+      }
+    }
     if (!sameGames) {
       if (round.status !== "draft") {
         return fail(
@@ -698,6 +824,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
           name: body.data.name,
           ...(sameGames ? {} : { gameIds: body.data.gameIds }),
           ...(mode !== undefined ? { mode } : {}),
+          ...(timeLimitMinutes !== undefined ? { timeLimitMinutes } : {}),
         },
         now().toISOString(),
       );
@@ -727,6 +854,9 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     (to: GameRecord["status"], allowed: GameRecord["status"][], message: string) => async (c: Context) => {
       const round = await repo.getRound(c.req.param("roundId") ?? "");
       if (!round) return fail(c, 404, "not_found");
+      // 制限時間を過ぎていれば、押した操作の前に終了する。開始では、ほかの時間切れのラウンドも先に終える
+      if (await expireRound(round)) return fail(c, 409, "invalid_state", ROUND_TIME_UP_MESSAGE);
+      if (to === "open") await expireOpenRound();
       if (!allowed.includes(round.status)) return fail(c, 409, "invalid_state", message);
       const games = (await Promise.all(round.gameIds.map((id) => repo.getGame(id)))).filter(
         (g): g is GameRecord => g !== undefined,
@@ -736,8 +866,10 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
         return sequentialStep(c, round, games, "draft");
       }
       if (round.gameIds.length === 0) return fail(c, 409, "invalid_state", "ラウンドにゲームが入っていません");
-      // 1 問ずつ出すラウンドは、開始・終了で 1 問ずつ進める（終了の取り消しは、まとめて出すときと同じく全問を戻す）
+      // 1 問ずつ出すラウンドは、開始・終了で 1 問ずつ進める。終了の取り消しは、終了した問題だけを戻す
+      // （制限時間で終わると、出していない問題が下書きのまま残る）
       if (round.mode === "sequential" && to !== "draft") return sequentialStep(c, round, games, to);
+      if (round.mode === "sequential" && round.status === "confirmed") return sequentialStep(c, round, games, "draft");
       // 開始・終了できない問題があれば、まとめて知らせる
       const check = to === "open" ? gameStartProblem : to === "confirmed" ? gameConfirmProblem : undefined;
       if (check) {
@@ -842,6 +974,13 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
         games: [{ gameId: current.gameId, from: "open", to: "confirmed", drawOrder }],
         marker: { kind: "delete", expect: [current.gameId] },
       };
+    } else if (round.status === "confirmed") {
+      // 終了の取り消し。開催中の印は無いので触れない
+      step = {
+        round: { from: "confirmed", to: "draft" },
+        games: confirmed.map((g) => ({ gameId: g.gameId, from: "confirmed" as const, to: "draft" as const })),
+        marker: { kind: "keep" },
+      };
     } else if (current) {
       step = {
         games: [{ gameId: current.gameId, from: "open", to: "draft" }],
@@ -879,6 +1018,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     if (!body.ok) return body.response;
     const round = await repo.getRound(c.req.param("roundId") ?? "");
     if (!round) return fail(c, 404, "not_found");
+    if (await expireRound(round)) return fail(c, 409, "invalid_state", ROUND_TIME_UP_MESSAGE);
     if (round.mode !== "sequential" || round.status !== "open") {
       return fail(c, 409, "invalid_state", "次の問題を開始できるのは、1 問ずつ出す開始中のラウンドだけです");
     }

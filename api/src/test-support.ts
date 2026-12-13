@@ -71,6 +71,46 @@ export function useApiTest() {
       const reg = await request("POST", "/api/auth/register", { token, name, pin: "1234" });
       return { request, userId: reg.body.user.userId as string };
     },
+    /**
+     * 参加者のゲームの結果（終了したラウンドの中のゲームを、ラウンドの順に並べたもの）。結果は終了したラウンドの分しか
+     * 返らないので、ゲームの出し方を確かめるテストは、先に roundOf で終了したゲームを終了したラウンドに入れておく（#382）
+     */
+    gameResults: async (request: Client) =>
+      // biome-ignore lint/suspicious/noExplicitAny: テストでは応答の形を気にせず読む
+      ((await request("GET", "/api/game-results")).body.rounds as { games: any[] }[]).flatMap((r) => r.games),
+    /**
+     * 終了したゲームを、終了したラウンドに入れる（1 問ずつ開始・終了したゲームの結果を見るため。リポジトリに直接作る）。
+     * 本物の API で作れる状態だけにするため、終了していないゲームを渡すと失敗にし、1 つのラウンドの中のゲームはどれも
+     * 同じ時刻に終了したものだけにする（まとめて出すラウンドと同じ）。gameIds を省くと、終了したゲームのうちラウンドに
+     * 入っていないものを、ゲームごとに 1 つずつのラウンドに入れる
+     */
+    roundOf: async (ids?: string[]) => {
+      if (!ids) {
+        const inRound = new Set((await t.repo.listRounds()).flatMap((r) => r.gameIds));
+        const games = (await t.repo.listGames())
+          .filter((g) => g.status === "confirmed" && !inRound.has(g.gameId))
+          .sort((a, b) => (a.confirmedAt ?? "").localeCompare(b.confirmedAt ?? ""));
+        for (const g of games) await t.roundOf([g.gameId]);
+        return;
+      }
+      const games = await Promise.all(ids.map((id) => t.repo.getGame(id)));
+      const times = new Set(games.map((g) => (g?.status === "confirmed" ? g.confirmedAt : undefined)));
+      if (times.has(undefined)) throw new Error(`roundOf: 終了していないゲームがある（${ids.join(", ")}）`);
+      if (times.size > 1)
+        throw new Error(`roundOf: 終了した時刻が違うゲームは 1 つのラウンドに入れない（${ids.join(", ")}）`);
+      const at = [...times][0] as string;
+      await t.repo.createRound({
+        roundId: `R${++roundSeq}`,
+        name: `ラウンド ${roundSeq}`,
+        gameIds: ids,
+        status: "confirmed",
+        position: roundSeq,
+        createdAt: at,
+        updatedAt: at,
+        openedAt: at,
+        confirmedAt: at,
+      });
+    },
     /** 管理者としてログインした簡易クライアント */
     adminClient: async () => {
       const request = createClient(t.app);
@@ -79,6 +119,7 @@ export function useApiTest() {
     },
   };
   let tokenSeq = 0;
+  let roundSeq = 0;
 
   beforeEach(() => {
     t.repo = new MemoryRepository();

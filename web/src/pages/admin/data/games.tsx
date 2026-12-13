@@ -27,12 +27,21 @@ export async function exportGames(): Promise<GameArchiveItem[]> {
     api<GamesResponse>("GET", "/admin/games"),
     api<RoundsResponse>("GET", "/admin/rounds"),
   ]);
-  // 入っているラウンド（名前・ラウンドの並び・中の順・1 問ずつ出すか）も書き出す
+  // 入っているラウンド（名前・ラウンドの並び・中の順・1 問ずつ出すか・制限時間）も書き出す
   const roundOf = new Map(
     rounds.flatMap((r, position) =>
       r.gameIds.map(
         (id, index) =>
-          [id, { name: r.name, position, index, ...(r.mode === "sequential" ? { mode: r.mode } : {}) }] as const,
+          [
+            id,
+            {
+              name: r.name,
+              position,
+              index,
+              ...(r.mode === "sequential" ? { mode: r.mode } : {}),
+              ...(r.timeLimitMinutes ? { timeLimitMinutes: r.timeLimitMinutes } : {}),
+            },
+          ] as const,
       ),
     ),
   );
@@ -54,6 +63,7 @@ export async function exportGames(): Promise<GameArchiveItem[]> {
       slots: g.slots.map((s) => ({ name: s.name, points: s.points })),
       ranks: g.ranks.map(({ from, to, points }) => ({ from, to, points })),
       correctNumber: g.correctNumber,
+      ...(g.overIsOut ? { overIsOut: true } : {}),
       voterPoints: g.voterPoints,
       majorityPoints: g.majorityPoints,
       minorityPoints: g.minorityPoints,
@@ -119,6 +129,7 @@ export async function importGame(item: GameArchiveItem): Promise<string> {
     slots: item.slots.map((s) => ({ ...s, userIds: [] })),
     ranks: item.ranks,
     correctNumber: item.correctNumber,
+    overIsOut: item.overIsOut,
     voterPoints: item.format === "vote" ? item.voterPoints : undefined,
     majorityPoints: item.format === "majority" ? item.majorityPoints : undefined,
     minorityPoints: item.format === "majority" ? item.minorityPoints : undefined,
@@ -136,13 +147,20 @@ export async function importGame(item: GameArchiveItem): Promise<string> {
 export async function importRounds(items: GameArchiveItem[], ids: string[]): Promise<number> {
   const rounds = new Map<
     string,
-    { name: string; position: number; mode?: RoundMode; games: { index: number; id: string }[] }
+    {
+      name: string;
+      position: number;
+      mode?: RoundMode;
+      timeLimitMinutes?: number;
+      games: { index: number; id: string }[];
+    }
   >();
   items.forEach((item, i) => {
     if (!item.round || !ids[i]) return;
     const key = `${item.round.position}\u0000${item.round.name}`;
     const round = rounds.get(key) ?? { name: item.round.name, position: item.round.position, games: [] };
     if (item.round.mode) round.mode = item.round.mode;
+    if (item.round.timeLimitMinutes) round.timeLimitMinutes = item.round.timeLimitMinutes;
     round.games.push({ index: item.round.index, id: ids[i] });
     rounds.set(key, round);
   });
@@ -152,7 +170,12 @@ export async function importRounds(items: GameArchiveItem[], ids: string[]): Pro
       .sort((a, b) => a.index - b.index)
       .map((g) => g.id)
       .slice(0, ROUND_GAMES_MAX);
-    await api<RoundResponse>("POST", "/admin/rounds", { name: r.name, gameIds, ...(r.mode ? { mode: r.mode } : {}) });
+    await api<RoundResponse>("POST", "/admin/rounds", {
+      name: r.name,
+      gameIds,
+      ...(r.mode ? { mode: r.mode } : {}),
+      ...(r.timeLimitMinutes ? { timeLimitMinutes: r.timeLimitMinutes } : {}),
+    });
   }
   return ordered.length;
 }

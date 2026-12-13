@@ -345,6 +345,8 @@ export interface ScheduleItemDto {
   color?: ScheduleColor;
   /** 置いた列の名前（列ごとにそろう）。名前の無い列なら無い */
   columnName?: string;
+  /** 紐づけたラウンド（#381。管理画面の一覧だけに付け、参加者には返さない）。ラウンドを消しても残る */
+  roundId?: string;
 }
 
 /** スケジュール（開始時刻の早い順）とイベントの日付 */
@@ -352,6 +354,13 @@ export interface ScheduleResponse {
   items: ScheduleItemDto[];
   /** YYYY-MM-DD。空なら日付を決めていない */
   date: string;
+  /** ロック中か（管理画面の一覧だけに付ける。ロック中は項目・列・日付を変えられない。#379） */
+  locked?: boolean;
+}
+
+/** スケジュールのロックの切り替えの応答 */
+export interface ScheduleLockResponse {
+  locked: boolean;
 }
 
 export interface ScheduleItemResponse {
@@ -417,6 +426,8 @@ export interface GameDto {
   ranks: GameRankDto[];
   /** 数値予想の正解の数。まだ決めていなければ無い */
   correctNumber?: number;
+  /** 数値予想で、正解を超えた答えをアウト（順位なし・0 点）にするか */
+  overIsOut: boolean;
   /** 投票で、投票した人に入る点数（0 なら入らない） */
   voterPoints: number;
   /** 多数決で、票の最も多い選択肢を選んだ人に入る点数（0 なら入らない） */
@@ -497,6 +508,8 @@ export interface CurrentGameResponse {
   games: CurrentGameDto[];
   /** 開催中のラウンド（1 問だけを開始しているときは無い） */
   round?: { roundId: string; name: string };
+  /** 開催中のラウンドに制限時間があれば、終了の時刻（#380。1 問ずつ出すラウンドにも付く） */
+  endsAt?: string;
 }
 
 /** ラウンド（複数のゲームをまとめて開始・終了する単位） */
@@ -508,6 +521,10 @@ export interface RoundDto {
   /** 入っているゲーム（参加者に出す順） */
   gameIds: string[];
   status: GameStatus;
+  /** 制限時間（開始からの分）。無ければ自動では終了しない（#380） */
+  timeLimitMinutes?: number;
+  /** 開始中で制限時間があれば、終了の時刻（開始の時刻＋制限時間） */
+  endsAt?: string;
   openedAt?: string;
   confirmedAt?: string;
   createdAt: string;
@@ -585,8 +602,17 @@ export interface GameResultDto {
   winners: { label: string; names: string[] }[];
 }
 
-export interface GameResultsResponse {
+/** 参加者に見せる、終了したラウンドの結果。中のゲームは、出した順（ラウンドに入れた順） */
+export interface RoundResultDto {
+  roundId: string;
+  name: string;
+  confirmedAt: string;
   games: GameResultDto[];
+}
+
+/** 参加者に見せるゲームの結果。終了したラウンドだけを、終了した順に返す（ラウンドに入っていないゲームは返さない） */
+export interface GameResultsResponse {
+  rounds: RoundResultDto[];
 }
 
 export interface GameAwardDto {

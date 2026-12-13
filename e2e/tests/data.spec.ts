@@ -13,6 +13,7 @@ import {
   adminPage,
   deleteScheduleItems,
   jpeg,
+  stopOpenGamesAndRounds,
   unique,
   updateSettings,
   useDefaultSettings,
@@ -41,8 +42,15 @@ test.afterAll(async () => {
 let titles: string[] = [];
 test.afterEach(async ({ browser }) => {
   for (const context of browser.contexts()) await context.close();
-  if (admin) await deleteScheduleItems(admin, titles);
-  titles = [];
+  // 片方が失敗しても、もう片方は行う
+  try {
+    // ロックのテストが途中で失敗しても、ロックを残さない（項目の片付けが断られないように。#379）
+    if (admin) await admin.put("/admin/schedule/lock", { locked: false });
+    if (admin) await deleteScheduleItems(admin, titles);
+  } finally {
+    titles = [];
+    if (admin) await stopOpenGamesAndRounds(admin);
+  }
 });
 
 type Game = { gameId: string; name: string; status: string; format: string; correctNumber?: number };
@@ -399,6 +407,57 @@ test("P2 スケジュールを取り込むと今の列と合わせて上限（50
     fileItems.some((f) => f.title === i.title),
   );
   expect(created).toEqual([]);
+});
+
+test("P2 スケジュールがロック中なら、スケジュールを取り込む前に理由が出て取り込めない。開いた後にロックされても、押したときに止まる（#379）", async ({
+  browser,
+}) => {
+  const fileTitle = unique("E2E ロック中に取り込む");
+  titles.push(fileTitle);
+  const file = {
+    name: "schedule.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(
+      buildScheduleFile(
+        { items: [{ title: fileTitle, detail: "", startMinute: 6 * 60, durationMinutes: 30, column: 0 }] },
+        new Date().toISOString(),
+      ),
+    ),
+  };
+  const reasonText = "スケジュールがロック中のため取り込めません。";
+  const created = async () =>
+    ((await admin.get("/admin/schedule")).items as Item[]).filter((i) => i.title === fileTitle);
+
+  // ロック中に開くと、始める前に理由が出て「取り込む」が押せない
+  await admin.put("/admin/schedule/lock", { locked: true });
+  const { page: adm } = await adminPage(browser);
+  await adm.goto("/admin/data");
+  await expect(adm.getByRole("button", { name: "ファイルを選ぶ" })).toBeEnabled();
+  await chooseFile(adm, file);
+  const dialog = adm.locator("dialog[open]");
+  await expect(dialog.getByText(reasonText)).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "取り込む" })).toBeDisabled();
+  await dialog.getByRole("button", { name: "キャンセル" }).click();
+  await expect(dialog).toHaveCount(0);
+
+  // ロックしていないときに開き、その後にほかの画面でロックされたら、押したときに読み直して止まる
+  await admin.put("/admin/schedule/lock", { locked: false });
+  await adm.reload();
+  await expect(adm.getByRole("button", { name: "ファイルを選ぶ" })).toBeEnabled();
+  await chooseFile(adm, file);
+  await expect(dialog.getByRole("button", { name: "取り込む" })).toBeEnabled();
+  await admin.put("/admin/schedule/lock", { locked: true });
+  await dialog.getByRole("button", { name: "取り込む" }).click();
+  await expect(dialog.getByText(reasonText)).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "取り込む" })).toBeDisabled();
+  expect(await created()).toEqual([]);
+
+  // ほかの画面でロックを外したら、閉じずに「ロックを確かめ直す」で取り込めるようになる
+  await admin.put("/admin/schedule/lock", { locked: false });
+  await dialog.getByRole("button", { name: "ロックを確かめ直す" }).click();
+  await expect(dialog.getByText(reasonText)).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "取り込む" })).toBeEnabled();
+  await dialog.getByRole("button", { name: "キャンセル" }).click();
 });
 
 test("P2 ゲームの置き換えは、開催中のゲームがあると何も取り込まずに理由が出る", async ({ browser }) => {

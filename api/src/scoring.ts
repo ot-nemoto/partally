@@ -136,10 +136,14 @@ export const GAME_SCORING: Record<GameFormat, GameScoring> = {
         counted.map((a) => a.value),
         game.correctNumber,
         game.ranks,
+        game.overIsOut,
       );
-      return counted.map((answer, i) => {
+      // 正解を超えてアウトの人は、順位が無く 0 点なので記録しない
+      return counted.flatMap((answer, i) => {
         const { rank, points } = results[i]!;
-        return { userId: answer.userId, slotName: `${rank} 位（予想 ${answer.value}）`, points };
+        return rank === undefined
+          ? []
+          : [{ userId: answer.userId, slotName: `${rank} 位（予想 ${answer.value}）`, points }];
       });
     },
   },

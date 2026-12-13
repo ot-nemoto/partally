@@ -11,6 +11,7 @@ import {
   PHONE,
   PREVIEW_URL,
   postPhoto,
+  stopOpenGamesAndRounds,
   unique,
   updateSettings,
   useDefaultSettings,
@@ -101,10 +102,8 @@ let contexts: BrowserContext[] = [];
 test.afterEach(async () => {
   for (const c of contexts) await c.close();
   contexts = [];
-  // 開催中のゲームを残さない（ほかのテストが開始できるように）
-  for (const g of (await admin.get("/admin/games")).games) {
-    if (g.status === "open" && !g.roundId) await admin.post(`/admin/games/${g.gameId}/stop`);
-  }
+  // 開催中のゲーム・ラウンドを残さない（ほかのテストが開始できるように）
+  await stopOpenGamesAndRounds(admin);
 });
 
 /** CSP を付けた参加者のブラウザ。登録は API で行う */

@@ -398,6 +398,68 @@ describe("API", () => {
       expect(columnsOf((await admin("GET", "/api/admin/schedule")).body.items)).toEqual({ A: 0, D: 1, F: 1 });
     });
 
+    it('項目にラウンドを紐づけられる。省くと今のまま、"" で外す。無いラウンドは 400。ラウンドを消しても残る。参加者には返さない（#381）', async () => {
+      const admin = await t.adminClient();
+      const round = (await admin("POST", "/api/admin/rounds", { name: "第 1 部", gameIds: [] })).body.round;
+      const base = { title: "クイズ", detail: "", startMinute: 1140, durationMinutes: 30 };
+      const created = await admin("POST", "/api/admin/schedule", { ...base, roundId: round.roundId });
+      expect(created.status).toBe(201);
+      expect(created.body.item.roundId).toBe(round.roundId);
+      const id = created.body.item.itemId;
+      // 省くと今のまま
+      expect(
+        (await admin("PUT", `/api/admin/schedule/${id}`, { ...base, title: "クイズ大会" })).body.item.roundId,
+      ).toBe(round.roundId);
+      expect((await admin("GET", "/api/admin/schedule")).body.items[0].roundId).toBe(round.roundId);
+      // 無いラウンド・形の違う ID は 400（今の紐づけは変わらない）
+      expect((await admin("PUT", `/api/admin/schedule/${id}`, { ...base, roundId: "NOSUCHROUND" })).status).toBe(400);
+      expect((await admin("PUT", `/api/admin/schedule/${id}`, { ...base, roundId: "a-b" })).status).toBe(400);
+      expect((await admin("POST", "/api/admin/schedule", { ...base, roundId: "NOSUCHROUND" })).status).toBe(400);
+      expect((await t.repo.listScheduleItems()).map((i) => i.roundId)).toEqual([round.roundId]);
+
+      // 参加者の一覧には入らない
+      const a = await t.register("紐づけ 見る");
+      await admin("PUT", "/api/admin/settings", { ...DEFAULT_SETTINGS, scheduleVisible: true });
+      const shown = (await a.request("GET", "/api/schedule")).body.items;
+      expect(shown).toHaveLength(1);
+      expect(shown[0]).not.toHaveProperty("roundId");
+
+      // ラウンドを消しても紐づけは残る（画面が見つからないと出す）。"" で外す
+      expect((await admin("DELETE", `/api/admin/rounds/${round.roundId}`)).status).toBe(200);
+      expect((await admin("GET", "/api/admin/schedule")).body.items[0].roundId).toBe(round.roundId);
+      const cleared = await admin("PUT", `/api/admin/schedule/${id}`, { ...base, roundId: "" });
+      expect(cleared.status).toBe(200);
+      expect(cleared.body.item).not.toHaveProperty("roundId");
+      expect((await t.repo.listScheduleItems())[0]).not.toHaveProperty("roundId");
+    });
+
+    it("ロック中も、紐づけたラウンドは操作できる（ロックで止めるのはスケジュールの変更だけ。#381）", async () => {
+      const admin = await t.adminClient();
+      const q = (
+        await admin("POST", "/api/admin/games", {
+          format: "quiz",
+          name: "ロック中 Q",
+          choices: [
+            { text: "A", points: 10 },
+            { text: "B", points: 0 },
+          ],
+        })
+      ).body.game;
+      const round = (await admin("POST", "/api/admin/rounds", { name: "ロック中", gameIds: [q.gameId] })).body.round;
+      await admin("POST", "/api/admin/schedule", {
+        title: "ロック中の枠",
+        detail: "",
+        startMinute: 1200,
+        durationMinutes: 30,
+        roundId: round.roundId,
+      });
+      await admin("PUT", "/api/admin/schedule/lock", { locked: true });
+      expect((await admin("POST", `/api/admin/rounds/${round.roundId}/open`)).status).toBe(200);
+      expect((await admin("POST", `/api/admin/rounds/${round.roundId}/confirm`)).status).toBe(200);
+      expect((await admin("POST", `/api/admin/rounds/${round.roundId}/unconfirm`)).status).toBe(200);
+      await admin("PUT", "/api/admin/schedule/lock", { locked: false });
+    });
+
     it("参加者には見せる設定のときだけ、日付と一緒に返す", async () => {
       const admin = await t.adminClient();
       await admin("POST", "/api/admin/schedule", { title: "開場", detail: "", startMinute: 1080, durationMinutes: 15 });
@@ -420,6 +482,67 @@ describe("API", () => {
       const res = await user("GET", "/api/schedule");
       expect(res.status).toBe(200);
       expect(res.body).toMatchObject({ date: "2026-12-20", items: [{ title: "開場", startMinute: 1080 }] });
+    });
+
+    it("ロック中は、項目の追加・更新・削除、列の名前・見せるかの切り替え・列の削除、イベントの日付の変更を 409 で断り、外すとまた変えられる（#379）", async () => {
+      const admin = await t.adminClient();
+      const created = await admin("POST", "/api/admin/schedule", {
+        title: "開場",
+        detail: "",
+        startMinute: 18 * 60,
+        durationMinutes: 15,
+      });
+      const id = created.body.item.itemId;
+      expect((await admin("GET", "/api/admin/schedule")).body.locked).toBe(false);
+
+      const locked = await admin("PUT", "/api/admin/schedule/lock", { locked: true });
+      expect(locked.status).toBe(200);
+      expect(locked.body).toEqual({ locked: true });
+      expect((await admin("GET", "/api/admin/schedule")).body.locked).toBe(true);
+
+      const item = { title: "乾杯", detail: "", startMinute: 18 * 60 + 15, durationMinutes: 10 };
+      const attempts = [
+        await admin("POST", "/api/admin/schedule", item),
+        await admin("PUT", `/api/admin/schedule/${id}`, { ...item, title: "開場" }),
+        await admin("DELETE", `/api/admin/schedule/${id}`),
+        await admin("PUT", "/api/admin/schedule/columns/0", { name: "ステージ" }),
+        await admin("PUT", "/api/admin/schedule/columns/0", { hidden: true }),
+        await admin("DELETE", "/api/admin/schedule/columns/0", { itemIds: [id] }),
+      ];
+      for (const res of attempts) {
+        expect(res.status).toBe(409);
+        expect(res.body.message).toContain("ロック中");
+      }
+      // 何も変わっていない
+      const after = (await admin("GET", "/api/admin/schedule")).body.items;
+      expect(after).toEqual([expect.objectContaining({ itemId: id, title: "開場", startMinute: 1080, hidden: false })]);
+      expect(after[0]).not.toHaveProperty("columnName");
+
+      // イベントの日付は変えられないが、ほかの設定（日付が同じまま）は保存できる
+      const { settings } = (await admin("GET", "/api/admin/settings")).body;
+      const dated = await admin("PUT", "/api/admin/settings", { ...settings, scheduleDate: "2026-12-20" });
+      expect(dated.status).toBe(409);
+      expect(dated.body.message).toContain("ロック中");
+      expect((await admin("PUT", "/api/admin/settings", { ...settings, rankingVisible: true })).status).toBe(200);
+      expect((await admin("GET", "/api/admin/settings")).body.settings).toMatchObject({
+        scheduleDate: "",
+        rankingVisible: true,
+      });
+
+      // 参加者のスケジュールには、ロックの状態を付けない
+      await admin("PUT", "/api/admin/settings", { ...settings, rankingVisible: true, scheduleVisible: true });
+      const a = await t.register("田中");
+      const shown = await a.request("GET", "/api/schedule");
+      expect(shown.status).toBe(200);
+      expect(shown.body).not.toHaveProperty("locked");
+
+      // 外すとまた変えられる
+      expect((await admin("PUT", "/api/admin/schedule/lock", { locked: false })).body).toEqual({ locked: false });
+      expect((await admin("POST", "/api/admin/schedule", item)).status).toBe(201);
+      expect((await admin("PUT", "/api/admin/settings", { ...settings, scheduleDate: "2026-12-20" })).status).toBe(200);
+      // ロックの切り替えも管理者だけ
+      expect((await a.request("PUT", "/api/admin/schedule/lock", { locked: true })).status).toBe(401);
+      expect((await admin("PUT", "/api/admin/schedule/lock", { locked: "yes" })).status).toBe(400);
     });
   });
 });

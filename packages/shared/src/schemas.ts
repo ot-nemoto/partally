@@ -272,6 +272,8 @@ export const scheduleItemRequestSchema = z
      * 置いた列にほかの項目があれば、サーバがその列に合わせる（列ごとにそろえる）
      */
     columnName: scheduleColumnNameSchema.optional(),
+    /** 紐づけるラウンド（#381。幹事の画面だけで使う）。省くと、作るときは無し、直すときは今のまま。"" は外す */
+    roundId: z.union([z.literal(""), idSchema]).optional(),
   })
   .refine((v) => v.startMinute + v.durationMinutes <= DAY_MINUTES, {
     message: "終わりの時刻が 24:00 を越えています",
@@ -302,6 +304,11 @@ export const scheduleColumnDeleteRequestSchema = z.object({
 });
 
 export type ScheduleColumnDeleteRequest = z.infer<typeof scheduleColumnDeleteRequestSchema>;
+
+/** スケジュールのロックの切り替え（PUT /api/admin/schedule/lock）。ロック中はスケジュールを変えられない（#379） */
+export const scheduleLockRequestSchema = z.object({ locked: z.boolean() });
+
+export type ScheduleLockRequest = z.infer<typeof scheduleLockRequestSchema>;
 
 export const GAME_NAME_MAX_LENGTH = 50;
 export const GAME_DESCRIPTION_MAX_LENGTH = 500;
@@ -448,6 +455,8 @@ export const gameRequestSchema = z
       .optional(),
     /** 数値予想の正解の数。省くとまだ決めていない（確定できない） */
     correctNumber: gameNumber.optional(),
+    /** 数値予想で、正解を超えた答えをアウト（順位なし・0 点）にするか。省くとしない */
+    overIsOut: z.boolean().optional(),
     /** 投票で、投票した人に入る点数。省くと 0（入らない） */
     voterPoints: points.optional(),
     /** 多数決で、票の最も多い選択肢を選んだ人に入る点数。省くと 0（入らない） */
@@ -481,6 +490,10 @@ export const gameRequestSchema = z
   .refine((v) => v.format === "number" || v.correctNumber === undefined, {
     message: "正解の数を付けられるのは数値予想だけです",
     path: ["correctNumber"],
+  })
+  .refine((v) => v.format === "number" || !v.overIsOut, {
+    message: "正解を超えたらアウトにできるのは数値予想だけです",
+    path: ["overIsOut"],
   })
   // 合言葉は省ける（作りかけを保存できる）。無いと開始できない（gameStartProblem）
   .refine((v) => v.format === "keyword" || v.keyword === undefined, {
@@ -594,6 +607,8 @@ export type GameAnswerRequest = z.infer<typeof gameAnswerRequestSchema>;
 export const ROUND_NAME_MAX_LENGTH = 50;
 /** 1 ラウンドに入れられるゲームの数 */
 export const ROUND_GAMES_MAX = 20;
+/** ラウンドの制限時間（分）の上限（#380） */
+export const ROUND_TIME_LIMIT_MAX = 180;
 
 /** ラウンドの出し方。all: 全問をまとめて出す。sequential: 1 問ずつ順に出す（#367） */
 export const ROUND_MODES = ["all", "sequential"] as const;
@@ -606,6 +621,17 @@ export type RoundMode = (typeof ROUND_MODES)[number];
 export const roundRequestSchema = z.object({
   name: normalized(ROUND_NAME_MAX_LENGTH),
   mode: z.enum(ROUND_MODES).optional(),
+  /**
+   * 制限時間（開始からの分）。時間になると自動で終了する（#380）。省くと作成では無し、更新では今のまま。null で無しにする。
+   * 開始中でも直せる（終了の時刻は開始の時刻から数え直す）
+   */
+  timeLimitMinutes: z
+    .number()
+    .int("制限時間は分（整数）で入れてください")
+    .min(1, "制限時間は 1 分以上にしてください")
+    .max(ROUND_TIME_LIMIT_MAX, `制限時間は ${ROUND_TIME_LIMIT_MAX} 分までです`)
+    .nullable()
+    .optional(),
   gameIds: z
     .array(idSchema)
     .max(ROUND_GAMES_MAX, `1 つのラウンドに入れられるゲームは ${ROUND_GAMES_MAX} 個までです`)

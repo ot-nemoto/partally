@@ -42,6 +42,8 @@ export interface GameArchiveItem {
   /** 数値予想・投票・合言葉・抽選の点数の範囲 */
   ranks: RankRange[];
   correctNumber?: number;
+  /** 数値予想で、正解を超えたらアウトにするか（前の版のファイルには無い。無ければしない） */
+  overIsOut?: true;
   voterPoints: number;
   /** 多数決の多数派・少数派の点数（前の版のファイルには無い。無ければ 0） */
   majorityPoints: number;
@@ -63,6 +65,8 @@ export interface GameArchiveRound {
   index: number;
   /** ラウンドの出し方（1 問ずつ出すときだけ入れる。無ければまとめて出す。前の版のファイルには無い） */
   mode?: RoundMode;
+  /** ラウンドの制限時間（分）。決めていたときだけ入れる（#380。前の版のファイルには無い） */
+  timeLimitMinutes?: number;
 }
 
 export interface ManifestGame extends Omit<GameArchiveItem, "image" | "choices"> {
@@ -152,6 +156,7 @@ export function parseGames(list: unknown[], file: (path: string) => Uint8Array |
       slots: rawSlots.map((s) => ({ name: s.name, points: s.points, userIds: [] })),
       ranks: raw.ranks,
       correctNumber: raw.correctNumber ?? undefined,
+      overIsOut: raw.overIsOut ?? undefined,
       voterPoints: raw.voterPoints ?? undefined,
       majorityPoints: raw.majorityPoints ?? undefined,
       minorityPoints: raw.minorityPoints ?? undefined,
@@ -186,6 +191,7 @@ export function parseGames(list: unknown[], file: (path: string) => Uint8Array |
       slots: (parsed.data.slots ?? []).map(({ name, points }) => ({ name, points })),
       ranks: [...(parsed.data.ranks ?? [])].sort((a, b) => a.from - b.from),
       ...(parsed.data.correctNumber !== undefined ? { correctNumber: parsed.data.correctNumber } : {}),
+      ...(parsed.data.overIsOut ? { overIsOut: true as const } : {}),
       voterPoints: parsed.data.voterPoints ?? 0,
       majorityPoints: parsed.data.majorityPoints ?? 0,
       minorityPoints: parsed.data.minorityPoints ?? 0,
@@ -204,7 +210,15 @@ function parseRound(raw: unknown): GameArchiveRound | undefined {
   if (!name.success || !isIndex(raw.position) || !isIndex(raw.index)) return undefined;
   // 知らない出し方は、まとめて出すとして読む
   const sequential = raw.mode === "sequential";
-  return { name: name.data, position: raw.position, index: raw.index, ...(sequential ? { mode: "sequential" } : {}) };
+  // 制限時間は、作成の決まりに合うときだけ読む（合わなければ無しとして読む）
+  const limit = roundRequestSchema.shape.timeLimitMinutes.safeParse(raw.timeLimitMinutes);
+  return {
+    name: name.data,
+    position: raw.position,
+    index: raw.index,
+    ...(sequential ? { mode: "sequential" } : {}),
+    ...(limit.success && limit.data ? { timeLimitMinutes: limit.data } : {}),
+  };
 }
 
 function fail(error: string): GameArchiveResult {

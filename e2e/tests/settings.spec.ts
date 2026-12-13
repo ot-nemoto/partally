@@ -10,6 +10,7 @@ import {
   issueToken,
   jpeg,
   participant,
+  stopOpenGamesAndRounds,
   unique,
   updateSettings,
   useDefaultSettings,
@@ -35,9 +36,7 @@ test.afterAll(async () => {
 test.afterEach(async ({ browser }) => {
   for (const context of browser.contexts()) await context.close();
   if (!admin) return;
-  for (const g of (await admin.get("/admin/games")).games) {
-    if (g.status === "open" && !g.roundId) await admin.post(`/admin/games/${g.gameId}/stop`);
-  }
+  await stopOpenGamesAndRounds(admin);
 });
 
 /** 結果入力のゲームで、その人に点数を入れる（作って開始し、終了する）。保存された名前（NFKC でそろう）を返す */
@@ -49,6 +48,22 @@ async function award(userId: string, points: number, name = "E2E の大会"): Pr
   });
   await admin.post(`/admin/games/${game.gameId}/open`);
   await admin.post(`/admin/games/${game.gameId}/confirm`);
+  return game.name;
+}
+
+/**
+ * ゲームを 1 問だけ入れたラウンドを作り、開始して終了する（参加者のゲームの結果は、終了したラウンドの分しか出ないため。
+ * #382）。ゲームの名前を返す
+ */
+async function awardInRound(userId: string, points: number, name: string): Promise<string> {
+  const { game } = await admin.post("/admin/games", {
+    format: "result",
+    name: unique(name),
+    slots: [{ name: "優勝", points, userIds: [userId] }],
+  });
+  const { round } = await admin.post("/admin/rounds", { name: unique(`${name}のラウンド`), gameIds: [game.gameId] });
+  await admin.post(`/admin/rounds/${round.roundId}/open`);
+  await admin.post(`/admin/rounds/${round.roundId}/confirm`);
   return game.name;
 }
 
@@ -126,7 +141,7 @@ test.describe("参加者への公開", () => {
   }) => {
     const { page } = await participant(browser, admin, "公開 見る");
     const status = async (path: string) => (await page.request.get(`/api${path}`)).status();
-    const gameResults = async () => (await (await page.request.get("/api/game-results")).json()).games;
+    const gameResults = async () => (await (await page.request.get("/api/game-results")).json()).rounds;
 
     // 既定値ではどれも見せないので、「イベント情報」のタブも出ない
     await page.goto("/");
@@ -180,7 +195,9 @@ test.describe("参加者への公開", () => {
     await page.reload();
     await expect(page.getByRole("heading", { name: "イベント情報" })).toBeVisible();
     await expect(page.getByRole("tablist")).toHaveCount(0);
-    await expect(page.locator("ol.game-results").or(page.getByText("まだ終了したゲームはありません。"))).toBeVisible();
+    await expect(
+      page.locator("ol.round-results").or(page.getByText("まだ終了したラウンドはありません。")),
+    ).toBeVisible();
     expect(await status("/ranking")).toBe(404);
   });
 
@@ -234,10 +251,12 @@ test.describe("参加者への公開", () => {
     await expect(yTicks).toHaveCount(0);
   });
 
-  test("P2 ゲームの結果を公開すると、終了した順に正解・自分の答えと結果・入った人が出て、点数は出ない", async ({
+  test("P2 ゲームの結果を公開すると、終了したラウンドの名前の下に、中のゲームが出した順に、正解・自分の答えと結果・入った人が出て、点数は出ない。ラウンドに入っていないゲームと開催中のラウンドは出ない（#382）", async ({
     browser,
   }) => {
     const a = await participant(browser, admin, unique("結果 見る"));
+    // ラウンドに入っていないゲームは、終了しても出ない
+    const single = await award(a.user.userId, 30, "E2E の結果の単独");
     const { game: quiz } = await admin.post("/admin/games", {
       format: "quiz",
       name: unique("E2E の結果のクイズ"),
@@ -246,11 +265,12 @@ test.describe("参加者への公開", () => {
         { text: "沖縄", points: 0 },
       ],
     });
-    await admin.post(`/admin/games/${quiz.gameId}/open`);
-    const choiceId = quiz.choices.find((c: { text: string }) => c.text === "北海道").choiceId;
-    expect((await a.page.request.put(`/api/game/${quiz.gameId}/answer`, { data: { choiceId } })).ok()).toBe(true);
-    await admin.post(`/admin/games/${quiz.gameId}/confirm`);
-    const result = await award(a.user.userId, 30, "E2E の結果の大会");
+    const { game: resultGame } = await admin.post("/admin/games", {
+      format: "result",
+      name: unique("E2E の結果の大会"),
+      slots: [{ name: "優勝", points: 30, userIds: [a.user.userId] }],
+    });
+    const result = resultGame.name as string;
     // ドボン（外れを選んでドボン）・合言葉（正解していない）・抽選（参加していない）
     const { game: dobon } = await admin.post("/admin/games", {
       format: "dobon",
@@ -260,10 +280,6 @@ test.describe("参加者への公開", () => {
         { text: "外れ", points: 0 },
       ],
     });
-    await admin.post(`/admin/games/${dobon.gameId}/open`);
-    const choiceIds = dobon.choices.map((c: { choiceId: string }) => c.choiceId);
-    expect((await a.page.request.put(`/api/game/${dobon.gameId}/answer`, { data: { choiceIds } })).ok()).toBe(true);
-    await admin.post(`/admin/games/${dobon.gameId}/confirm`);
     const ranks = [{ from: 1, to: 1, points: 10 }];
     const { game: keyword } = await admin.post("/admin/games", {
       format: "keyword",
@@ -276,20 +292,38 @@ test.describe("参加者への公開", () => {
       name: unique("E2E の結果の抽選"),
       ranks,
     });
-    for (const g of [keyword, lottery]) {
-      await admin.post(`/admin/games/${g.gameId}/open`);
-      await admin.post(`/admin/games/${g.gameId}/confirm`);
-    }
+    // 全部を 1 つのラウンドに入れて開始し、クイズとドボンに答える
+    const { round } = await admin.post("/admin/rounds", {
+      name: unique("E2E の結果のラウンド"),
+      gameIds: [quiz.gameId, resultGame.gameId, dobon.gameId, keyword.gameId, lottery.gameId],
+    });
+    await admin.post(`/admin/rounds/${round.roundId}/open`);
+    const choiceId = quiz.choices.find((c: { text: string }) => c.text === "北海道").choiceId;
+    expect((await a.page.request.put(`/api/game/${quiz.gameId}/answer`, { data: { choiceId } })).ok()).toBe(true);
+    const choiceIds = dobon.choices.map((c: { choiceId: string }) => c.choiceId);
+    expect((await a.page.request.put(`/api/game/${dobon.gameId}/answer`, { data: { choiceIds } })).ok()).toBe(true);
     await updateSettings(admin, { gameResultsVisible: true });
 
+    // 開催中のラウンドは出ない
     await a.page.goto("/standings");
-    const card = (name: string) => a.page.locator(".game-result", { hasText: name });
-    // 終了した順（クイズが先）
-    await expect(card(result)).toBeVisible();
-    const names = await a.page.locator(".game-result h3").allTextContents();
-    const at = (name: string) => names.findIndex((n) => n.startsWith(name));
-    expect(at(quiz.name)).toBeGreaterThanOrEqual(0);
-    expect(at(quiz.name)).toBeLessThan(at(result));
+    const roundBlock = a.page.locator(".round-result", { hasText: round.name });
+    await expect(a.page.getByRole("heading", { name: "イベント情報" })).toBeVisible();
+    await expect(
+      a.page.locator("ol.round-results").or(a.page.getByText("まだ終了したラウンドはありません。")),
+    ).toBeVisible();
+    await expect(roundBlock).toHaveCount(0);
+
+    await admin.post(`/admin/rounds/${round.roundId}/confirm`);
+    await a.page.reload();
+    const card = (name: string) => roundBlock.locator(".game-result", { hasText: name });
+    // ラウンドの名前の下に、ラウンドに入れた順に並ぶ
+    await expect(roundBlock.locator(".round-result-name")).toHaveText(round.name);
+    const names = await roundBlock.locator(".game-result h4").allTextContents();
+    expect(
+      names.map((n) => [quiz.name, result, dobon.name, keyword.name, lottery.name].find((x) => n.startsWith(x))),
+    ).toEqual([quiz.name, result, dobon.name, keyword.name, lottery.name]);
+    // ラウンドに入っていないゲームは出ない
+    await expect(a.page.locator(".game-result", { hasText: single })).toHaveCount(0);
 
     await expect(card(quiz.name).locator(".game-result-rows")).toHaveText(/^正解北海道あなた北海道\s*◯ 正解$/);
     await expect(card(result).locator(".game-result-rows")).toHaveText("あなた優勝");
@@ -312,11 +346,11 @@ test.describe("参加者への公開", () => {
     const { endedAt } = await admin.get("/admin/event");
     test.skip(!!endedAt, "イベントが既に終了している環境では、終了の記録を消さないよう流さない");
     const a = await participant(browser, admin, unique("終了後 結果"));
-    const before = await award(a.user.userId, 10, "E2E の終了前");
+    const before = await awardInRound(a.user.userId, 10, "E2E の終了前");
     await updateSettings(admin, { gameResultsVisible: true });
     await admin.post("/admin/event/end");
     try {
-      const after = await award(a.user.userId, 10, "E2E の終了後");
+      const after = await awardInRound(a.user.userId, 10, "E2E の終了後");
       await a.page.goto("/standings");
       const card = (name: string) => a.page.locator(".game-result", { hasText: name });
       await expect(card(after)).toContainText("イベントの終了の後に終了したので、ポイントには数えていません。");
@@ -877,6 +911,54 @@ test.describe("景品", () => {
     await a.page.reload();
     await expect(items.filter({ hasText: renamed })).toBeVisible();
     await expect(items.filter({ hasText: secondName })).toHaveCount(0);
+  });
+
+  test("P2 景品の一覧の上に、景品の種類の数・数量の合計・割り当て済みの合計・残りが出て、登録・編集・削除ですぐ変わる（#378）", async ({
+    browser,
+  }) => {
+    const name = unique("合計を見る景品");
+    await admin.post("/admin/prizes", { name, quantity: 3, positions: [1] });
+
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/prizes");
+    const line = adm.locator(".prize-totals");
+    // 環境にほかの景品があっても確かめられるよう、期待する合計は API の一覧から数える。develop の一覧（DynamoDB の GSI）は
+    // 保存・削除の直後に古い内容を返すことがあるので、一覧の読み直しごと待ち直す。景品が無ければ、合計の代わりに
+    // 「まだ景品がありません。」が出る
+    const expectTotals = () =>
+      expect(async () => {
+        const prizes = (await admin.get("/admin/prizes")).prizes as { quantity: number; positions: number[] }[];
+        if (prizes.length === 0) {
+          await expect(line).toHaveCount(0, { timeout: 1_000 });
+          await expect(adm.getByText("まだ景品がありません。")).toBeVisible({ timeout: 1_000 });
+          return;
+        }
+        const quantity = prizes.reduce((sum, p) => sum + p.quantity, 0);
+        const assigned = prizes.reduce((sum, p) => sum + p.positions.length, 0);
+        const left = quantity - assigned;
+        await expect(line).toHaveText(
+          `景品 ${prizes.length} 種類・数量 ${quantity} 個のうち ${assigned} 個を割り当て済み${left > 0 ? `（残り ${left}）` : "（残りなし）"}`,
+          { timeout: 1_000 },
+        );
+      }).toPass({ timeout: 15_000 });
+    await expectTotals();
+    await expect(line.locator(".prize-totals-left")).toBeVisible();
+
+    // 編集で割り当てを増やすと、合計がすぐ変わる
+    const card = adm.locator("article.prize-card").filter({ has: adm.getByRole("heading", { name, exact: true }) });
+    const dialog = adm.locator("dialog[open]");
+    await card.getByRole("button", { name: "編集" }).click();
+    await dialog.getByLabel(/^渡す順位/).fill("1-3");
+    await dialog.getByRole("button", { name: "保存" }).click();
+    await expect(dialog).toHaveCount(0, { timeout: 20_000 });
+    await expect(card).toContainText("数量 3・割り当て 3");
+    await expectTotals();
+
+    // 削除しても、すぐ変わる
+    await card.getByRole("button", { name: "削除" }).click();
+    await acceptConfirm(adm);
+    await expect(card).toHaveCount(0);
+    await expectTotals();
   });
 });
 

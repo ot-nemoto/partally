@@ -45,6 +45,7 @@ import {
   type PhotoRecordStatus,
   type PrizeRecord,
   type Repository,
+  type RoundChanges,
   type RoundRecord,
   type RoundStep,
   type ScheduleItemChanges,
@@ -76,6 +77,7 @@ export const keys = {
   uploadSlots: (userId: string, window: string) => ({ PK: `USER#${userId}`, SK: `UPLOADS#${window}` }),
   settings: { PK: "SETTINGS", SK: "GLOBAL" },
   eventEnd: { PK: "EVENT", SK: "END" },
+  scheduleLock: { PK: "SCHEDULE_LOCK", SK: "GLOBAL" },
   tokenLabelCounter: { PK: "COUNTER", SK: "TOKEN_LABEL" },
 };
 
@@ -818,9 +820,13 @@ export class DynamoRepository implements Repository {
     // 列の名前も、省いたら今のまま、"" なら消す
     const setColumnName = changes.columnName !== undefined && changes.columnName !== "";
     const columnName = setColumnName ? ", #columnName = :columnName" : "";
+    // 紐づけたラウンドも、省いたら今のまま、"" なら外す
+    const setRoundId = changes.roundId !== undefined && changes.roundId !== "";
+    const roundId = setRoundId ? ", roundId = :roundId" : "";
     const removes = [
       ...(changes.color === "" ? ["#color"] : []),
       ...(changes.columnName === "" ? ["#columnName"] : []),
+      ...(changes.roundId === "" ? ["roundId"] : []),
     ];
     const remove = removes.length > 0 ? ` REMOVE ${removes.join(", ")}` : "";
     try {
@@ -828,7 +834,7 @@ export class DynamoRepository implements Repository {
         new UpdateCommand({
           TableName: this.tableName,
           Key: keys.scheduleItem(itemId),
-          UpdateExpression: `SET #title = :title, #detail = :detail, startMinute = :start, durationMinutes = :duration, updatedAt = :updatedAt${column}${hidden}${color}${columnName}${remove}`,
+          UpdateExpression: `SET #title = :title, #detail = :detail, startMinute = :start, durationMinutes = :duration, updatedAt = :updatedAt${column}${hidden}${color}${columnName}${roundId}${remove}`,
           ConditionExpression: "attribute_exists(PK)",
           ExpressionAttributeNames: {
             "#title": "title",
@@ -848,6 +854,7 @@ export class DynamoRepository implements Repository {
             ...(changes.hidden === undefined ? {} : { ":hidden": changes.hidden }),
             ...(setColor ? { ":color": changes.color } : {}),
             ...(setColumnName ? { ":columnName": changes.columnName } : {}),
+            ...(setRoundId ? { ":roundId": changes.roundId } : {}),
           },
           ReturnValues: "ALL_NEW",
         }),
@@ -959,6 +966,8 @@ export class DynamoRepository implements Repository {
     else remove.push("imageId");
     if (changes.correctNumber !== undefined) set.push("correctNumber = :correctNumber");
     else remove.push("correctNumber");
+    if (changes.overIsOut) set.push("overIsOut = :overIsOut");
+    else remove.push("overIsOut");
     if (changes.keyword !== undefined) set.push("keyword = :keyword");
     else remove.push("keyword");
     if (changes.keywordAliases?.length) set.push("keywordAliases = :keywordAliases");
@@ -985,6 +994,7 @@ export class DynamoRepository implements Repository {
             ":minorityPoints": changes.minorityPoints,
             ...(changes.imageId ? { ":imageId": changes.imageId } : {}),
             ...(changes.correctNumber !== undefined ? { ":correctNumber": changes.correctNumber } : {}),
+            ...(changes.overIsOut ? { ":overIsOut": true } : {}),
             ...(changes.keyword !== undefined ? { ":keyword": changes.keyword } : {}),
             ...(changes.keywordAliases?.length ? { ":keywordAliases": changes.keywordAliases } : {}),
             ...(changes.keywordMaxAttempts !== undefined ? { ":keywordMaxAttempts": changes.keywordMaxAttempts } : {}),
@@ -1123,12 +1133,7 @@ export class DynamoRepository implements Repository {
       .sort((a, b) => a.position - b.position || a.createdAt.localeCompare(b.createdAt));
   }
 
-  async updateRound(
-    roundId: string,
-    changes: Partial<Pick<RoundRecord, "name" | "gameIds" | "position" | "mode">>,
-    updatedAt: string,
-    options: { anyStatus?: boolean } = {},
-  ) {
+  async updateRound(roundId: string, changes: RoundChanges, updatedAt: string, options: { anyStatus?: boolean } = {}) {
     // ゲームの出し入れと出し方の変更は、下書きのときだけ
     const draftOnly = (changes.gameIds !== undefined || changes.mode !== undefined) && !options.anyStatus;
     const set = ["updatedAt = :at"];
@@ -1150,12 +1155,18 @@ export class DynamoRepository implements Repository {
       set.push("#position = :position");
       values[":position"] = changes.position;
     }
+    // 制限時間は、null なら項目ごと消す
+    if (typeof changes.timeLimitMinutes === "number") {
+      set.push("timeLimitMinutes = :limit");
+      values[":limit"] = changes.timeLimitMinutes;
+    }
+    const remove = changes.timeLimitMinutes === null ? " REMOVE timeLimitMinutes" : "";
     try {
       const { Attributes } = await this.client.send(
         new UpdateCommand({
           TableName: this.tableName,
           Key: keys.round(roundId),
-          UpdateExpression: `SET ${set.join(", ")}`,
+          UpdateExpression: `SET ${set.join(", ")}${remove}`,
           // ゲームの出し入れは下書きのときだけ
           ConditionExpression: draftOnly ? "attribute_exists(PK) AND #status = :draft" : "attribute_exists(PK)",
           ExpressionAttributeNames: {
@@ -1260,29 +1271,31 @@ export class DynamoRepository implements Repository {
       ConditionExpression: "roundId = :roundId AND gameIds = :expect",
       ExpressionAttributeValues: {
         ":roundId": round.roundId,
-        ":expect": marker.kind === "put" ? [] : marker.expect,
+        ":expect": marker.kind === "put" || marker.kind === "keep" ? [] : marker.expect,
       } as Record<string, unknown>,
     };
     const markerItem =
-      marker.kind === "put"
-        ? {
-            Put: {
-              TableName: this.tableName,
-              Item: { ...keys.openGame, roundId: round.roundId, gameIds: marker.gameIds },
-              ConditionExpression: "attribute_not_exists(PK)",
-            },
-          }
-        : marker.kind === "set"
+      marker.kind === "keep"
+        ? undefined
+        : marker.kind === "put"
           ? {
-              Update: {
+              Put: {
                 TableName: this.tableName,
-                Key: keys.openGame,
-                UpdateExpression: "SET gameIds = :gameIds",
-                ConditionExpression: expectMarker.ConditionExpression,
-                ExpressionAttributeValues: { ...expectMarker.ExpressionAttributeValues, ":gameIds": marker.gameIds },
+                Item: { ...keys.openGame, roundId: round.roundId, gameIds: marker.gameIds },
+                ConditionExpression: "attribute_not_exists(PK)",
               },
             }
-          : { Delete: { TableName: this.tableName, Key: keys.openGame, ...expectMarker } };
+          : marker.kind === "set"
+            ? {
+                Update: {
+                  TableName: this.tableName,
+                  Key: keys.openGame,
+                  UpdateExpression: "SET gameIds = :gameIds",
+                  ConditionExpression: expectMarker.ConditionExpression,
+                  ExpressionAttributeValues: { ...expectMarker.ExpressionAttributeValues, ":gameIds": marker.gameIds },
+                },
+              }
+            : { Delete: { TableName: this.tableName, Key: keys.openGame, ...expectMarker } };
     // ラウンドは、状態を変えないときも、中身と状態が読んだときのままであることを条件に更新の時刻を変える
     const roundUpdate = step.round
       ? this.statusUpdate(keys.round(round.roundId), step.round.from, step.round.to, at)
@@ -1300,7 +1313,7 @@ export class DynamoRepository implements Repository {
       await this.transactWithRetry(
         new TransactWriteCommand({
           TransactItems: [
-            markerItem,
+            ...(markerItem ? [markerItem] : []),
             { Update: roundUpdate },
             ...step.games.map((g) => ({
               Update: this.statusUpdate(keys.game(g.gameId), g.from, g.to, at, g.drawOrder),
@@ -1416,6 +1429,19 @@ export class DynamoRepository implements Repository {
 
   async putSettings(settings: Settings) {
     await this.client.send(new PutCommand({ TableName: this.tableName, Item: { ...keys.settings, ...settings } }));
+  }
+
+  async getScheduleLocked(): Promise<boolean> {
+    const { Item } = await this.client.send(
+      new GetCommand({ TableName: this.tableName, Key: keys.scheduleLock, ConsistentRead: true }),
+    );
+    return Item?.locked === true;
+  }
+
+  async setScheduleLocked(locked: boolean, at: string) {
+    await this.client.send(
+      new PutCommand({ TableName: this.tableName, Item: { ...keys.scheduleLock, locked, updatedAt: at } }),
+    );
   }
 
   async getEventEnd(): Promise<EventEndRecord | undefined> {
@@ -1594,6 +1620,7 @@ function toRoundRecord(item: Record<string, unknown>): RoundRecord {
     openedAt: item.openedAt as string | undefined,
     confirmedAt: item.confirmedAt as string | undefined,
     ...(item.mode === "sequential" ? { mode: "sequential" as const } : {}),
+    ...(typeof item.timeLimitMinutes === "number" ? { timeLimitMinutes: item.timeLimitMinutes } : {}),
   };
 }
 
@@ -1619,6 +1646,7 @@ function toGameRecord(item: Record<string, unknown>): GameRecord {
       points: Number(r.points ?? 0),
     })),
     correctNumber: item.correctNumber === undefined ? undefined : Number(item.correctNumber),
+    overIsOut: item.overIsOut === true ? true : undefined,
     voterPoints: Number(item.voterPoints ?? 0),
     majorityPoints: Number(item.majorityPoints ?? 0),
     minorityPoints: Number(item.minorityPoints ?? 0),
@@ -1680,6 +1708,7 @@ function toScheduleItemRecord(item: Record<string, unknown>): ScheduleItemRecord
     ...(item.hidden === true ? { hidden: true } : {}),
     ...(isScheduleColor(item.color) ? { color: item.color } : {}),
     ...(typeof item.columnName === "string" && item.columnName ? { columnName: item.columnName } : {}),
+    ...(typeof item.roundId === "string" && item.roundId ? { roundId: item.roundId } : {}),
     createdAt: item.createdAt as string,
     updatedAt: item.updatedAt as string,
   };

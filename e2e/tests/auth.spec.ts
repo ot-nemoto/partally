@@ -8,6 +8,7 @@ import {
   issueToken,
   PHONE,
   participant,
+  stopOpenGamesAndRounds,
   unique,
   updateSettings,
   useDefaultSettings,
@@ -29,13 +30,11 @@ test.afterAll(async () => {
   await admin?.dispose();
 });
 
-/** テストのたびに、開いたブラウザを閉じ、開催中のゲームを止める（ほかのテストが開始できるように） */
+/** テストのたびに、開いたブラウザを閉じ、開催中のゲーム・ラウンドを止める（ほかのテストが開始できるように） */
 test.afterEach(async ({ browser }) => {
   for (const context of browser.contexts()) await context.close();
   if (!admin) return;
-  for (const g of (await admin.get("/admin/games")).games) {
-    if (g.status === "open" && !g.roundId) await admin.post(`/admin/games/${g.gameId}/stop`);
-  }
+  await stopOpenGamesAndRounds(admin);
 });
 
 /** ログインしていない、別の端末（スマホの大きさ） */
