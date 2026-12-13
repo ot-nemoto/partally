@@ -810,6 +810,13 @@ export class DynamoRepository implements Repository {
     return (await this.queryGsi1("SCHEDULE")).map(toScheduleItemRecord);
   }
 
+  async getScheduleItem(itemId: string) {
+    const { Item } = await this.client.send(
+      new GetCommand({ TableName: this.tableName, Key: keys.scheduleItem(itemId), ConsistentRead: true }),
+    );
+    return Item ? toScheduleItemRecord(Item) : undefined;
+  }
+
   async updateScheduleItem(itemId: string, changes: ScheduleItemChanges, updatedAt: string) {
     // 列・見せるかは、省いたら今のまま
     const column = changes.column === undefined ? "" : ", #column = :column";

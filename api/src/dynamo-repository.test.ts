@@ -776,6 +776,17 @@ describe("DynamoRepository", () => {
       expect(kept!.UpdateExpression).not.toContain("roundId");
     });
 
+    it("項目を 1 件読むときは、強い整合性で読む（作った直後の項目も読める。#388）", async () => {
+      ddb
+        .on(GetCommand)
+        .resolvesOnce({ Item: { itemId: "S1", title: "x", roundId: "R1" } })
+        .resolvesOnce({});
+      expect((await repo.getScheduleItem("S1"))?.roundId).toBe("R1");
+      expect(await repo.getScheduleItem("S2")).toBeUndefined();
+      const [first] = ddb.commandCalls(GetCommand).map((c) => c.args[0].input);
+      expect(first).toMatchObject({ Key: { PK: "SCHEDULE#S1", SK: "META" }, ConsistentRead: true });
+    });
+
     it('列の名前は、送れば保存し、"" なら消し、省けば変えない（項目の更新と、列のまとめての変更）', async () => {
       ddb.on(UpdateCommand).resolves({ Attributes: { itemId: "S1", title: "x", columnName: "メイン" } });
       const base = { title: "x", detail: "", startMinute: 0, durationMinutes: 5 };
