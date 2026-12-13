@@ -100,6 +100,18 @@ async function pxPerMinute(page: Page): Promise<number> {
     .evaluateAll((els) => (els[1]!.getBoundingClientRect().top - els[0]!.getBoundingClientRect().top) / 60);
 }
 
+/**
+ * ラウンドの列で、ほかのラウンドの項目と時間が重ならない開始時刻（from から 5 分刻みで探す）。ラウンドの項目は重ねられないので、
+ * 環境に残ったラウンドの項目があっても作れる時刻を選ぶ（#388）
+ */
+async function freeRoundStart(from: number, length: number): Promise<number> {
+  const roundItems = (await admin.get("/admin/schedule")).roundItems as Item[];
+  for (let m = from; m + length <= 24 * 60; m += 5) {
+    if (!roundItems.some((i) => i.startMinute < m + length && m < i.startMinute + i.durationMinutes)) return m;
+  }
+  throw new Error("ラウンドの列に空いた時間がありません");
+}
+
 /** 枠（grid）の左端の、項目の無い所（押すと枠そのものに当たる所）を探して押す */
 async function clickEmpty(page: Page, grid: Locator) {
   await grid.evaluate((el) => el.scrollIntoView({ block: "start" }));
@@ -456,6 +468,8 @@ test.describe("管理画面のタイムライン", () => {
     // 「長さ」「色」と同じボタンで選ぶ）
     const lane = adm.locator(".schedule-round-lane");
     await clickEmpty(adm, lane);
+    // 押した所のすぐ後ろに環境に残ったラウンドの項目があると重なるので、空いた時刻に直す
+    await dialog.getByLabel("開始", { exact: true }).fill(timeValue(await freeRoundStart(9 * 60, 30)));
     await expect(dialog.getByLabel("タイトル")).toHaveCount(0);
     const choices = dialog.getByRole("group", { name: "ラウンド" });
     await expect(dialog.getByRole("button", { name: "保存" })).toBeDisabled();
@@ -542,7 +556,9 @@ test.describe("管理画面のタイムライン", () => {
     const nextName = title("選び直すラウンド");
     const { round: next } = await admin.post("/admin/rounds", { name: nextName, gameIds: [] });
     // ラウンドの項目のタイトルはラウンドの名前（作るときの名前）
-    await createItem({ title: gone, startMinute: 10 * 60, roundId: round.roundId });
+    // 下へ 30 分動かすので、その分も空いた時刻に置く
+    const start = await freeRoundStart(10 * 60, 60);
+    await createItem({ title: gone, startMinute: start, roundId: round.roundId });
     await admin.del(`/admin/rounds/${round.roundId}`);
     const { page: adm } = await adminPage(browser);
     await adm.goto("/admin/schedule");
@@ -560,7 +576,7 @@ test.describe("管理画面のタイムライン", () => {
     await drag(adm, target, { dy: 30 * (await pxPerMinute(adm)), x: grid!.x + grid!.width / 2 });
     const roundItem = async () =>
       ((await admin.get("/admin/schedule")).roundItems as Item[]).find((i) => i.title === gone);
-    await expect.poll(async () => (await roundItem())?.startMinute).toBe(10 * 60 + 30);
+    await expect.poll(async () => (await roundItem())?.startMinute).toBe(start + 30);
     expect((await roundItem())?.roundId).toBe(round.roundId);
     expect(await getItem(gone)).toBeUndefined();
     await expect(lane.locator(".schedule-block", { hasText: gone })).toBeVisible();

@@ -468,6 +468,20 @@ describe("API", () => {
       expect((await admin("PUT", `/api/admin/schedule/${second.itemId}`, at(1160))).status).toBe(409);
       expect((await admin("PUT", `/api/admin/schedule/${first.itemId}`, at(1145, 25))).status).toBe(200);
 
+      // 作った直後で一覧にまだ出ないときも、ラウンドの列の項目として扱う（一覧ではなく 1 件を読んで決める）
+      const list = t.repo.listScheduleItems.bind(t.repo);
+      t.repo.listScheduleItems = async () => (await list()).filter((i) => i.itemId !== second.itemId);
+      const fresh = await admin("PUT", `/api/admin/schedule/${second.itemId}`, {
+        ...at(1180),
+        column: 2,
+        hidden: false,
+      });
+      expect(fresh.status).toBe(200);
+      expect(fresh.body.item).toMatchObject({ roundId: round.roundId, column: 0, hidden: true });
+      t.repo.listScheduleItems = list;
+      expect((await t.repo.getScheduleItem(second.itemId))?.hidden).toBe(true);
+      expect((await admin("PUT", "/api/admin/schedule/NOSUCHITEM", at(1300))).status).toBe(404);
+
       // ふつうの列の項目に付けると 400（付かない）
       const plain = (await admin("POST", "/api/admin/schedule", at(1200))).body.item;
       const linked = await admin("PUT", `/api/admin/schedule/${plain.itemId}`, { ...at(1200), roundId: round.roundId });

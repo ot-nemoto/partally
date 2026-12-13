@@ -711,7 +711,7 @@ export function AdminSchedule() {
       )}
       {operating && (
         <ScheduleRoundDialog
-          item={list.find((i) => i.itemId === operating.itemId) ?? operating}
+          item={all.find((i) => i.itemId === operating.itemId) ?? operating}
           round={rounds.find((r) => r.roundId === operating.roundId)}
           games={games}
           hasOpen={games.some((g) => g.status === "open") || rounds.some((r) => r.status === "open")}
