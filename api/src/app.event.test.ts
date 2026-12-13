@@ -103,7 +103,8 @@ describe("API", () => {
       // ゲームの結果では、終了の後に終了したゲームに印を付ける
       const { settings } = (await admin("GET", "/api/admin/settings")).body;
       await admin("PUT", "/api/admin/settings", { ...settings, gameResultsVisible: true });
-      const results = (await a.request("GET", "/api/game-results")).body.games;
+      await t.roundOf();
+      const results = await t.gameResults(a.request);
       expect(results.map((g: any) => [g.name, g.uncounted ?? false])).toEqual([
         ["大会30", false],
         ["大会50", true],

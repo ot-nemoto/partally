@@ -14,6 +14,7 @@ import {
   majorityResultText,
   nextQuestionRequestSchema,
   type RoundResponse,
+  type RoundResultDto,
   type RoundsResponse,
   roundOrderRequestSchema,
   roundProgress,
@@ -171,92 +172,114 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     });
   });
 
-  // 終了したゲームの結果（設定で見せるときだけ。見せないときは空にする）
+  // 終了したラウンドの結果（設定で見せるときだけ。見せないときは空にする）。ラウンドに入っていないゲームと、
+  // 開催中のラウンドの中のゲーム（1 問ずつ出すラウンドで終えた問題を含む）は返さない（#382）
   app.get("/game-results", requireUser, async (c) => {
     const settings = await repo.getSettings();
-    if (!settings.gameResultsVisible) return c.json({ games: [] } satisfies GameResultsResponse);
+    if (!settings.gameResultsVisible) return c.json({ rounds: [] } satisfies GameResultsResponse);
     const me = c.get("user").userId;
-    const [entries, end, users] = await Promise.all([gamesWithAnswers(), repo.getEventEnd(), repo.listUsers()]);
+    const [entries, end, users, allRounds] = await Promise.all([
+      gamesWithAnswers(),
+      repo.getEventEnd(),
+      repo.listUsers(),
+      repo.listRounds(),
+    ]);
+    const confirmedRounds = allRounds
+      .filter((r): r is RoundRecord & { confirmedAt: string } => r.status === "confirmed" && !!r.confirmedAt)
+      .sort((a, b) => a.confirmedAt.localeCompare(b.confirmedAt));
+    const shownGameIds = new Set(confirmedRounds.flatMap((r) => r.gameIds));
     const names = new Map(users.map((u) => [u.userId, formatDisplayName(u.epithet, u.name)]));
     const nameOf = (userId: string) => names.get(userId) ?? "?";
-    const games: GameResultDto[] = gameResults(entries, end?.endedAt).map(({ game, uncounted, answers, awards }) => {
-      const mine = answers.find((a) => a.userId === me);
-      const myAward = awards.find((a) => a.userId === me && a.slotName !== "投票");
-      // 結果: 結果入力は枠ごと（枠の順）、ほかは点数が入った順位ごと（点数の高い順）。投票した人の点数は除く
-      const groups = new Map<string, { label: string; names: string[]; points: number }>();
-      const shown =
-        game.format === "result"
-          ? awards
-          : // 選択肢から選ぶ形式は、誰がどれを選んだか（多数決は各側の人数も）を参加者に見せない
-            game.format === "quiz" || game.format === "dobon" || game.format === "majority"
-            ? []
-            : awards.filter((a) => a.points > 0 && a.slotName !== "投票");
-      // 多数決の結果（多数派・少数派の選択肢。すべて同じ票数なら引き分け）
-      const majority =
-        game.format === "majority"
-          ? tallyMajority(
-              game.choices,
-              answers.map((a) => a.choiceId),
-            )
-          : [];
-      for (const a of shown) {
-        const group = groups.get(a.slotName) ?? { label: a.slotName, names: [], points: a.points };
-        group.names.push(nameOf(a.userId));
-        groups.set(a.slotName, group);
-      }
-      const winners = [...groups.values()];
-      if (game.format !== "result") winners.sort((a, b) => b.points - a.points);
-      const top = Math.max(0, ...game.choices.map((ch) => ch.points));
-      const correctChoices = top > 0 ? game.choices.filter((ch) => ch.points === top) : [];
-      const correct =
-        game.format === "quiz"
-          ? correctChoices.map((ch) => ch.text).join("・") || undefined
-          : game.format === "dobon"
-            ? game.choices
-                .filter((ch) => ch.points > 0)
-                .map((ch) => ch.text)
-                .join("・") || undefined
-            : game.format === "majority"
-              ? majorityResultText(game.choices, majority)
-              : game.format === "number"
-                ? game.correctNumber?.toString()
-                : game.format === "keyword"
-                  ? game.keyword
-                  : undefined;
-      const myAnswer =
-        mine === undefined
-          ? undefined
-          : game.format === "quiz" || game.format === "majority"
-            ? game.choices.find((ch) => ch.choiceId === mine.choiceId)?.text
+    const shownEntries = entries.filter((e) => shownGameIds.has(e.game.gameId));
+    const games: GameResultDto[] = gameResults(shownEntries, end?.endedAt).map(
+      ({ game, uncounted, answers, awards }) => {
+        const mine = answers.find((a) => a.userId === me);
+        const myAward = awards.find((a) => a.userId === me && a.slotName !== "投票");
+        // 結果: 結果入力は枠ごと（枠の順）、ほかは点数が入った順位ごと（点数の高い順）。投票した人の点数は除く
+        const groups = new Map<string, { label: string; names: string[]; points: number }>();
+        const shown =
+          game.format === "result"
+            ? awards
+            : // 選択肢から選ぶ形式は、誰がどれを選んだか（多数決は各側の人数も）を参加者に見せない
+              game.format === "quiz" || game.format === "dobon" || game.format === "majority"
+              ? []
+              : awards.filter((a) => a.points > 0 && a.slotName !== "投票");
+        // 多数決の結果（多数派・少数派の選択肢。すべて同じ票数なら引き分け）
+        const majority =
+          game.format === "majority"
+            ? tallyMajority(
+                game.choices,
+                answers.map((a) => a.choiceId),
+              )
+            : [];
+        for (const a of shown) {
+          const group = groups.get(a.slotName) ?? { label: a.slotName, names: [], points: a.points };
+          group.names.push(nameOf(a.userId));
+          groups.set(a.slotName, group);
+        }
+        const winners = [...groups.values()];
+        if (game.format !== "result") winners.sort((a, b) => b.points - a.points);
+        const top = Math.max(0, ...game.choices.map((ch) => ch.points));
+        const correctChoices = top > 0 ? game.choices.filter((ch) => ch.points === top) : [];
+        const correct =
+          game.format === "quiz"
+            ? correctChoices.map((ch) => ch.text).join("・") || undefined
             : game.format === "dobon"
               ? game.choices
-                  .filter((ch) => mine.choiceIds?.includes(ch.choiceId))
+                  .filter((ch) => ch.points > 0)
                   .map((ch) => ch.text)
                   .join("・") || undefined
-              : game.format === "number"
-                ? mine.value?.toString()
-                : game.format === "vote"
-                  ? mine.targetUserId && nameOf(mine.targetUserId)
+              : game.format === "majority"
+                ? majorityResultText(game.choices, majority)
+                : game.format === "number"
+                  ? game.correctNumber?.toString()
                   : game.format === "keyword"
-                    ? mine.text
+                    ? game.keyword
                     : undefined;
-      return {
-        gameId: game.gameId,
-        name: game.name,
-        format: game.format,
-        confirmedAt: game.confirmedAt,
-        ...(uncounted ? { uncounted } : {}),
-        answered: mine !== undefined,
-        ...(correct !== undefined ? { correct } : {}),
-        ...(myAnswer !== undefined ? { myAnswer } : {}),
-        ...(game.format === "quiz" && mine && correctChoices.length > 0
-          ? { myCorrect: correctChoices.some((ch) => ch.choiceId === mine.choiceId) }
-          : {}),
-        ...(myAward && game.format !== "quiz" ? { myResult: myAward.slotName } : {}),
-        winners: winners.map(({ label, names }) => ({ label, names })),
-      };
-    });
-    return c.json({ games } satisfies GameResultsResponse);
+        const myAnswer =
+          mine === undefined
+            ? undefined
+            : game.format === "quiz" || game.format === "majority"
+              ? game.choices.find((ch) => ch.choiceId === mine.choiceId)?.text
+              : game.format === "dobon"
+                ? game.choices
+                    .filter((ch) => mine.choiceIds?.includes(ch.choiceId))
+                    .map((ch) => ch.text)
+                    .join("・") || undefined
+                : game.format === "number"
+                  ? mine.value?.toString()
+                  : game.format === "vote"
+                    ? mine.targetUserId && nameOf(mine.targetUserId)
+                    : game.format === "keyword"
+                      ? mine.text
+                      : undefined;
+        return {
+          gameId: game.gameId,
+          name: game.name,
+          format: game.format,
+          confirmedAt: game.confirmedAt,
+          ...(uncounted ? { uncounted } : {}),
+          answered: mine !== undefined,
+          ...(correct !== undefined ? { correct } : {}),
+          ...(myAnswer !== undefined ? { myAnswer } : {}),
+          ...(game.format === "quiz" && mine && correctChoices.length > 0
+            ? { myCorrect: correctChoices.some((ch) => ch.choiceId === mine.choiceId) }
+            : {}),
+          ...(myAward && game.format !== "quiz" ? { myResult: myAward.slotName } : {}),
+          winners: winners.map(({ label, names }) => ({ label, names })),
+        };
+      },
+    );
+    const byId = new Map(games.map((g) => [g.gameId, g]));
+    const rounds: RoundResultDto[] = confirmedRounds
+      .map((r) => ({
+        roundId: r.roundId,
+        name: r.name,
+        confirmedAt: r.confirmedAt,
+        games: r.gameIds.flatMap((id) => byId.get(id) ?? []),
+      }))
+      .filter((r) => r.games.length > 0);
+    return c.json({ rounds } satisfies GameResultsResponse);
   });
 
   // 投票で選べる人（自分と、紐づけを解除した人を除く）。ゲームの画面を開いたときに 1 回だけ読む

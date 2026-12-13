@@ -14,7 +14,7 @@ describe("API", () => {
         (await admin("GET", "/api/admin/users")).body.users.map((u: any) => [u.name, [u.points, u.gamePoints]]),
       );
 
-    it("ゲームの結果は、見せる設定のときだけ、終了したゲームを終了した順に返す（同じ枠の人はまとめる）", async () => {
+    it("ゲームの結果は、見せる設定のときだけ、終了したラウンドの中のゲームを返す（同じ枠の人はまとめる）", async () => {
       const admin = await t.adminClient();
       const a = await participant("田中");
       const b = await participant("鈴木");
@@ -26,8 +26,9 @@ describe("API", () => {
           await admin("POST", `/api/admin/games/${game.gameId}/open`);
           await admin("POST", `/api/admin/games/${game.gameId}/confirm`);
         }
+        return game.gameId as string;
       };
-      await make(
+      const janken = await make(
         "じゃんけん",
         [
           { name: "準優勝", points: 20, userIds: [b.userId] },
@@ -36,14 +37,16 @@ describe("API", () => {
         ],
         true,
       );
-      await make("ビンゴ", [{ name: "1 番乗り", points: 5, userIds: [b.userId] }], false);
+      const bingo = await make("ビンゴ", [{ name: "1 番乗り", points: 5, userIds: [b.userId] }], false);
+      await t.roundOf([janken, bingo]);
 
       // 見せない設定（既定）では空
-      expect((await a.request("GET", "/api/game-results")).body).toEqual({ games: [] });
+      expect((await a.request("GET", "/api/game-results")).body).toEqual({ rounds: [] });
 
       const { settings } = (await admin("GET", "/api/admin/settings")).body;
       expect((await admin("PUT", "/api/admin/settings", { ...settings, gameResultsVisible: true })).status).toBe(200);
-      const { games } = (await a.request("GET", "/api/game-results")).body;
+      const games = await t.gameResults(a.request);
+      // 終了していないゲーム（ビンゴ）は、ラウンドに入っていても出ない
       expect(games).toHaveLength(1);
       expect(games[0]).toMatchObject({ name: "じゃんけん", format: "result" });
       expect(games[0]).not.toHaveProperty("uncounted");
@@ -70,8 +73,9 @@ describe("API", () => {
         await admin("POST", `/api/admin/games/${game.gameId}/open`);
         for (const [who, ans] of answer(game)) await who.request("PUT", `/api/game/${game.gameId}/answer`, ans);
         expect((await admin("POST", `/api/admin/games/${game.gameId}/confirm`)).status).toBe(200);
+        return game.gameId as string;
       };
-      await run(
+      const q = await run(
         {
           format: "quiz",
           name: "Q",
@@ -85,18 +89,22 @@ describe("API", () => {
           [b, { choiceId: g.choices[0].choiceId }],
         ],
       );
-      await run({ format: "number", name: "N", correctNumber: 40, ranks: [{ from: 1, to: 1, points: 10 }] }, () => [
-        [a, { value: 45 }],
-        [b, { value: 30 }],
-      ]);
-      const [quiz, number] = (await a.request("GET", "/api/game-results")).body.games;
+      const n = await run(
+        { format: "number", name: "N", correctNumber: 40, ranks: [{ from: 1, to: 1, points: 10 }] },
+        () => [
+          [a, { value: 45 }],
+          [b, { value: 30 }],
+        ],
+      );
+      await t.roundOf([q, n]);
+      const [quiz, number] = await t.gameResults(a.request);
       expect(quiz).toEqual(
         expect.objectContaining({ correct: "北海道", myAnswer: "沖縄", myCorrect: false, answered: true, winners: [] }),
       );
       expect(quiz).not.toHaveProperty("myResult");
       expect(number).toMatchObject({ correct: "40", myAnswer: "45", myResult: "1 位（予想 45）", answered: true });
       expect(number.winners.map((w: any) => w.label)).toEqual(["1 位（予想 45）"]);
-      expect((await b.request("GET", "/api/game-results")).body.games[0]).toMatchObject({ myCorrect: true });
+      expect((await t.gameResults(b.request))[0]).toMatchObject({ myCorrect: true });
     });
 
     it("作った・直したゲームは下書きのままではポイントに入らず、確定すると入り、取り消すと消える", async () => {

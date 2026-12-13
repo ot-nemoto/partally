@@ -104,7 +104,8 @@ describe("API", () => {
       // 参加者のゲームの結果（見せる設定にする）
       const { settings } = (await admin("GET", "/api/admin/settings")).body;
       await admin("PUT", "/api/admin/settings", { ...settings, gameResultsVisible: true });
-      const results = (await a.request("GET", "/api/game-results")).body.games;
+      await t.roundOf();
+      const results = await t.gameResults(a.request);
       expect(results[0]).toMatchObject({
         gameId: game.gameId,
         format: "majority",
@@ -115,7 +116,7 @@ describe("API", () => {
         winners: [],
       });
       expect(results[0].myCorrect).toBeUndefined();
-      const cResults = (await c.request("GET", "/api/game-results")).body.games;
+      const cResults = await t.gameResults(c.request);
       expect(cResults[0]).toMatchObject({ myAnswer: "猫派" });
       expect(cResults[0].myResult).toBeUndefined();
 
@@ -154,7 +155,8 @@ describe("API", () => {
 
       const { settings } = (await admin("GET", "/api/admin/settings")).body;
       await admin("PUT", "/api/admin/settings", { ...settings, gameResultsVisible: true });
-      const results = (await (voters[0] as (typeof voters)[number]).request("GET", "/api/game-results")).body.games;
+      await t.roundOf();
+      const results = await t.gameResults((voters[0] as (typeof voters)[number]).request);
       expect(results[0].correct).toBe("多数派: 犬派・猫派 / 少数派: 鳥派");
     });
 
@@ -173,7 +175,8 @@ describe("API", () => {
 
       const { settings } = (await admin("GET", "/api/admin/settings")).body;
       await admin("PUT", "/api/admin/settings", { ...settings, gameResultsVisible: true });
-      const results = (await a.request("GET", "/api/game-results")).body.games;
+      await t.roundOf();
+      const results = await t.gameResults(a.request);
       expect(results[0]).toMatchObject({ correct: "引き分け", myAnswer: "犬派" });
     });
   });

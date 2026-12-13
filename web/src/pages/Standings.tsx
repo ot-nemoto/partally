@@ -5,6 +5,7 @@ import {
   gameFormatLabel,
   type ParticipantRankingResponse,
   prizesForDisplay,
+  type RoundResultDto,
   TIE_BREAK_LABEL,
   TIE_BREAK_LABEL_EN,
 } from "@partally/shared";
@@ -15,7 +16,7 @@ import { PrizeImage } from "../components/PrizeChips";
 import { RankingBars } from "../components/RankingBars";
 import { MAX_LINES, RankingChart } from "../components/RankingChart";
 import { usePrizes } from "../hooks/usePrizes";
-import { useLang, useT } from "../i18n";
+import { type Lang, useLang, useT } from "../i18n";
 import { ScheduleView } from "./ScheduleView";
 
 type View = "schedule" | "ranking" | "trend" | "prizes" | "games";
@@ -80,16 +81,19 @@ export function Standings() {
   );
 }
 
-/** 終了したゲームごとに、正解・自分の答えと結果・入った人を見せる（終了した順。点数は見せない） */
+/**
+ * 終了したラウンドごとに、中のゲームの正解・自分の答えと結果・入った人を見せる（ラウンドは終了した順、中のゲームは
+ * 出した順。点数は見せない）。ラウンドに入っていないゲームと、開催中のラウンドは出さない（#382）
+ */
 function GameResultsView() {
   const t = useT();
   const lang = useLang();
-  const [games, setGames] = useState<GameResultDto[]>();
+  const [rounds, setRounds] = useState<RoundResultDto[]>();
   const [error, setError] = useState<string>();
   const load = useCallback(() => {
     api<GameResultsResponse>("GET", "/game-results")
       .then((res) => {
-        setGames(res.games);
+        setRounds(res.rounds);
         setError(undefined);
       })
       .catch((e) => setError(errorMessage(e)));
@@ -115,60 +119,75 @@ function GameResultsView() {
   };
 
   if (error) return <p className="error">{error}</p>;
-  if (!games) return <p className="muted">{t("読み込み中…", "Loading…")}</p>;
-  if (games.length === 0)
-    return <p className="muted">{t("まだ終了したゲームはありません。", "No games have ended yet.")}</p>;
+  if (!rounds) return <p className="muted">{t("読み込み中…", "Loading…")}</p>;
+  if (rounds.length === 0)
+    return <p className="muted">{t("まだ終了したラウンドはありません。", "No rounds have ended yet.")}</p>;
   return (
-    <ol className="game-results">
-      {games.map((g) => (
-        <li key={g.gameId} className="card game-result">
-          <h3>
-            {g.name}
-            <span className="game-format small">{gameFormatLabel(g.format, lang)}</span>
-          </h3>
-          {g.uncounted && (
-            <p className="muted small">
-              {t(
-                "イベントの終了の後に終了したので、ポイントには数えていません。",
-                "Ended after the event ended, so it doesn’t count toward points.",
-              )}
-            </p>
-          )}
-          <dl className="game-result-rows">
-            {g.correct !== undefined && (
-              <>
-                <dt>
-                  {g.format === "dobon"
-                    ? t("当たり", "Hits")
-                    : g.format === "majority"
-                      ? t("結果", "Result")
-                      : t("正解", "Answer")}
-                </dt>
-                <dd>
-                  <strong>{g.correct}</strong>
-                </dd>
-              </>
-            )}
-            {mineOf(g) && (
-              <>
-                <dt>{t("あなた", "You")}</dt>
-                <dd>{mineOf(g)}</dd>
-              </>
-            )}
-          </dl>
-          {g.winners.length > 0 && (
-            <ul className="game-result-awards">
-              {g.winners.map((w) => (
-                <li key={w.label}>
-                  <strong>{w.label}</strong>
-                  <p className="small">{w.names.join(t("、", ", "))}</p>
-                </li>
-              ))}
-            </ul>
-          )}
+    <ol className="round-results">
+      {rounds.map((r) => (
+        <li key={r.roundId} className="round-result">
+          <h3 className="round-result-name">{r.name}</h3>
+          <ol className="game-results">
+            {r.games.map((g) => (
+              <GameResultCard key={g.gameId} game={g} mine={mineOf(g)} lang={lang} />
+            ))}
+          </ol>
         </li>
       ))}
     </ol>
+  );
+}
+
+/** ラウンドの中の 1 つのゲームの結果 */
+function GameResultCard({ game: g, mine, lang }: { game: GameResultDto; mine?: string; lang: Lang }) {
+  const t = useT();
+  return (
+    <li className="card game-result">
+      <h4>
+        {g.name}
+        <span className="game-format small">{gameFormatLabel(g.format, lang)}</span>
+      </h4>
+      {g.uncounted && (
+        <p className="muted small">
+          {t(
+            "イベントの終了の後に終了したので、ポイントには数えていません。",
+            "Ended after the event ended, so it doesn’t count toward points.",
+          )}
+        </p>
+      )}
+      <dl className="game-result-rows">
+        {g.correct !== undefined && (
+          <>
+            <dt>
+              {g.format === "dobon"
+                ? t("当たり", "Hits")
+                : g.format === "majority"
+                  ? t("結果", "Result")
+                  : t("正解", "Answer")}
+            </dt>
+            <dd>
+              <strong>{g.correct}</strong>
+            </dd>
+          </>
+        )}
+        {mine && (
+          <>
+            <dt>{t("あなた", "You")}</dt>
+            <dd>{mine}</dd>
+          </>
+        )}
+      </dl>
+      {g.winners.length > 0 && (
+        <ul className="game-result-awards">
+          {g.winners.map((w) => (
+            <li key={w.label}>
+              <strong>{w.label}</strong>
+              <p className="small">{w.names.join(t("、", ", "))}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
   );
 }
 

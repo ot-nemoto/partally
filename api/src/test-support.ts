@@ -71,6 +71,44 @@ export function useApiTest() {
       const reg = await request("POST", "/api/auth/register", { token, name, pin: "1234" });
       return { request, userId: reg.body.user.userId as string };
     },
+    /**
+     * 参加者のゲームの結果（終了したラウンドの中のゲームを、ラウンドの順に並べたもの）。結果は終了したラウンドの分しか
+     * 返らないので、ゲームの出し方を確かめるテストは、先に roundOf で終了したゲームを終了したラウンドに入れておく（#382）
+     */
+    gameResults: async (request: Client) =>
+      // biome-ignore lint/suspicious/noExplicitAny: テストでは応答の形を気にせず読む
+      ((await request("GET", "/api/game-results")).body.rounds as { games: any[] }[]).flatMap((r) => r.games),
+    /**
+     * 終了したゲームを、終了したラウンドに入れる（1 問ずつ開始・終了したゲームの結果を見るため。リポジトリに直接作る）。
+     * gameIds を省くと、終了したゲームのうちラウンドに入っていないものを、終了した順に入れる。
+     * ラウンドの終了の時刻は、中のゲームのいちばん遅い終了の時刻にする
+     */
+    roundOf: async (ids?: string[], name = "ラウンド") => {
+      const inRound = new Set((await t.repo.listRounds()).flatMap((r) => r.gameIds));
+      const gameIds =
+        ids ??
+        (await t.repo.listGames())
+          .filter((g) => g.status === "confirmed" && !inRound.has(g.gameId))
+          .sort((a, b) => (a.confirmedAt ?? "").localeCompare(b.confirmedAt ?? ""))
+          .map((g) => g.gameId);
+      const games = await Promise.all(gameIds.map((id) => t.repo.getGame(id)));
+      const confirmedAt = games
+        .map((g) => g?.confirmedAt ?? "")
+        .sort()
+        .at(-1);
+      const at = confirmedAt || "2026-01-01T00:00:00.000Z";
+      await t.repo.createRound({
+        roundId: `R${++roundSeq}`,
+        name,
+        gameIds,
+        status: "confirmed",
+        position: roundSeq,
+        createdAt: at,
+        updatedAt: at,
+        openedAt: at,
+        confirmedAt: at,
+      });
+    },
     /** 管理者としてログインした簡易クライアント */
     adminClient: async () => {
       const request = createClient(t.app);
@@ -79,6 +117,7 @@ export function useApiTest() {
     },
   };
   let tokenSeq = 0;
+  let roundSeq = 0;
 
   beforeEach(() => {
     t.repo = new MemoryRepository();
