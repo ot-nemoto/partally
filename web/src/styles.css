@@ -2195,8 +2195,14 @@ table.game-number-answers td.game-voters {
   font-size: 1.1rem;
 }
 
+/* 全景品の合計（タイトルの行の「景品を登録」の左。#389） */
 .prize-totals {
-  margin: 0 0 12px;
+  font-size: 0.85rem;
+}
+
+/* 「（残り N）」は途中で折り返さない（狭い画面） */
+.prize-totals-rest {
+  white-space: nowrap;
 }
 
 /* 割り当てていない景品が残っているときは目立たせる */

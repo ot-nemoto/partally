@@ -913,7 +913,7 @@ test.describe("景品", () => {
     await expect(items.filter({ hasText: secondName })).toHaveCount(0);
   });
 
-  test("P2 景品の一覧の上に、景品の種類の数・数量の合計・割り当て済みの合計・残りが出て、登録・編集・削除ですぐ変わる（#378）", async ({
+  test("P2 タイトルの行の「景品を登録」の左に、景品の種類の数・数量の合計・割り当て済みの合計・残りが出て、登録・編集・削除ですぐ変わり、スクロールしても見える（#378・#389）", async ({
     browser,
   }) => {
     const name = unique("合計を見る景品");
@@ -921,7 +921,7 @@ test.describe("景品", () => {
 
     const { page: adm } = await adminPage(browser);
     await adm.goto("/admin/prizes");
-    const line = adm.locator(".prize-totals");
+    const line = adm.locator(".title-bar .title-actions .prize-totals");
     // 環境にほかの景品があっても確かめられるよう、期待する合計は API の一覧から数える。develop の一覧（DynamoDB の GSI）は
     // 保存・削除の直後に古い内容を返すことがあるので、一覧の読み直しごと待ち直す。景品が無ければ、合計の代わりに
     // 「まだ景品がありません。」が出る
@@ -943,6 +943,21 @@ test.describe("景品", () => {
       }).toPass({ timeout: 15_000 });
     await expectTotals();
     await expect(line.locator(".prize-totals-left")).toBeVisible();
+    // 「景品を登録」の左に出る
+    const add = adm.getByRole("button", { name: "景品を登録" });
+    expect((await line.boundingBox())!.x).toBeLessThan((await add.boundingBox())!.x);
+    // 画面を低くして一覧の下までスクロールしても、合計はタイトルの行と一緒に見えている
+    // （スクロールする前の合計の下の端より下までスクロールし、そこでも合計がタイトルの行の中に全部見えていること）
+    await adm.setViewportSize({ width: 1280, height: 420 });
+    const bottomBefore = await line.evaluate((el) => el.getBoundingClientRect().bottom + window.scrollY);
+    await adm.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await expect.poll(() => adm.evaluate(() => window.scrollY)).toBeGreaterThan(bottomBefore);
+    const bar = (await adm.locator(".title-bar").boundingBox())!;
+    const box = (await line.boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(bar.y);
+    expect(box.y + box.height).toBeLessThanOrEqual(bar.y + bar.height);
+    await expect(line).toBeInViewport({ ratio: 1 });
+    await adm.setViewportSize({ width: 1280, height: 720 });
 
     // 編集で割り当てを増やすと、合計がすぐ変わる
     const card = adm.locator("article.prize-card").filter({ has: adm.getByRole("heading", { name, exact: true }) });
