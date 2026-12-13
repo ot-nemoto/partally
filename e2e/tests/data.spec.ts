@@ -451,6 +451,13 @@ test("P2 スケジュールがロック中なら、スケジュールを取り�
   await expect(dialog.getByText(reasonText)).toBeVisible();
   await expect(dialog.getByRole("button", { name: "取り込む" })).toBeDisabled();
   expect(await created()).toEqual([]);
+
+  // ほかの画面でロックを外したら、閉じずに「ロックを確かめ直す」で取り込めるようになる
+  await admin.put("/admin/schedule/lock", { locked: false });
+  await dialog.getByRole("button", { name: "ロックを確かめ直す" }).click();
+  await expect(dialog.getByText(reasonText)).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "取り込む" })).toBeEnabled();
+  await dialog.getByRole("button", { name: "キャンセル" }).click();
 });
 
 test("P2 ゲームの置き換えは、開催中のゲームがあると何も取り込まずに理由が出る", async ({ browser }) => {

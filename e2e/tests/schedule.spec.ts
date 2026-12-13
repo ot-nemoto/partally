@@ -370,6 +370,18 @@ test.describe("管理画面のタイムライン", () => {
     // API からも変えられない
     await expect(admin.put(`/admin/schedule/${item.itemId}`, { ...item, startMinute: 8 * 60 })).rejects.toThrow(/409/);
 
+    // ロックしていない画面で、ほかの画面からロックされた後に日付を変えると、断られて保存された日付とロックの状態に戻る
+    await lock.click();
+    await expect(lock).not.toBeChecked();
+    const dateInput = adm.locator(".schedule-date input");
+    const savedDate = await dateInput.inputValue();
+    await admin.put("/admin/schedule/lock", { locked: true });
+    await dateInput.fill("2030-01-02");
+    await expect(adm.locator(".error")).toContainText("ロック中");
+    await expect(lock).toBeChecked();
+    await expect(dateInput).toHaveValue(savedDate);
+    await expect(dateInput).toBeDisabled();
+
     // オフに戻すと、ドラッグで動かせる
     await lock.click();
     await expect(lock).not.toBeChecked();

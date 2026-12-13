@@ -166,6 +166,9 @@ export function AdminSchedule() {
       const { settings } = await api<SettingsResponse>("GET", "/admin/settings");
       await api<SettingsResponse>("PUT", "/admin/settings", { ...settings, scheduleDate: next });
     } catch (e) {
+      // ほかの幹事がロックした後などで断られたら、保存されている日付とロックの状態に戻す（読み直すとエラーの表示が
+      // 消えるので、断られた理由はその後に出す）
+      await load();
       setError(errorMessage(e));
     }
   }

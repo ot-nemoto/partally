@@ -87,6 +87,9 @@ export function useDefaultSettings() {
   let original: Record<string, unknown> | undefined;
   test.beforeAll(async () => {
     api = await adminApi();
+    // スケジュールのロックも外す（検証用の環境で手でロックしたままだと、スケジュールの項目を作るテストと、
+    // 既定の設定（イベントの日付を含む）への保存が断られるため。#379）
+    await api.put("/admin/schedule/lock", { locked: false });
     original = (await api.get("/admin/settings")).settings;
     await api.put("/admin/settings", DEFAULT_SETTINGS);
   });
