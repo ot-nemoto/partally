@@ -91,6 +91,8 @@ export interface ScheduleItemRecord {
   color?: ScheduleColor;
   /** 置いた列の名前（列ごとに付け、同じ列の項目はそろえる）。無ければ名前なし */
   columnName?: string;
+  /** 紐づけたラウンド（#381）。ラウンドを消しても残る（画面では見つからないと出す） */
+  roundId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -103,6 +105,8 @@ export type ScheduleItemChanges = Pick<
   color?: ScheduleColor | "";
   /** 省いたら今のまま、"" なら消す */
   columnName?: string;
+  /** 省いたら今のまま、"" なら外す */
+  roundId?: string;
 };
 
 export interface ScheduleLayoutChange {

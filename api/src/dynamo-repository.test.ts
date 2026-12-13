@@ -759,6 +759,23 @@ describe("DynamoRepository", () => {
       expect(unknown).not.toHaveProperty("color");
     });
 
+    it('紐づけたラウンドは、送れば保存し、"" なら外し、省けば変えない。読むときは文字列のときだけ持つ（#381）', async () => {
+      ddb.on(UpdateCommand).resolves({ Attributes: { itemId: "S1", title: "x", roundId: "R1" } });
+      const base = { title: "x", detail: "", startMinute: 0, durationMinutes: 5 };
+      expect((await repo.updateScheduleItem("S1", { ...base, roundId: "R1" }, "t")).roundId).toBe("R1");
+      ddb.on(UpdateCommand).resolves({ Attributes: { itemId: "S1", title: "x", roundId: "" } });
+      expect(await repo.updateScheduleItem("S1", { ...base, roundId: "" }, "t")).not.toHaveProperty("roundId");
+      await repo.updateScheduleItem("S1", base, "t");
+      const [set, removed, kept] = ddb.commandCalls(UpdateCommand).map((c) => c.args[0].input);
+      expect(set).toMatchObject({
+        UpdateExpression: expect.stringMatching(/, roundId = :roundId$/),
+        ExpressionAttributeValues: { ":roundId": "R1" },
+      });
+      expect(removed!.UpdateExpression).toMatch(/ REMOVE roundId$/);
+      expect(removed!.ExpressionAttributeValues).not.toHaveProperty(":roundId");
+      expect(kept!.UpdateExpression).not.toContain("roundId");
+    });
+
     it('列の名前は、送れば保存し、"" なら消し、省けば変えない（項目の更新と、列のまとめての変更）', async () => {
       ddb.on(UpdateCommand).resolves({ Attributes: { itemId: "S1", title: "x", columnName: "メイン" } });
       const base = { title: "x", detail: "", startMinute: 0, durationMinutes: 5 };

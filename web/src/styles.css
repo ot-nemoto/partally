@@ -2609,6 +2609,32 @@ table.import-table td.nowrap {
   white-space: nowrap;
 }
 
+/* 紐づけたラウンドの名前と状態（#381。管理画面のブロックだけ） */
+.schedule-block-round {
+  overflow: hidden;
+  max-width: 100%;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.schedule-block-round-state {
+  font-weight: 400;
+}
+
+.schedule-block-round.missing {
+  color: var(--danger);
+}
+
+.schedule-block.tiny .schedule-block-round {
+  display: none;
+}
+
+.schedule-round-link {
+  margin-right: auto;
+}
+
 /* 項目の中の詳細。入る行数（-webkit-line-clamp）だけ出し、入りきらなければ「…」で切る */
 .schedule-block-detail {
   display: -webkit-box;
@@ -2681,6 +2707,11 @@ table.import-table td.nowrap {
 
 .schedule-dialog {
   max-width: 30rem;
+}
+
+/* 紐づけたラウンドの操作（#381）。ラウンドのカードと下のボタンが折り返さない幅にする */
+.schedule-round-dialog {
+  max-width: 34rem;
 }
 
 .schedule-time-fields {
@@ -3551,4 +3582,10 @@ table.import-table td.nowrap {
 }
 .privacy li + li {
   margin-top: 0.4em;
+}
+
+/* スケジュールの画面の、紐づけたラウンドの操作のダイアログの中のカード（#381。.round-card の後に置く） */
+.schedule-round-dialog .round-card {
+  margin: 0.5rem 0 1rem;
+  padding-left: 0.75rem;
 }

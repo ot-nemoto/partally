@@ -7,6 +7,7 @@ import {
   adminPage,
   deleteScheduleItems,
   participant,
+  stopOpenGamesAndRounds,
   todayAt,
   unique,
   updateSettings,
@@ -40,6 +41,8 @@ test.afterEach(async ({ browser }) => {
   // ロックのテストが途中で失敗しても、ロックを残さない（後のテストと、項目の片付けが断られないように。#379）
   if (admin) await admin.put("/admin/schedule/lock", { locked: false });
   if (admin) await deleteScheduleItems(admin, titles);
+  // スケジュールの画面から開始したラウンドを止める（後のテストがゲームを開始できるように。#381）
+  if (admin) await stopOpenGamesAndRounds(admin);
   titles = [];
 });
 
@@ -53,6 +56,7 @@ type Item = {
   hidden: boolean;
   color?: string;
   columnName?: string;
+  roundId?: string;
 };
 
 /** 消す項目として覚えた、実行ごとに変わるタイトル */
@@ -389,6 +393,143 @@ test.describe("管理画面のタイムライン", () => {
     await expect(adm.getByRole("button", { name: "項目を追加" })).toBeEnabled();
     await drag(adm, target, { dy: 60 * px });
     await expect.poll(async () => (await mustGetItem(name)).startMinute).toBe(8 * 60);
+  });
+
+  test("P1 項目にラウンドを紐づけると、ブロックにラウンドの状態が出て、ロック中でもブロックから開始・次の問題へ・中断・終了・終了の取り消しができる。参加者には出ない（#381）", async ({
+    browser,
+  }) => {
+    const quiz = async (name: string) =>
+      (
+        await admin.post("/admin/games", {
+          format: "quiz",
+          name: unique(name),
+          choices: [
+            { text: "北海道", points: 10 },
+            { text: "沖縄", points: 0 },
+          ],
+        })
+      ).game;
+    const [q1, q2] = [await quiz("紐づけ 1 問目"), await quiz("紐づけ 2 問目")];
+    const roundName = unique("紐づけるラウンド");
+    const { round } = await admin.post("/admin/rounds", {
+      name: roundName,
+      mode: "sequential",
+      gameIds: [q1.gameId, q2.gameId],
+    });
+    const name = title("E2E ラウンドの枠");
+    await createItem({ title: name, startMinute: 9 * 60 });
+    await updateSettings(admin, { scheduleVisible: true });
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/schedule");
+    const target = adminBlock(adm, name);
+
+    // 編集で、ラウンドを選んで紐づける
+    await target.click();
+    const dialog = adm.locator("dialog[open]");
+    await dialog.getByLabel("ラウンド（任意）").selectOption({ label: roundName });
+    await dialog.getByRole("button", { name: "保存" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(async () => (await mustGetItem(name)).roundId).toBe(round.roundId);
+    const status = target.locator(".schedule-block-round");
+    await expect(status).toContainText(`${roundName}（下書き）`);
+    await expect(target).toHaveAccessibleName(/（押すとラウンドの操作）$/);
+
+    // ロックしても、ブロックを押すとラウンドの操作が開く（項目の編集はできない）
+    const lock = adm.getByRole("switch", { name: "ロック" });
+    await lock.click();
+    await expect(lock).toBeChecked();
+    await target.click();
+    const ops = adm.locator("dialog.schedule-round-dialog[open]");
+    await expect(ops).toContainText(roundName);
+    await expect(ops.getByRole("button", { name: "項目を編集" })).toBeDisabled();
+
+    // 開始（確認の文言はラウンドの画面と同じ）
+    await ops.getByRole("button", { name: "開始" }).click();
+    await expect(adm.locator("dialog.confirm-dialog[open]")).toContainText(
+      `「${roundName}」を開始し、1 問目を参加者に出します。`,
+    );
+    await acceptConfirm(adm);
+    await expect(ops.locator("header")).toContainText("2 問中 1 問目を出しています");
+    await expect(status).toContainText("開催中・2 問中 1 問目を出しています");
+    const statusOf = async (gameId: string) =>
+      ((await admin.get("/admin/games")).games as { gameId: string; status: string }[]).find((g) => g.gameId === gameId)
+        ?.status;
+    expect(await statusOf(q1.gameId)).toBe("open");
+
+    // 次の問題へ → 問題の途中の中断 → 次の問題へ（同じ問題がもう一度出る）→ 終了
+    await ops.getByRole("button", { name: "次の問題へ" }).click();
+    await expect(adm.locator("dialog.confirm-dialog[open]")).toContainText(
+      `次の問題「${q2.name}」を参加者に出します。`,
+    );
+    await acceptConfirm(adm);
+    await expect(ops.locator("header")).toContainText("2 問中 2 問目を出しています");
+    await ops.getByRole("button", { name: "中断" }).click();
+    await expect(adm.locator("dialog.confirm-dialog[open]")).toContainText(
+      `「${q2.name}」を中断して下書きに戻します。`,
+    );
+    await acceptConfirm(adm);
+    await expect(ops.locator("header")).toContainText("2 問中 1 問を終了");
+    await ops.getByRole("button", { name: "次の問題へ" }).click();
+    await acceptConfirm(adm);
+    await ops.getByRole("button", { name: "終了" }).click();
+    await expect(adm.locator("dialog.confirm-dialog[open]")).toContainText(`ラウンド「${roundName}」を終了します`);
+    await acceptConfirm(adm);
+    await expect(ops.locator("header .status")).toHaveText("終了");
+    await expect(status).toContainText(`${roundName}（終了）`);
+    expect([await statusOf(q1.gameId), await statusOf(q2.gameId)]).toEqual(["confirmed", "confirmed"]);
+
+    // 終了の取り消し
+    await ops.getByRole("button", { name: "終了を取り消す" }).click();
+    await acceptConfirm(adm);
+    await expect(ops.locator("header .status")).toHaveText("下書き");
+    expect([await statusOf(q1.gameId), await statusOf(q2.gameId)]).toEqual(["draft", "draft"]);
+    await ops.getByRole("button", { name: "閉じる" }).click();
+    await expect(ops).toHaveCount(0);
+
+    // 参加者のスケジュールには、ラウンドの名前も操作も出ない
+    const a = await participant(browser, admin, "紐づけ 見る");
+    await a.page.goto("/standings");
+    const shown = block(a.page, name);
+    await expect(shown).toBeVisible();
+    await expect(shown).not.toContainText(roundName);
+    await expect(shown.locator(".schedule-block-round")).toHaveCount(0);
+  });
+
+  test("P2 紐づけたラウンドを消すと、ブロックに「ラウンドが見つかりません」と出て、操作はできないが、ドラッグで動かせ、編集で外せる（#381）", async ({
+    browser,
+  }) => {
+    const { round } = await admin.post("/admin/rounds", { name: unique("消すラウンド"), gameIds: [] });
+    const name = title("E2E 消えたラウンドの枠");
+    await createItem({ title: name, startMinute: 10 * 60, roundId: round.roundId });
+    await admin.del(`/admin/rounds/${round.roundId}`);
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/schedule");
+    const target = adminBlock(adm, name);
+    await expect(target.locator(".schedule-block-round")).toHaveText("ラウンドが見つかりません");
+    await target.click();
+    const ops = adm.locator("dialog.schedule-round-dialog[open]");
+    await expect(ops).toContainText("紐づけたラウンドが見つかりません");
+    await expect(ops.getByRole("button", { name: "開始" })).toHaveCount(0);
+    await ops.getByRole("button", { name: "閉じる" }).click();
+
+    // 紐づけたまま、ドラッグで動かせる（紐づけは送らず、今のまま残る）
+    await drag(adm, target, { dy: 30 * (await pxPerMinute(adm)) });
+    await expect.poll(async () => (await mustGetItem(name)).startMinute).toBe(10 * 60 + 30);
+    expect((await mustGetItem(name)).roundId).toBe(round.roundId);
+    await expect(adm.locator(".error")).toHaveCount(0);
+    // ドラッグは押したことにならず、操作の画面は開かない
+    await expect(ops).toHaveCount(0);
+
+    // 編集で「紐づけない」にすると外れ、押すと編集が開くようになる
+    await target.click();
+    await ops.getByRole("button", { name: "項目を編集" }).click();
+    const dialog = adm.locator("dialog[open]");
+    await expect(dialog.getByLabel("ラウンド（任意）")).toHaveValue(round.roundId);
+    await dialog.getByLabel("ラウンド（任意）").selectOption({ label: "紐づけない" });
+    await dialog.getByRole("button", { name: "保存" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(async () => (await mustGetItem(name)).roundId).toBeUndefined();
+    await expect(target.locator(".schedule-block-round")).toHaveCount(0);
   });
 
   test("P1 列を見せない設定にすると、その列の項目は参加者に出ない", async ({ browser }) => {

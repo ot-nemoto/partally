@@ -272,6 +272,8 @@ export const scheduleItemRequestSchema = z
      * 置いた列にほかの項目があれば、サーバがその列に合わせる（列ごとにそろえる）
      */
     columnName: scheduleColumnNameSchema.optional(),
+    /** 紐づけるラウンド（#381。幹事の画面だけで使う）。省くと、作るときは無し、直すときは今のまま。"" は外す */
+    roundId: z.union([z.literal(""), idSchema]).optional(),
   })
   .refine((v) => v.startMinute + v.durationMinutes <= DAY_MINUTES, {
     message: "終わりの時刻が 24:00 を越えています",

@@ -398,6 +398,68 @@ describe("API", () => {
       expect(columnsOf((await admin("GET", "/api/admin/schedule")).body.items)).toEqual({ A: 0, D: 1, F: 1 });
     });
 
+    it('項目にラウンドを紐づけられる。省くと今のまま、"" で外す。無いラウンドは 400。ラウンドを消しても残る。参加者には返さない（#381）', async () => {
+      const admin = await t.adminClient();
+      const round = (await admin("POST", "/api/admin/rounds", { name: "第 1 部", gameIds: [] })).body.round;
+      const base = { title: "クイズ", detail: "", startMinute: 1140, durationMinutes: 30 };
+      const created = await admin("POST", "/api/admin/schedule", { ...base, roundId: round.roundId });
+      expect(created.status).toBe(201);
+      expect(created.body.item.roundId).toBe(round.roundId);
+      const id = created.body.item.itemId;
+      // 省くと今のまま
+      expect(
+        (await admin("PUT", `/api/admin/schedule/${id}`, { ...base, title: "クイズ大会" })).body.item.roundId,
+      ).toBe(round.roundId);
+      expect((await admin("GET", "/api/admin/schedule")).body.items[0].roundId).toBe(round.roundId);
+      // 無いラウンド・形の違う ID は 400（今の紐づけは変わらない）
+      expect((await admin("PUT", `/api/admin/schedule/${id}`, { ...base, roundId: "NOSUCHROUND" })).status).toBe(400);
+      expect((await admin("PUT", `/api/admin/schedule/${id}`, { ...base, roundId: "a-b" })).status).toBe(400);
+      expect((await admin("POST", "/api/admin/schedule", { ...base, roundId: "NOSUCHROUND" })).status).toBe(400);
+      expect((await t.repo.listScheduleItems()).map((i) => i.roundId)).toEqual([round.roundId]);
+
+      // 参加者の一覧には入らない
+      const a = await t.register("紐づけ 見る");
+      await admin("PUT", "/api/admin/settings", { ...DEFAULT_SETTINGS, scheduleVisible: true });
+      const shown = (await a.request("GET", "/api/schedule")).body.items;
+      expect(shown).toHaveLength(1);
+      expect(shown[0]).not.toHaveProperty("roundId");
+
+      // ラウンドを消しても紐づけは残る（画面が見つからないと出す）。"" で外す
+      expect((await admin("DELETE", `/api/admin/rounds/${round.roundId}`)).status).toBe(200);
+      expect((await admin("GET", "/api/admin/schedule")).body.items[0].roundId).toBe(round.roundId);
+      const cleared = await admin("PUT", `/api/admin/schedule/${id}`, { ...base, roundId: "" });
+      expect(cleared.status).toBe(200);
+      expect(cleared.body.item).not.toHaveProperty("roundId");
+      expect((await t.repo.listScheduleItems())[0]).not.toHaveProperty("roundId");
+    });
+
+    it("ロック中も、紐づけたラウンドは操作できる（ロックで止めるのはスケジュールの変更だけ。#381）", async () => {
+      const admin = await t.adminClient();
+      const q = (
+        await admin("POST", "/api/admin/games", {
+          format: "quiz",
+          name: "ロック中 Q",
+          choices: [
+            { text: "A", points: 10 },
+            { text: "B", points: 0 },
+          ],
+        })
+      ).body.game;
+      const round = (await admin("POST", "/api/admin/rounds", { name: "ロック中", gameIds: [q.gameId] })).body.round;
+      await admin("POST", "/api/admin/schedule", {
+        title: "ロック中の枠",
+        detail: "",
+        startMinute: 1200,
+        durationMinutes: 30,
+        roundId: round.roundId,
+      });
+      await admin("PUT", "/api/admin/schedule/lock", { locked: true });
+      expect((await admin("POST", `/api/admin/rounds/${round.roundId}/open`)).status).toBe(200);
+      expect((await admin("POST", `/api/admin/rounds/${round.roundId}/confirm`)).status).toBe(200);
+      expect((await admin("POST", `/api/admin/rounds/${round.roundId}/unconfirm`)).status).toBe(200);
+      await admin("PUT", "/api/admin/schedule/lock", { locked: false });
+    });
+
     it("参加者には見せる設定のときだけ、日付と一緒に返す", async () => {
       const admin = await t.adminClient();
       await admin("POST", "/api/admin/schedule", { title: "開場", detail: "", startMinute: 1080, durationMinutes: 15 });
