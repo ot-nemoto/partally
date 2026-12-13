@@ -551,6 +551,8 @@ export interface Repository {
   createScheduleItem(item: ScheduleItemRecord): Promise<void>;
   /** 作成順（古い順）で返す */
   listScheduleItems(): Promise<ScheduleItemRecord[]>;
+  /** 項目を 1 件読む（一覧と違い、作った・直した直後の内容を返す。無ければ undefined） */
+  getScheduleItem(itemId: string): Promise<ScheduleItemRecord | undefined>;
   /** @throws NotFoundError */
   updateScheduleItem(itemId: string, changes: ScheduleItemChanges, updatedAt: string): Promise<ScheduleItemRecord>;
   /**

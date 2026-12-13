@@ -253,12 +253,12 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
     const problem = await checkRound(c, body.data.roundId);
     if (problem) return problem;
     const itemId = c.req.param("itemId");
-    const listed = await repo.listScheduleItems();
-    const current = listed.find((i) => i.itemId === itemId);
-    // ふつうの列の項目とラウンドの列の項目は、行き来させない（#388）。一覧に無い項目（作った直後など）はふつうの項目として扱い、
-    // 無ければ下の更新が 404 にする
-    if (current && isRoundItem(current)) {
-      const overlap = checkRoundOverlap(c, listed, body.data, itemId);
+    // ふつうの列の項目とラウンドの列の項目は、行き来させない（#388）。どちらかは、一覧（作った直後の項目がまだ出ないことがある）
+    // ではなく、1 件を読んで決める
+    const current = await repo.getScheduleItem(itemId);
+    if (!current) return fail(c, 404, "not_found");
+    if (isRoundItem(current)) {
+      const overlap = checkRoundOverlap(c, await repo.listScheduleItems(), body.data, itemId);
       if (overlap) return overlap;
       // ラウンドの列の項目は、列・見せるか・列の名前を持たない（送られても使わない）
       const { column: _column, hidden: _hidden, columnName: _name, ...changes } = body.data;

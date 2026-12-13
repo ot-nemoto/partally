@@ -332,6 +332,11 @@ export class MemoryRepository implements Repository {
     this.scheduleItems.set(item.itemId, clone(item));
   }
 
+  async getScheduleItem(itemId: string) {
+    const item = this.scheduleItems.get(itemId);
+    return item ? clone(item) : undefined;
+  }
+
   async listScheduleItems() {
     return [...this.scheduleItems.values()]
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.itemId.localeCompare(b.itemId))
