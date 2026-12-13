@@ -92,7 +92,8 @@ describe("API", () => {
       // 参加者のゲームの結果：当たり・自分の選んだもの・結果（見せる設定にする）
       const { settings } = (await admin("GET", "/api/admin/settings")).body;
       await admin("PUT", "/api/admin/settings", { ...settings, gameResultsVisible: true });
-      const results = (await a.request("GET", "/api/game-results")).body.games;
+      await t.roundOf();
+      const results = await t.gameResults(a.request);
       expect(results).toEqual([
         expect.objectContaining({
           gameId: game.gameId,
@@ -103,7 +104,7 @@ describe("API", () => {
           winners: [],
         }),
       ]);
-      const bResults = (await b.request("GET", "/api/game-results")).body.games;
+      const bResults = await t.gameResults(b.request);
       expect(bResults[0]).toMatchObject({ myAnswer: "選択肢1・選択肢3", myResult: "ドボン" });
 
       // 点数を直すと計算し直す（外れだった選択肢を当たりにすると、b はドボンでなくなる）

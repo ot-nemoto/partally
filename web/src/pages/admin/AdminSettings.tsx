@@ -302,8 +302,8 @@ export function AdminSettings() {
               <SwitchField
                 label={t("参加者にゲームの結果を見せる", "Show game results to participants")}
                 description={t(
-                  "終了したゲームごとに、正解と、自分の答えと結果、優勝などに入った人を見せます（点数は見せません）。イベントを終了した後の振り返りなどに使えます。",
-                  "For each ended game, shows the answer, each participant’s own answer and result, and who placed (no points). Useful for looking back after the event ends.",
+                  "終了したラウンドごとに、中のゲームの正解と、自分の答えと結果、優勝などに入った人を見せます（点数は見せません）。ラウンドに入っていないゲームと、開催中のラウンドは見せません。イベントを終了した後の振り返りなどに使えます。",
+                  "For each ended round, shows each game’s answer, each participant’s own answer and result, and who placed (no points). Games outside rounds and rounds still in progress aren’t shown. Useful for looking back after the event ends.",
                 )}
                 checked={settings.gameResultsVisible}
                 onChange={(v) => update("gameResultsVisible", v)}

@@ -3222,7 +3222,20 @@ table.import-table td.nowrap {
   font-size: 1rem;
 }
 
-/* 参加者のゲームの結果（イベント情報） */
+/* 参加者のゲームの結果（イベント情報）。終了したラウンドごとに、名前の下に中のゲームを並べる */
+.round-results {
+  display: grid;
+  gap: 1.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.round-result-name {
+  margin: 0 0 0.5rem;
+  font-size: 1.05rem;
+}
+
 .game-results {
   display: grid;
   gap: 0.75rem;
@@ -3231,12 +3244,13 @@ table.import-table td.nowrap {
   list-style: none;
 }
 
-.game-result h3 {
+.game-result h4 {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
   margin: 0 0 0.5rem;
+  font-size: 1rem;
 }
 
 .game-result-awards {

@@ -587,8 +587,17 @@ export interface GameResultDto {
   winners: { label: string; names: string[] }[];
 }
 
-export interface GameResultsResponse {
+/** 参加者に見せる、終了したラウンドの結果。中のゲームは、出した順（ラウンドに入れた順） */
+export interface RoundResultDto {
+  roundId: string;
+  name: string;
+  confirmedAt: string;
   games: GameResultDto[];
+}
+
+/** 参加者に見せるゲームの結果。終了したラウンドだけを、終了した順に返す（ラウンドに入っていないゲームは返さない） */
+export interface GameResultsResponse {
+  rounds: RoundResultDto[];
 }
 
 export interface GameAwardDto {

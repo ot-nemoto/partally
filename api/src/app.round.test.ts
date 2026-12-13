@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { type Client, useApiTest } from "./test-support.js";
 
 describe("API", () => {
@@ -345,6 +345,82 @@ describe("API", () => {
         expect(await statuses(admin)).toMatchObject({ U1: "open", 作りかけ: "draft" });
         await step(admin, id, "stop");
       });
+    });
+
+    it("参加者のゲームの結果は、終了したラウンドだけを終了した順に返し、中のゲームは出した順。ラウンドに入っていないゲームと開催中のラウンドは返さない（#382）", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        let now = Date.now();
+        const tick = () => {
+          now += 1000;
+          vi.setSystemTime(now);
+        };
+        const admin = await t.adminClient();
+        const a = await participant("結果 見る");
+        const { settings } = (await admin("GET", "/api/admin/settings")).body;
+        await admin("PUT", "/api/admin/settings", { ...settings, gameResultsVisible: true });
+        const results = async () =>
+          (await a.request("GET", "/api/game-results")).body.rounds.map((r: any) => [
+            r.name,
+            r.games.map((g: any) => g.name),
+          ]);
+
+        // ラウンドに入っていないゲームは、終了しても返さない
+        const single = await quiz(admin, "単独");
+        await admin("POST", `/api/admin/games/${single.gameId}/open`);
+        tick();
+        await admin("POST", `/api/admin/games/${single.gameId}/confirm`);
+        expect(await results()).toEqual([]);
+
+        // 1 問ずつ出すラウンドは、問題を終えても、ラウンドが終了するまで返さない
+        const [s1, s2] = [await quiz(admin, "S1"), await quiz(admin, "S2")];
+        const seq = (
+          await admin("POST", "/api/admin/rounds", {
+            name: "1 問ずつ",
+            mode: "sequential",
+            gameIds: [s1.gameId, s2.gameId],
+          })
+        ).body.round;
+        tick();
+        await admin("POST", `/api/admin/rounds/${seq.roundId}/open`);
+        tick();
+        await admin("POST", `/api/admin/rounds/${seq.roundId}/next`, { currentGameId: s1.gameId });
+        expect((await t.repo.getGame(s1.gameId))?.status).toBe("confirmed");
+        expect(await results()).toEqual([]);
+        // 最後の問題の終了でラウンドが終了すると、出した順に返す
+        tick();
+        expect((await admin("POST", `/api/admin/rounds/${seq.roundId}/confirm`)).status).toBe(200);
+        expect(await results()).toEqual([["1 問ずつ", ["S1", "S2"]]]);
+
+        // まとめて出すラウンドは、開催中は返さず、終了すると後に並ぶ。中のゲームはラウンドに入れた順
+        const [b1, b2] = [await quiz(admin, "B1"), await quiz(admin, "B2")];
+        const batch = (await admin("POST", "/api/admin/rounds", { name: "まとめて", gameIds: [b2.gameId, b1.gameId] }))
+          .body.round;
+        tick();
+        await admin("POST", `/api/admin/rounds/${batch.roundId}/open`);
+        expect(await results()).toEqual([["1 問ずつ", ["S1", "S2"]]]);
+        tick();
+        await admin("POST", `/api/admin/rounds/${batch.roundId}/confirm`);
+        expect(await results()).toEqual([
+          ["1 問ずつ", ["S1", "S2"]],
+          ["まとめて", ["B2", "B1"]],
+        ]);
+
+        // 終了を取り消すと、また返さない
+        tick();
+        await admin("POST", `/api/admin/rounds/${seq.roundId}/unconfirm`);
+        expect(await results()).toEqual([["まとめて", ["B2", "B1"]]]);
+
+        // 中のゲームを削除すると、そのゲームだけ消える
+        expect((await admin("DELETE", `/api/admin/games/${b1.gameId}`)).status).toBe(200);
+        expect(await results()).toEqual([["まとめて", ["B2"]]]);
+        // 終了したラウンドを削除すると、中のゲームは終了したまま残るが、結果は返さない
+        expect((await admin("DELETE", `/api/admin/rounds/${batch.roundId}`)).status).toBe(200);
+        expect((await t.repo.getGame(b2.gameId))?.status).toBe("confirmed");
+        expect(await results()).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });
