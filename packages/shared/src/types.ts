@@ -506,6 +506,8 @@ export interface CurrentGameResponse {
   games: CurrentGameDto[];
   /** 開催中のラウンド（1 問だけを開始しているときは無い） */
   round?: { roundId: string; name: string };
+  /** 開催中のラウンドに制限時間があれば、終了の時刻（#380。1 問ずつ出すラウンドにも付く） */
+  endsAt?: string;
 }
 
 /** ラウンド（複数のゲームをまとめて開始・終了する単位） */
@@ -517,6 +519,10 @@ export interface RoundDto {
   /** 入っているゲーム（参加者に出す順） */
   gameIds: string[];
   status: GameStatus;
+  /** 制限時間（開始からの分）。無ければ自動では終了しない（#380） */
+  timeLimitMinutes?: number;
+  /** 開始中で制限時間があれば、終了の時刻（開始の時刻＋制限時間） */
+  endsAt?: string;
   openedAt?: string;
   confirmedAt?: string;
   createdAt: string;

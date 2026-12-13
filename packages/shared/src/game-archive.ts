@@ -65,6 +65,8 @@ export interface GameArchiveRound {
   index: number;
   /** ラウンドの出し方（1 問ずつ出すときだけ入れる。無ければまとめて出す。前の版のファイルには無い） */
   mode?: RoundMode;
+  /** ラウンドの制限時間（分）。決めていたときだけ入れる（#380。前の版のファイルには無い） */
+  timeLimitMinutes?: number;
 }
 
 export interface ManifestGame extends Omit<GameArchiveItem, "image" | "choices"> {
@@ -208,7 +210,15 @@ function parseRound(raw: unknown): GameArchiveRound | undefined {
   if (!name.success || !isIndex(raw.position) || !isIndex(raw.index)) return undefined;
   // 知らない出し方は、まとめて出すとして読む
   const sequential = raw.mode === "sequential";
-  return { name: name.data, position: raw.position, index: raw.index, ...(sequential ? { mode: "sequential" } : {}) };
+  // 制限時間は、作成の決まりに合うときだけ読む（合わなければ無しとして読む）
+  const limit = roundRequestSchema.shape.timeLimitMinutes.safeParse(raw.timeLimitMinutes);
+  return {
+    name: name.data,
+    position: raw.position,
+    index: raw.index,
+    ...(sequential ? { mode: "sequential" } : {}),
+    ...(limit.success && limit.data ? { timeLimitMinutes: limit.data } : {}),
+  };
 }
 
 function fail(error: string): GameArchiveResult {

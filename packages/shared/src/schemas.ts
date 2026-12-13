@@ -605,6 +605,8 @@ export type GameAnswerRequest = z.infer<typeof gameAnswerRequestSchema>;
 export const ROUND_NAME_MAX_LENGTH = 50;
 /** 1 ラウンドに入れられるゲームの数 */
 export const ROUND_GAMES_MAX = 20;
+/** ラウンドの制限時間（分）の上限（#380） */
+export const ROUND_TIME_LIMIT_MAX = 180;
 
 /** ラウンドの出し方。all: 全問をまとめて出す。sequential: 1 問ずつ順に出す（#367） */
 export const ROUND_MODES = ["all", "sequential"] as const;
@@ -617,6 +619,17 @@ export type RoundMode = (typeof ROUND_MODES)[number];
 export const roundRequestSchema = z.object({
   name: normalized(ROUND_NAME_MAX_LENGTH),
   mode: z.enum(ROUND_MODES).optional(),
+  /**
+   * 制限時間（開始からの分）。時間になると自動で終了する（#380）。省くと作成では無し、更新では今のまま。null で無しにする。
+   * 開始中でも直せる（終了の時刻は開始の時刻から数え直す）
+   */
+  timeLimitMinutes: z
+    .number()
+    .int("制限時間は分（整数）で入れてください")
+    .min(1, "制限時間は 1 分以上にしてください")
+    .max(ROUND_TIME_LIMIT_MAX, `制限時間は ${ROUND_TIME_LIMIT_MAX} 分までです`)
+    .nullable()
+    .optional(),
   gameIds: z
     .array(idSchema)
     .max(ROUND_GAMES_MAX, `1 つのラウンドに入れられるゲームは ${ROUND_GAMES_MAX} 個までです`)
