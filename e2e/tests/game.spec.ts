@@ -1531,6 +1531,36 @@ test.describe("形式別", () => {
     expect(columns).toBe(2);
   });
 
+  test("P2 ゲーム・景品のダイアログで、画像のファイルを選ぶ画面をキャンセルしても、ダイアログは閉じない。Esc では閉じる（#394）", async ({
+    browser,
+  }) => {
+    const { page: adm } = await adminPage(browser);
+    // ファイルを選ぶ画面は自動では開けないので、ブラウザがキャンセルのときにファイルの入力欄へ送るのと同じ、泡立つ cancel を送る
+    const cancelPicker = (scope: ReturnType<typeof adm.locator>) =>
+      scope.locator('input[type="file"]').first().dispatchEvent("cancel", { bubbles: true });
+
+    await adm.goto("/admin/games");
+    await adm.getByRole("button", { name: "ゲームを作る" }).click();
+    const form = adm.locator("dialog.game-dialog[open]");
+    const name = unique("キャンセルしても残る");
+    await form.getByLabel("名前", { exact: true }).fill(name);
+    await cancelPicker(form.getByRole("group", { name: "問題の画像（任意）", exact: true }));
+    await expect(form).toBeVisible();
+    await expect(form.getByLabel("名前", { exact: true })).toHaveValue(name);
+    await form.getByLabel("名前", { exact: true }).press("Escape");
+    await expect(form).toHaveCount(0);
+
+    await adm.goto("/admin/prizes");
+    await adm.getByRole("button", { name: "景品を登録" }).click();
+    const prize = adm.locator("dialog[open]");
+    await prize.getByLabel("名前", { exact: true }).fill(name);
+    await cancelPicker(prize);
+    await expect(prize).toBeVisible();
+    await expect(prize.getByLabel("名前", { exact: true })).toHaveValue(name);
+    await prize.getByLabel("名前", { exact: true }).press("Escape");
+    await expect(prize).toHaveCount(0);
+  });
+
   test("P2 画像の欄には、欄を押して貼り付け（Ctrl+V）・「貼り付け」ボタン・ドラッグ＆ドロップでも画像を入れられ、ほかの欄には入らない", async ({
     browser,
   }) => {
