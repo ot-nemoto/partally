@@ -2466,7 +2466,15 @@ table.import-table td.nowrap {
 /* ---- スケジュール ---- */
 
 .admin-schedule {
+  /* ラウンドの列の幅（見出しと時間軸でそろえる。#388） */
+  --schedule-round-lane: 9rem;
   max-width: 44rem;
+}
+
+@media (max-width: 520px) {
+  .admin-schedule {
+    --schedule-round-lane: 6rem;
+  }
 }
 
 .schedule-date {
@@ -2979,11 +2987,42 @@ table.import-table td.nowrap {
   white-space: pre-wrap;
 }
 
+/* 列の見出しの行。左にラウンドの列（#388）、右にふつうの列（時間軸の列にそろえる） */
+.schedule-heads {
+  display: flex;
+  gap: 4px;
+  align-items: end;
+  margin: 0 0 0.25rem 3.5rem;
+}
+
 /* 列ごとに参加者に見せるかの切り替え（時間軸の列にそろえる） */
 .schedule-column-heads {
   display: grid;
+  flex: 1;
   gap: 4px;
-  margin: 0 0 0.25rem 3.5rem;
+  min-width: 0;
+}
+
+/* ラウンドの列（管理者用。#388）。ふつうの列の左に、決まった幅で置く。参加者には出さないので、見せない列と同じ斜線を引く */
+.schedule-round-head {
+  flex: none;
+  width: var(--schedule-round-lane);
+  padding: 0.1rem 0.25rem;
+  overflow: hidden;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.schedule-grid.schedule-round-lane {
+  flex: none;
+  width: var(--schedule-round-lane);
+  margin-right: 4px;
+  /* 30 分ごとの線（大きさは画面が決める）の下に、見せない列と同じ斜線を引く */
+  background-image:
+    linear-gradient(to bottom, var(--border) 1px, transparent 1px),
+    repeating-linear-gradient(-45deg, transparent 0 6px, color-mix(in srgb, var(--muted) 14%, transparent) 6px 8px);
 }
 
 .schedule-column-toggle {
