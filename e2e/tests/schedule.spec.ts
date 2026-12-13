@@ -37,6 +37,8 @@ test.afterAll(async () => {
 let titles: string[] = [];
 test.afterEach(async ({ browser }) => {
   for (const context of browser.contexts()) await context.close();
+  // ロックのテストが途中で失敗しても、ロックを残さない（後のテストと、項目の片付けが断られないように。#379）
+  if (admin) await admin.put("/admin/schedule/lock", { locked: false });
   if (admin) await deleteScheduleItems(admin, titles);
   titles = [];
 });
@@ -327,6 +329,66 @@ test.describe("管理画面のタイムライン", () => {
     await expect(adminBlock(adm, right)).toBeVisible();
     expect([await getItem(first), await getItem(second)]).toEqual([undefined, undefined]);
     expect((await mustGetItem(right)).column).toBe(a.column);
+  });
+
+  test("P1 「ロック」をオンにすると、項目のドラッグ・編集・追加、列の操作、日付の変更ができず、ほかの幹事の画面と API でも変えられない。オフに戻すと変えられる（#379）", async ({
+    browser,
+  }) => {
+    const name = title("E2E ロックする項目");
+    const item = await createItem({ title: name, startMinute: 7 * 60 });
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/schedule");
+    const target = adminBlock(adm, name);
+    await expect(target).toBeVisible();
+    const lock = adm.getByRole("switch", { name: "ロック" });
+    await expect(lock).not.toBeChecked();
+
+    await lock.click();
+    await expect(lock).toBeChecked();
+    await expect(adm.locator(".schedule-locked")).toContainText("ロック中です");
+    await expect(adm.getByRole("button", { name: "項目を追加" })).toBeDisabled();
+    await expect(adm.locator(".schedule-date input")).toBeDisabled();
+    await expect(
+      adm.getByRole("button", { name: `列 ${item.column + 1} の項目をすべて削除`, exact: true }),
+    ).toBeDisabled();
+    await expect(target).toHaveAccessibleName(/（ロック中）$/);
+    await expect(target.locator(".schedule-resize")).toHaveCount(0);
+
+    // 押しても編集は開かず、ドラッグしても動かない
+    await target.click();
+    await expect(adm.locator("dialog[open]")).toHaveCount(0);
+    const px = await pxPerMinute(adm);
+    await drag(adm, target, { dy: 60 * px });
+    await expect(adm.locator("dialog[open]")).toHaveCount(0);
+    expect((await mustGetItem(name)).startMinute).toBe(7 * 60);
+
+    // ほかの幹事の画面も、開くとロックされている
+    const { page: other } = await adminPage(browser);
+    await other.goto("/admin/schedule");
+    await expect(other.getByRole("switch", { name: "ロック" })).toBeChecked();
+    await expect(other.getByRole("button", { name: "項目を追加" })).toBeDisabled();
+    // API からも変えられない
+    await expect(admin.put(`/admin/schedule/${item.itemId}`, { ...item, startMinute: 8 * 60 })).rejects.toThrow(/409/);
+
+    // ロックしていない画面で、ほかの画面からロックされた後に日付を変えると、断られて保存された日付とロックの状態に戻る
+    await lock.click();
+    await expect(lock).not.toBeChecked();
+    const dateInput = adm.locator(".schedule-date input");
+    const savedDate = await dateInput.inputValue();
+    await admin.put("/admin/schedule/lock", { locked: true });
+    await dateInput.fill("2030-01-02");
+    await expect(adm.locator(".error")).toContainText("ロック中");
+    await expect(lock).toBeChecked();
+    await expect(dateInput).toHaveValue(savedDate);
+    await expect(dateInput).toBeDisabled();
+
+    // オフに戻すと、ドラッグで動かせる
+    await lock.click();
+    await expect(lock).not.toBeChecked();
+    await expect(adm.locator(".schedule-locked")).toHaveCount(0);
+    await expect(adm.getByRole("button", { name: "項目を追加" })).toBeEnabled();
+    await drag(adm, target, { dy: 60 * px });
+    await expect.poll(async () => (await mustGetItem(name)).startMinute).toBe(8 * 60);
   });
 
   test("P1 列を見せない設定にすると、その列の項目は参加者に出ない", async ({ browser }) => {

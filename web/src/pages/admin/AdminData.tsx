@@ -58,6 +58,7 @@ export function AdminData() {
         gameCount: games.games.length,
         scheduleItems: schedule.items,
         scheduleDate: schedule.date,
+        scheduleLocked: schedule.locked === true,
       });
       setError(undefined);
     } catch (e) {

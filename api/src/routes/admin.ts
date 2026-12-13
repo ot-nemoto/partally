@@ -114,7 +114,14 @@ export function registerAdminRoutes(app: Hono<Env>, ctx: AppContext) {
   app.put("/admin/settings", async (c) => {
     const body = await parseBody(c, updateSettingsRequestSchema);
     if (!body.ok) return body.response;
-    const settings = { ...(await repo.getSettings()), ...body.data };
+    const current = await repo.getSettings();
+    // イベントの日付はスケジュールの一部なので、スケジュールのロック中は変えられない（ほかの設定は保存できる。#379）
+    if (body.data.scheduleDate !== undefined && body.data.scheduleDate !== current.scheduleDate) {
+      if (await repo.getScheduleLocked()) {
+        return fail(c, 409, "invalid_state", "スケジュールはロック中のため、イベントの日付は変えられません");
+      }
+    }
+    const settings = { ...current, ...body.data };
     await repo.putSettings(settings);
     return c.json({ settings });
   });

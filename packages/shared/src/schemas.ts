@@ -303,6 +303,11 @@ export const scheduleColumnDeleteRequestSchema = z.object({
 
 export type ScheduleColumnDeleteRequest = z.infer<typeof scheduleColumnDeleteRequestSchema>;
 
+/** スケジュールのロックの切り替え（PUT /api/admin/schedule/lock）。ロック中はスケジュールを変えられない（#379） */
+export const scheduleLockRequestSchema = z.object({ locked: z.boolean() });
+
+export type ScheduleLockRequest = z.infer<typeof scheduleLockRequestSchema>;
+
 export const GAME_NAME_MAX_LENGTH = 50;
 export const GAME_DESCRIPTION_MAX_LENGTH = 500;
 export const GAME_SLOT_NAME_MAX_LENGTH = 30;

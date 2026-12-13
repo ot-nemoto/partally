@@ -76,6 +76,7 @@ export const keys = {
   uploadSlots: (userId: string, window: string) => ({ PK: `USER#${userId}`, SK: `UPLOADS#${window}` }),
   settings: { PK: "SETTINGS", SK: "GLOBAL" },
   eventEnd: { PK: "EVENT", SK: "END" },
+  scheduleLock: { PK: "SCHEDULE_LOCK", SK: "GLOBAL" },
   tokenLabelCounter: { PK: "COUNTER", SK: "TOKEN_LABEL" },
 };
 
@@ -1419,6 +1420,19 @@ export class DynamoRepository implements Repository {
 
   async putSettings(settings: Settings) {
     await this.client.send(new PutCommand({ TableName: this.tableName, Item: { ...keys.settings, ...settings } }));
+  }
+
+  async getScheduleLocked(): Promise<boolean> {
+    const { Item } = await this.client.send(
+      new GetCommand({ TableName: this.tableName, Key: keys.scheduleLock, ConsistentRead: true }),
+    );
+    return Item?.locked === true;
+  }
+
+  async setScheduleLocked(locked: boolean, at: string) {
+    await this.client.send(
+      new PutCommand({ TableName: this.tableName, Item: { ...keys.scheduleLock, locked, updatedAt: at } }),
+    );
   }
 
   async getEventEnd(): Promise<EventEndRecord | undefined> {

@@ -13,8 +13,8 @@ import { SettingsPreview, saveSettings } from "./settings";
 
 type Mode = "add" | "replace";
 
-/** スケジュールの列が上限を超えるので取り込まない（理由の文をそのまま出す） */
-class TooManyColumnsError extends Error {}
+/** スケジュールを取り込めない（列が上限を超える・ロック中）。理由の文をそのまま出す（スケジュールの欄にも出る） */
+class ScheduleBlockedError extends Error {}
 
 /** 今あるもの（置き換えで消すもの・件数の表示に使う） */
 export interface CurrentData {
@@ -22,6 +22,8 @@ export interface CurrentData {
   gameCount: number;
   scheduleItems: ScheduleItemDto[];
   scheduleDate: string;
+  /** スケジュールがロック中か（ロック中はスケジュールを取り込めない。#379） */
+  scheduleLocked: boolean;
 }
 
 /**
@@ -79,6 +81,8 @@ export function DataImportDialog(props: {
   const started = useRef(false);
   /** 「取り込む」を押したときに読み直した今のスケジュールの項目（開いた後にほかの画面で変わっていることがある） */
   const [scheduleItems, setScheduleItems] = useState<ScheduleItemDto[]>(current.scheduleItems);
+  /** 「取り込む」を押したときに読み直した、スケジュールのロックの状態 */
+  const [scheduleLocked, setScheduleLocked] = useState(current.scheduleLocked);
   // 今の列と取り込む列を合わせて上限を超えると、途中で作れなくなって止まるので、始める前に分かるようにする
   // （置き換えも、取り込めてから今の項目を消すので同じ）
   // 全件の並べ直しをたどるので、取り込み中の進み具合の描画のたびには数え直さない
@@ -87,6 +91,12 @@ export function DataImportDialog(props: {
     [scheduleItems, data.schedule],
   );
   const tooManyColumns = include.schedule && schedulePlan !== undefined && !schedulePlan.fits;
+  const lockedSchedule = include.schedule && data.schedule !== undefined && scheduleLocked;
+  /** スケジュールがロック中のときの理由 */
+  const scheduleLockedMessage = t(
+    "スケジュールがロック中のため取り込めません。スケジュールの画面でロックを外すか、スケジュールを選ばずに取り込んでください。",
+    "The schedule is locked, so it can’t be imported. Turn off the lock on the Schedule page, or import without the schedule.",
+  );
   /** 列が上限を超えるときの理由 */
   const tooManyColumnsMessage = (plan: ScheduleImportPlan) =>
     t(
@@ -96,14 +106,27 @@ export function DataImportDialog(props: {
 
   /**
    * 今のスケジュールを読み直して、取り込みの計画を立て直す（開いた後や、ゲーム・景品を取り込んでいる間に、ほかの画面で
-   * 列が増えているかもしれないので）。上限を超えるなら TooManyColumnsError を投げる（理由は、スケジュールの欄にも出る）
+   * 列が増えているかもしれないので）。上限を超えるなら ScheduleBlockedError を投げる（理由は、スケジュールの欄にも出る）
    */
   async function replanSchedule(): Promise<{ plan: ScheduleImportPlan; items: ScheduleItemDto[] }> {
-    const { items } = await api<ScheduleResponse>("GET", "/admin/schedule");
+    const { items, locked } = await api<ScheduleResponse>("GET", "/admin/schedule");
     setScheduleItems(items);
+    setScheduleLocked(locked === true);
+    if (locked) throw new ScheduleBlockedError(scheduleLockedMessage);
     const plan = planScheduleImport(items, data.schedule!.items);
-    if (!plan.fits) throw new TooManyColumnsError(tooManyColumnsMessage(plan));
+    if (!plan.fits) throw new ScheduleBlockedError(tooManyColumnsMessage(plan));
     return { plan, items };
+  }
+
+  /** 今のスケジュール（項目とロック）を読み直す */
+  async function recheckSchedule() {
+    try {
+      const { items, locked } = await api<ScheduleResponse>("GET", "/admin/schedule");
+      setScheduleItems(items);
+      setScheduleLocked(locked === true);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
   }
 
   async function run() {
@@ -127,7 +150,7 @@ export function DataImportDialog(props: {
         schedule = await replanSchedule();
       } catch (e) {
         // 列が多すぎるときの理由は、読み直した項目でスケジュールの欄に出るので、下には重ねて出さない
-        if (!(e instanceof TooManyColumnsError)) setError(errorMessage(e));
+        if (!(e instanceof ScheduleBlockedError)) setError(errorMessage(e));
         return;
       }
     }
@@ -300,7 +323,7 @@ export function DataImportDialog(props: {
       const left = removingNow
         ? t("今のもののうち、まだ消していない分は残っています。", "Current items not yet deleted are still there. ")
         : "";
-      const reason = e instanceof TooManyColumnsError ? e.message : errorMessage(e);
+      const reason = e instanceof ScheduleBlockedError ? e.message : errorMessage(e);
       setError(
         t(`${doing}で止まりました${before}。${left}${reason}`, `Stopped at ${doing}${before}. ${left}${reason}`),
       );
@@ -396,7 +419,15 @@ export function DataImportDialog(props: {
               )}
             />
             {/* 取り込みの途中で止まったときは、下に止まった理由として出るので、重ねて出さない */}
-            {tooManyColumns && schedulePlan && !error && (
+            {lockedSchedule && !error && (
+              <p className="error small">
+                {scheduleLockedMessage} {/* ほかの画面でロックを外したときに、閉じずに確かめ直せるようにする */}
+                <button type="button" className="link" onClick={() => void recheckSchedule()} disabled={running}>
+                  {t("ロックを確かめ直す", "Check the lock again")}
+                </button>
+              </p>
+            )}
+            {!lockedSchedule && tooManyColumns && schedulePlan && !error && (
               <p className="error small">{tooManyColumnsMessage(schedulePlan)}</p>
             )}
             {data.schedule.date && (
@@ -438,7 +469,12 @@ export function DataImportDialog(props: {
               <button type="button" onClick={props.onClose} disabled={running}>
                 {t("キャンセル", "Cancel")}
               </button>
-              <button type="button" className="primary" onClick={run} disabled={running || nothing || tooManyColumns}>
+              <button
+                type="button"
+                className="primary"
+                onClick={run}
+                disabled={running || nothing || tooManyColumns || lockedSchedule}
+              >
                 {running ? t("取り込み中…", "Importing…") : t("取り込む", "Import")}
               </button>
             </>

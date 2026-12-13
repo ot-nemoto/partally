@@ -520,6 +520,16 @@ export class MemoryRepository implements Repository {
     this.settings = { ...settings };
   }
 
+  private scheduleLocked = false;
+
+  async getScheduleLocked() {
+    return this.scheduleLocked;
+  }
+
+  async setScheduleLocked(locked: boolean, _at: string) {
+    this.scheduleLocked = locked;
+  }
+
   private eventEnd: EventEndRecord | undefined;
 
   async getEventEnd() {

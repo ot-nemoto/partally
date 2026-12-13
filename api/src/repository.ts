@@ -641,6 +641,12 @@ export interface Repository {
   getSettings(): Promise<Settings>;
   putSettings(settings: Settings): Promise<void>;
 
+  // ---- スケジュールのロック（#379） ----
+
+  /** ロック中か（記録が無ければロックしていない） */
+  getScheduleLocked(): Promise<boolean>;
+  setScheduleLocked(locked: boolean, at: string): Promise<void>;
+
   // ---- イベントの終了 ----
 
   getEventEnd(): Promise<EventEndRecord | undefined>;
