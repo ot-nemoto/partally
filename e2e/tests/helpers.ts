@@ -102,6 +102,23 @@ export function useDefaultSettings() {
 }
 
 /**
+ * 開始中のラウンドを止め、ラウンドに入っていない開催中のゲームも止める（後のテストがゲームを開始できるように）。
+ * E2E は 1 つずつ順に流すので、残すと後のテストの開始が「別のゲームが開催中です」になる。前のテストや、検証用の環境で
+ * 手で開始したものも止める（#374）。1 問ずつ出すラウンドは、問題の途中の中断ではその問題だけが戻ってラウンドは開始中の
+ * ままなので、もう一度中断して（問題の間の「ラウンドを中断」）下書きに戻す
+ */
+export async function stopOpenGamesAndRounds(admin: AdminApi) {
+  for (const r of (await admin.get("/admin/rounds")).rounds) {
+    if (r.status !== "open") continue;
+    const { round } = await admin.post(`/admin/rounds/${r.roundId}/stop`);
+    if (round.status === "open") await admin.post(`/admin/rounds/${r.roundId}/stop`);
+  }
+  for (const g of (await admin.get("/admin/games")).games) {
+    if (g.status === "open" && !g.roundId) await admin.post(`/admin/games/${g.gameId}/stop`);
+  }
+}
+
+/**
  * スケジュールの項目を、タイトルで探して消す（テストが作った項目だけ）。スケジュールは 1 つの時間軸を共有し、
  * 残すと同じ時刻に流すたびに列が増え（上限 50 列）、後のテストの「いま」も変わるので、テストの終わりに片付ける
  */

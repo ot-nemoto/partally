@@ -13,6 +13,7 @@ import {
   adminPage,
   deleteScheduleItems,
   jpeg,
+  stopOpenGamesAndRounds,
   unique,
   updateSettings,
   useDefaultSettings,
@@ -41,8 +42,13 @@ test.afterAll(async () => {
 let titles: string[] = [];
 test.afterEach(async ({ browser }) => {
   for (const context of browser.contexts()) await context.close();
-  if (admin) await deleteScheduleItems(admin, titles);
-  titles = [];
+  // 片方が失敗しても、もう片方は行う
+  try {
+    if (admin) await deleteScheduleItems(admin, titles);
+  } finally {
+    titles = [];
+    if (admin) await stopOpenGamesAndRounds(admin);
+  }
 });
 
 type Game = { gameId: string; name: string; status: string; format: string; correctNumber?: number };

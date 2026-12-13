@@ -8,6 +8,7 @@ import {
   homePoints,
   jpeg,
   participant,
+  stopOpenGamesAndRounds,
   unique,
   updateSettings,
   useDefaultSettings,
@@ -36,12 +37,7 @@ test.afterAll(async () => {
 test.afterEach(async ({ browser }) => {
   for (const context of browser.contexts()) await context.close();
   if (!admin) return;
-  for (const r of (await admin.get("/admin/rounds")).rounds) {
-    if (r.status === "open") await admin.post(`/admin/rounds/${r.roundId}/stop`);
-  }
-  for (const g of (await admin.get("/admin/games")).games) {
-    if (g.status === "open" && !g.roundId) await admin.post(`/admin/games/${g.gameId}/stop`);
-  }
+  await stopOpenGamesAndRounds(admin);
 });
 
 type Game = {
@@ -556,6 +552,25 @@ test.describe("ラウンド", () => {
     await expect(header.locator(".status")).toHaveText("下書き");
     expect([(await getGame(q1.gameId)).status, (await getGame(q2.gameId)).status]).toEqual(["draft", "draft"]);
     expect(await homePoints(a.page)).toBe(0);
+  });
+
+  test("P2 テストの後片付け（stopOpenGamesAndRounds）は、問題を出している途中の 1 問ずつ出すラウンドも下書きに戻す（#374）", async () => {
+    const q1 = await createQuiz("片付け 1 問目");
+    const q2 = await createQuiz("片付け 2 問目");
+    const { round } = await admin.post("/admin/rounds", {
+      name: unique("片付け 1 問ずつ"),
+      mode: "sequential",
+      gameIds: [q1.gameId, q2.gameId],
+    });
+    await admin.post(`/admin/rounds/${round.roundId}/open`);
+    expect((await getGame(q1.gameId)).status).toBe("open");
+
+    await stopOpenGamesAndRounds(admin);
+    const after = (await admin.get("/admin/rounds")).rounds.find(
+      (r: { roundId: string }) => r.roundId === round.roundId,
+    );
+    expect(after.status).toBe("draft");
+    expect([(await getGame(q1.gameId)).status, (await getGame(q2.gameId)).status]).toEqual(["draft", "draft"]);
   });
 
   test("P2 終了できない問題を含むラウンドは、終了が押せず、カードに問題ごとの理由が出る", async ({ browser }) => {
