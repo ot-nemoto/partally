@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { ApiError, api, errorMessage } from "../api";
 import { type GameAnswerBody, GameView } from "../components/GameView";
 import { useParticipant } from "../components/ParticipantLayout";
+import { RoundTimer } from "../components/RoundTimer";
 import { useT } from "../i18n";
 
 /**
@@ -11,21 +12,24 @@ import { useT } from "../i18n";
  * 答えは API に送り、終わったらそのことを伝える
  */
 export function Game() {
-  const { games, round, reloadUser } = useParticipant();
+  const { games, round, endsAt, reloadUser, refreshGames } = useParticipant();
   const t = useT();
-  // 見ている間に終わったら、そのことを伝える
+  // 見ている間に終わったら、そのことを伝える。制限時間で終わったときは、時間になったことも伝える
   const seen = useRef(false);
-  const [ended, setEnded] = useState(false);
+  const lastEndsAt = useRef<string | undefined>(undefined);
+  const [ended, setEnded] = useState<"ended" | "timeUp">();
 
   useEffect(() => {
     if (games && games.length > 0) {
       seen.current = true;
-      setEnded(false);
+      lastEndsAt.current = endsAt;
+      setEnded(undefined);
     } else if (games && seen.current) {
-      setEnded(true);
+      const timeUp = lastEndsAt.current !== undefined && Date.parse(lastEndsAt.current) <= Date.now();
+      setEnded(timeUp ? "timeUp" : "ended");
       reloadUser();
     }
-  }, [games, reloadUser]);
+  }, [games, endsAt, reloadUser]);
 
   if (games === undefined) return <p className="muted">{t("読み込み中…", "Loading…")}</p>;
 
@@ -35,9 +39,14 @@ export function Game() {
         <h1>{t("ゲーム", "Game")}</h1>
         <section className="card">
           <p>
-            {ended
-              ? t("終わりました。結果の発表をお待ちください。", "It’s over. Please wait for the results.")
-              : t("今は開催中のゲームはありません。", "No game is running right now.")}
+            {ended === "timeUp"
+              ? t(
+                  "時間になったので終わりました。結果の発表をお待ちください。",
+                  "Time’s up, so it’s over. Please wait for the results.",
+                )
+              : ended
+                ? t("終わりました。結果の発表をお待ちください。", "It’s over. Please wait for the results.")
+                : t("今は開催中のゲームはありません。", "No game is running right now.")}
           </p>
           <Link to="/">{t("ホームへ", "Back to home")}</Link>
         </section>
@@ -46,10 +55,20 @@ export function Game() {
   }
 
   // 1 問ずつ出すラウンドでは round が無く、問題が直接切り替わるので、key で作り直して前の問題の表示を残さない
-  if (!round) return <GameItem key={games[0]!.gameId} game={games[0]!} />;
+  // 制限時間があれば残り時間を出し、時間になったら読み直す（サーバがラウンドを終了する）
+  const timer = endsAt && <RoundTimer endsAt={endsAt} onTimeUp={() => void refreshGames()} />;
+  if (!round) {
+    return (
+      <>
+        {timer}
+        <GameItem key={games[0]!.gameId} game={games[0]!} />
+      </>
+    );
+  }
   return (
     <>
       <h1>{round.name}</h1>
+      {timer}
       <ol className="round-games">
         {games.map((game, i) => (
           <li key={game.gameId} className="round-game">

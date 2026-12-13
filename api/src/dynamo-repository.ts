@@ -45,6 +45,7 @@ import {
   type PhotoRecordStatus,
   type PrizeRecord,
   type Repository,
+  type RoundChanges,
   type RoundRecord,
   type RoundStep,
   type ScheduleItemChanges,
@@ -1127,12 +1128,7 @@ export class DynamoRepository implements Repository {
       .sort((a, b) => a.position - b.position || a.createdAt.localeCompare(b.createdAt));
   }
 
-  async updateRound(
-    roundId: string,
-    changes: Partial<Pick<RoundRecord, "name" | "gameIds" | "position" | "mode">>,
-    updatedAt: string,
-    options: { anyStatus?: boolean } = {},
-  ) {
+  async updateRound(roundId: string, changes: RoundChanges, updatedAt: string, options: { anyStatus?: boolean } = {}) {
     // ゲームの出し入れと出し方の変更は、下書きのときだけ
     const draftOnly = (changes.gameIds !== undefined || changes.mode !== undefined) && !options.anyStatus;
     const set = ["updatedAt = :at"];
@@ -1154,12 +1150,18 @@ export class DynamoRepository implements Repository {
       set.push("#position = :position");
       values[":position"] = changes.position;
     }
+    // 制限時間は、null なら項目ごと消す
+    if (typeof changes.timeLimitMinutes === "number") {
+      set.push("timeLimitMinutes = :limit");
+      values[":limit"] = changes.timeLimitMinutes;
+    }
+    const remove = changes.timeLimitMinutes === null ? " REMOVE timeLimitMinutes" : "";
     try {
       const { Attributes } = await this.client.send(
         new UpdateCommand({
           TableName: this.tableName,
           Key: keys.round(roundId),
-          UpdateExpression: `SET ${set.join(", ")}`,
+          UpdateExpression: `SET ${set.join(", ")}${remove}`,
           // ゲームの出し入れは下書きのときだけ
           ConditionExpression: draftOnly ? "attribute_exists(PK) AND #status = :draft" : "attribute_exists(PK)",
           ExpressionAttributeNames: {
@@ -1264,29 +1266,31 @@ export class DynamoRepository implements Repository {
       ConditionExpression: "roundId = :roundId AND gameIds = :expect",
       ExpressionAttributeValues: {
         ":roundId": round.roundId,
-        ":expect": marker.kind === "put" ? [] : marker.expect,
+        ":expect": marker.kind === "put" || marker.kind === "keep" ? [] : marker.expect,
       } as Record<string, unknown>,
     };
     const markerItem =
-      marker.kind === "put"
-        ? {
-            Put: {
-              TableName: this.tableName,
-              Item: { ...keys.openGame, roundId: round.roundId, gameIds: marker.gameIds },
-              ConditionExpression: "attribute_not_exists(PK)",
-            },
-          }
-        : marker.kind === "set"
+      marker.kind === "keep"
+        ? undefined
+        : marker.kind === "put"
           ? {
-              Update: {
+              Put: {
                 TableName: this.tableName,
-                Key: keys.openGame,
-                UpdateExpression: "SET gameIds = :gameIds",
-                ConditionExpression: expectMarker.ConditionExpression,
-                ExpressionAttributeValues: { ...expectMarker.ExpressionAttributeValues, ":gameIds": marker.gameIds },
+                Item: { ...keys.openGame, roundId: round.roundId, gameIds: marker.gameIds },
+                ConditionExpression: "attribute_not_exists(PK)",
               },
             }
-          : { Delete: { TableName: this.tableName, Key: keys.openGame, ...expectMarker } };
+          : marker.kind === "set"
+            ? {
+                Update: {
+                  TableName: this.tableName,
+                  Key: keys.openGame,
+                  UpdateExpression: "SET gameIds = :gameIds",
+                  ConditionExpression: expectMarker.ConditionExpression,
+                  ExpressionAttributeValues: { ...expectMarker.ExpressionAttributeValues, ":gameIds": marker.gameIds },
+                },
+              }
+            : { Delete: { TableName: this.tableName, Key: keys.openGame, ...expectMarker } };
     // ラウンドは、状態を変えないときも、中身と状態が読んだときのままであることを条件に更新の時刻を変える
     const roundUpdate = step.round
       ? this.statusUpdate(keys.round(round.roundId), step.round.from, step.round.to, at)
@@ -1304,7 +1308,7 @@ export class DynamoRepository implements Repository {
       await this.transactWithRetry(
         new TransactWriteCommand({
           TransactItems: [
-            markerItem,
+            ...(markerItem ? [markerItem] : []),
             { Update: roundUpdate },
             ...step.games.map((g) => ({
               Update: this.statusUpdate(keys.game(g.gameId), g.from, g.to, at, g.drawOrder),
@@ -1611,6 +1615,7 @@ function toRoundRecord(item: Record<string, unknown>): RoundRecord {
     openedAt: item.openedAt as string | undefined,
     confirmedAt: item.confirmedAt as string | undefined,
     ...(item.mode === "sequential" ? { mode: "sequential" as const } : {}),
+    ...(typeof item.timeLimitMinutes === "number" ? { timeLimitMinutes: item.timeLimitMinutes } : {}),
   };
 }
 

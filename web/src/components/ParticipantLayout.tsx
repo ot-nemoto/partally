@@ -31,6 +31,8 @@ export interface ParticipantContext {
   games: CurrentGameDto[] | undefined;
   /** 開催中のラウンド（1 問だけのときは無い） */
   round?: { roundId: string; name: string };
+  /** 開催中のラウンドに制限時間があれば、終了の時刻（#380） */
+  endsAt?: string;
   /** 答えの応答で受け取った最新のゲームに差し替える */
   setGame: (game: CurrentGameDto) => void;
   /** 終わったことが分かったとき、開催中のゲームを無くす */
@@ -99,7 +101,7 @@ export function ParticipantLayout() {
     [],
   );
 
-  const [current, setCurrent] = useState<Pick<CurrentGameResponse, "games" | "round">>();
+  const [current, setCurrent] = useState<Pick<CurrentGameResponse, "games" | "round" | "endsAt">>();
   // 答えと確認のたびに増やす。確認の途中で答えたり、後から送った確認が先に返ったりしたら、
   // 古い応答で上書きしない（遅い通信で確定前の応答が後から届き、お知らせが戻るのを防ぐ）
   const gameVersion = useRef(0);
@@ -118,7 +120,7 @@ export function ParticipantLayout() {
       .then((res) => {
         // 前の版の API（games が無い）でも 1 問として読む
         if (gameVersion.current === version) {
-          setCurrent({ games: res.games ?? (res.game ? [res.game] : []), round: res.round });
+          setCurrent({ games: res.games ?? (res.game ? [res.game] : []), round: res.round, endsAt: res.endsAt });
         }
       })
       .catch((e) => {
@@ -209,6 +211,7 @@ export function ParticipantLayout() {
               setUser,
               games: current?.games,
               round: current?.round,
+              endsAt: current?.endsAt,
               setGame,
               closeGames,
               refreshGames: refreshGame,

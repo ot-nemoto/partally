@@ -183,6 +183,35 @@ describe("ゲームの ZIP", () => {
     expect(unknown.ok && unknown.games.map((g) => g.round)).toEqual([{ name: "R", position: 0, index: 0 }]);
   });
 
+  it("ラウンドの制限時間も書き出して読む。作成の決まりに合わない制限時間は、無しとして読む（#380）", () => {
+    const withLimit: GameArchiveItem[] = [
+      { ...games[0]!, round: { name: "時間", position: 0, index: 0, timeLimitMinutes: 15 } },
+    ];
+    const read = readGameArchive(buildGameArchive(withLimit, "2026-01-01T00:00:00.000Z"));
+    expect(read.ok && read.games.map((g) => g.round)).toEqual([
+      { name: "時間", position: 0, index: 0, timeLimitMinutes: 15 },
+    ]);
+    const bad = readGameArchive(
+      zipSync({
+        "games.json": manifest(
+          [0, 181, 1.5, "5"].map((timeLimitMinutes, i) => ({
+            ...base,
+            format: "result",
+            name: `A${i}`,
+            slots: [],
+            round: { name: "R", position: 0, index: i, timeLimitMinutes },
+          })),
+        ),
+      }),
+    );
+    expect(bad.ok && bad.games.map((g) => g.round?.timeLimitMinutes)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+
   it("形の違うファイルや、作成の決まりに合わないゲームは、理由を出して何も取り込まない", () => {
     expect(readGameArchive(strToU8("zip ではない"))).toMatchObject({ ok: false });
     expect(errorOf({ "a.txt": strToU8("x") })).toContain("games.json がありません");

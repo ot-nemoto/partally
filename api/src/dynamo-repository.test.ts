@@ -1131,6 +1131,54 @@ describe("DynamoRepository", () => {
       ).rejects.toBeInstanceOf(GameAlreadyOpenError);
     });
 
+    it("ラウンドの制限時間は SET で入れ、null なら REMOVE で消す。読むときは数のときだけ持つ（#380）", async () => {
+      const item = { PK: "ROUND#R1", SK: "META", roundId: "R1", name: "R", gameIds: [], status: "open", position: 0 };
+      ddb.on(UpdateCommand).resolves({ Attributes: { ...item, timeLimitMinutes: 5 } });
+      expect((await repo.updateRound("R1", { timeLimitMinutes: 5 }, "t1")).timeLimitMinutes).toBe(5);
+      const set = ddb.commandCalls(UpdateCommand)[0]!.args[0].input;
+      expect(set.UpdateExpression).toBe("SET updatedAt = :at, timeLimitMinutes = :limit");
+      // 制限時間は開始中でも直せる（下書きの条件を付けない）
+      expect(set.ConditionExpression).toBe("attribute_exists(PK)");
+      expect(set.ExpressionAttributeValues).toMatchObject({ ":limit": 5 });
+
+      ddb.on(UpdateCommand).resolves({ Attributes: item });
+      expect(await repo.updateRound("R1", { name: "R", timeLimitMinutes: null }, "t2")).not.toHaveProperty(
+        "timeLimitMinutes",
+      );
+      expect(ddb.commandCalls(UpdateCommand)[1]!.args[0].input.UpdateExpression).toBe(
+        "SET updatedAt = :at, #name = :name REMOVE timeLimitMinutes",
+      );
+    });
+
+    it("終了した 1 問ずつのラウンドの取り消しは、開催中の印に触れない（#380）", async () => {
+      const round = {
+        roundId: "R1",
+        name: "R",
+        mode: "sequential" as const,
+        gameIds: ["G1", "G2"],
+        status: "confirmed" as const,
+        position: 0,
+        createdAt: "t0",
+        updatedAt: "t0",
+      };
+      ddb.on(TransactWriteCommand).resolves({});
+      ddb.on(GetCommand).resolves({ Item: { PK: "ROUND#R1", SK: "META", ...round, status: "draft" } });
+      await repo.stepRound(
+        round,
+        {
+          round: { from: "confirmed", to: "draft" },
+          games: [{ gameId: "G1", from: "confirmed", to: "draft" }],
+          marker: { kind: "keep" },
+        },
+        "t1",
+      );
+      const items = ddb.commandCalls(TransactWriteCommand)[0]!.args[0].input.TransactItems!;
+      expect(items).toHaveLength(2);
+      expect(items.every((i) => i.Update)).toBe(true);
+      expect(items[0]!.Update).toMatchObject({ Key: { PK: "ROUND#R1", SK: "META" } });
+      expect(items[1]!.Update).toMatchObject({ Key: { PK: "GAME#G1", SK: "META" } });
+    });
+
     it("答えはユーザの下に保存する（ゲームを含むトランザクションにはしない）", async () => {
       ddb.on(PutCommand).resolves({});
       await repo.putGameAnswer({ gameId: "G1", userId: "u1", choiceId: "A", answeredAt: "2026-01-01T00:01:30.000Z" });

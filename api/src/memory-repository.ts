@@ -19,6 +19,7 @@ import {
   type PhotoRecord,
   type PrizeRecord,
   type Repository,
+  type RoundChanges,
   type RoundRecord,
   type RoundStep,
   type ScheduleItemChanges,
@@ -417,17 +418,15 @@ export class MemoryRepository implements Repository {
       .map(clone);
   }
 
-  async updateRound(
-    roundId: string,
-    changes: Partial<Pick<RoundRecord, "name" | "gameIds" | "position" | "mode">>,
-    updatedAt: string,
-    options: { anyStatus?: boolean } = {},
-  ) {
+  async updateRound(roundId: string, changes: RoundChanges, updatedAt: string, options: { anyStatus?: boolean } = {}) {
     const round = this.rounds.get(roundId);
     if (!round) throw new NotFoundError();
     const draftOnly = (changes.gameIds !== undefined || changes.mode !== undefined) && !options.anyStatus;
     if (draftOnly && round.status !== "draft") throw new InvalidStateError();
-    Object.assign(round, clone(changes), { updatedAt });
+    const { timeLimitMinutes, ...rest } = changes;
+    Object.assign(round, clone(rest), { updatedAt });
+    if (timeLimitMinutes === null) delete round.timeLimitMinutes;
+    else if (timeLimitMinutes !== undefined) round.timeLimitMinutes = timeLimitMinutes;
     return clone(round);
   }
 
@@ -469,13 +468,16 @@ export class MemoryRepository implements Repository {
     const { marker } = step;
     if (marker.kind === "put") {
       if (this.openState !== undefined) throw new GameAlreadyOpenError();
+    } else if (marker.kind === "keep") {
+      // 印に触れない
     } else if (
       this.openState?.roundId !== round.roundId ||
       JSON.stringify(this.openState.gameIds) !== JSON.stringify(marker.expect)
     ) {
       throw new InvalidStateError();
     }
-    this.openState = marker.kind === "delete" ? undefined : { gameIds: [...marker.gameIds], roundId: round.roundId };
+    if (marker.kind === "delete") this.openState = undefined;
+    else if (marker.kind !== "keep") this.openState = { gameIds: [...marker.gameIds], roundId: round.roundId };
     for (const { s, game } of games) applyStatus(game!, s.from, s.to, at, s.drawOrder);
     if (step.round) applyStatus(saved, step.round.from, step.round.to, at);
     else saved.updatedAt = at;
