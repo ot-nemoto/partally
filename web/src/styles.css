@@ -2631,6 +2631,15 @@ table.import-table td.nowrap {
   font-weight: 400;
 }
 
+/* ラウンドの列は幅が狭いので、名前を折り返し、状態は次の行に出す（#388） */
+.schedule-round-lane .schedule-block-round {
+  white-space: normal;
+}
+
+.schedule-round-lane .schedule-block-round-state {
+  display: block;
+}
+
 .schedule-block-round.missing {
   color: var(--danger);
 }
@@ -3008,11 +3017,16 @@ table.import-table td.nowrap {
   flex: none;
   width: var(--schedule-round-lane);
   padding: 0.1rem 0.25rem;
-  overflow: hidden;
   font-size: 0.8rem;
   font-weight: 700;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+/* 「（管理者用）」は名前の下の行に小さく添える */
+.schedule-round-head-note {
+  display: block;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 400;
 }
 
 .schedule-grid.schedule-round-lane {

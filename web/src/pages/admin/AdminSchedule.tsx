@@ -548,8 +548,8 @@ export function AdminSchedule() {
       </PageTitle>
       <p className="muted small">
         {t(
-          "空いている所を押すと、その時刻・列に項目を作ります。項目を上下にドラッグすると開始時刻、左右にドラッグすると列、下の端をドラッグすると長さが変わります（5 分刻み。10 分以下の項目の長さは編集で変えます）。同じ列で時間が重なると、すぐ右に列を足して移し、何もない列は消えます。項目を押すと編集できます（ラウンドを紐づけた項目は、ラウンドの開始・終了などの操作が開きます。ロック中も開けます）。列の上の「列 N」（名前）を押すと、列に名前を付けられます（参加者のスケジュールにも出ます）。その下のボタンで、列ごとに参加者に見せるかを切り替えられます（見せない列は斜線。項目は置いた列の名前と見せるかに合わせます）。横の「×」で、その列の項目をまとめて削除できます（間違って取り込んだ列を消すときなど）。スケジュール全体を参加者に見せるかは Setting で決めます。",
-          "Click an empty spot to add an item at that time and column. Drag an item up/down to change its start time, left/right to change its column, and its bottom edge to change its length (in 5-minute steps; change items of 10 minutes or less in the editor). When items overlap in a column, the item moves to a new column right next to it, and empty columns disappear. Click an item to edit it (an item linked to a round opens the round controls, even while locked). Click “Column N” (or its name) above a column to name it (participants see the name too). Use the buttons below it to show or hide each column for participants (hidden columns are striped; an item follows the name and visibility of the column it’s placed in). The “×” next to it deletes all items in that column (for example, a column imported by mistake). Whether participants see the schedule at all is set in Setting.",
+          "空いている所を押すと、その時刻・列に項目を作ります。項目を上下にドラッグすると開始時刻、左右にドラッグすると列、下の端をドラッグすると長さが変わります（5 分刻み。10 分以下の項目の長さは編集で変えます）。同じ列で時間が重なると、すぐ右に列を足して移し、何もない列は消えます。項目を押すと編集できます。列の上の「列 N」（名前）を押すと、列に名前を付けられます（参加者のスケジュールにも出ます）。その下のボタンで、列ごとに参加者に見せるかを切り替えられます（見せない列は斜線。項目は置いた列の名前と見せるかに合わせます）。横の「×」で、その列の項目をまとめて削除できます（間違って取り込んだ列を消すときなど）。スケジュール全体を参加者に見せるかは Setting で決めます。左端の「ラウンド（管理者用）」の列は、進行に使うラウンドの項目を置く所で、参加者には出ません。空いている所を押してラウンドを選ぶと項目ができ、項目を押すとラウンドの開始・終了などができます（ロック中もできます）。ラウンドの項目どうしは時間を重ねられません。",
+          "Click an empty spot to add an item at that time and column. Drag an item up/down to change its start time, left/right to change its column, and its bottom edge to change its length (in 5-minute steps; change items of 10 minutes or less in the editor). When items overlap in a column, the item moves to a new column right next to it, and empty columns disappear. Click an item to edit it. Click “Column N” (or its name) above a column to name it (participants see the name too). Use the buttons below it to show or hide each column for participants (hidden columns are striped; an item follows the name and visibility of the column it’s placed in). The “×” next to it deletes all items in that column (for example, a column imported by mistake). Whether participants see the schedule at all is set in Setting. The “Rounds (organizers)” column on the left holds the rounds you run, and participants never see it. Click an empty spot there and choose a round to add one; click it to start or end the round (even while locked). Round items can’t overlap.",
         )}
       </p>
       {locked && (
@@ -574,7 +574,10 @@ export function AdminSchedule() {
           </button>
           <div className="schedule-heads">
             {/* ラウンドの列（管理者用。項目が無くてもいつも出し、参加者には出さない。#388） */}
-            <div className="schedule-round-head">{t("🎯 ラウンド（管理者用）", "🎯 Rounds (organizers)")}</div>
+            <div className="schedule-round-head">
+              {t("🎯 ラウンド", "🎯 Rounds")}
+              <span className="schedule-round-head-note">{t("（管理者用）", " (organizers)")}</span>
+            </div>
             <div className="schedule-column-heads" style={{ gridTemplateColumns: `repeat(${shownColumns}, 1fr)` }}>
               {columnHidden.map((hidden, c) =>
                 hidden === undefined ? (

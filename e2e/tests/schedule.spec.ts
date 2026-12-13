@@ -459,11 +459,10 @@ test.describe("管理画面のタイムライン", () => {
     await expect(dialog.getByLabel("タイトル")).toHaveCount(0);
     const choices = dialog.getByRole("group", { name: "ラウンド" });
     await expect(dialog.getByRole("button", { name: "保存" })).toBeDisabled();
-    await choices.getByRole("button", { name: `${roundName}（下書き）` }).click();
-    await expect(choices.getByRole("button", { name: `${roundName}（下書き）` })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    // ボタンには、ラウンドの名前と状態が出る
+    await expect(choices.getByRole("button", { name: roundName })).toHaveText(`${roundName}（下書き）`);
+    await choices.getByRole("button", { name: roundName }).click();
+    await expect(choices.getByRole("button", { name: roundName })).toHaveAttribute("aria-pressed", "true");
     await dialog.getByRole("button", { name: "保存" }).click();
     await expect(dialog).toHaveCount(0);
     const roundItem = async () =>
@@ -574,10 +573,7 @@ test.describe("管理画面のタイムライン", () => {
     await ops.getByRole("button", { name: "項目を編集" }).click();
     const dialog = adm.locator("dialog[open]");
     await expect(dialog).toContainText("紐づけたラウンドが見つかりません");
-    await dialog
-      .getByRole("group", { name: "ラウンド" })
-      .getByRole("button", { name: `${nextName}（下書き）` })
-      .click();
+    await dialog.getByRole("group", { name: "ラウンド" }).getByRole("button", { name: nextName }).click();
     await dialog.getByRole("button", { name: "保存" }).click();
     await expect(dialog).toHaveCount(0);
     await expect

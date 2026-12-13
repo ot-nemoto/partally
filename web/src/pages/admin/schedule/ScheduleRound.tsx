@@ -69,8 +69,8 @@ export function ScheduleRoundDialog(props: {
         {!round || !view ? (
           <p className="error">
             {t(
-              "紐づけたラウンドが見つかりません（削除された可能性があります）。項目の編集で紐づけ直してください。",
-              "The linked round wasn’t found (it may have been deleted). Link another round by editing the item.",
+              "紐づけたラウンドが見つかりません（削除された可能性があります）。項目の編集でラウンドを選び直すか、項目を削除してください。",
+              "The linked round wasn’t found (it may have been deleted). Edit the item to choose another round, or delete it.",
             )}
           </p>
         ) : (
