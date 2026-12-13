@@ -881,21 +881,32 @@ test.describe("景品", () => {
   test("P2 景品の一覧の上に、景品の種類の数・数量の合計・割り当て済みの合計・残りが出て、登録・編集・削除ですぐ変わる（#378）", async ({
     browser,
   }) => {
-    // 環境にほかの景品があっても確かめられるよう、期待する合計は API の一覧から数える
-    const totals = async () => {
-      const prizes = (await admin.get("/admin/prizes")).prizes as { quantity: number; positions: number[] }[];
-      const quantity = prizes.reduce((sum, p) => sum + p.quantity, 0);
-      const assigned = prizes.reduce((sum, p) => sum + p.positions.length, 0);
-      const left = quantity - assigned;
-      return `景品 ${prizes.length} 種類・数量 ${quantity} 個のうち ${assigned} 個を割り当て済み${left > 0 ? `（残り ${left}）` : "（残りなし）"}`;
-    };
     const name = unique("合計を見る景品");
     await admin.post("/admin/prizes", { name, quantity: 3, positions: [1] });
 
     const { page: adm } = await adminPage(browser);
     await adm.goto("/admin/prizes");
     const line = adm.locator(".prize-totals");
-    await expect(line).toHaveText(await totals());
+    // 環境にほかの景品があっても確かめられるよう、期待する合計は API の一覧から数える。develop の一覧（DynamoDB の GSI）は
+    // 保存・削除の直後に古い内容を返すことがあるので、一覧の読み直しごと待ち直す。景品が無ければ、合計の代わりに
+    // 「まだ景品がありません。」が出る
+    const expectTotals = () =>
+      expect(async () => {
+        const prizes = (await admin.get("/admin/prizes")).prizes as { quantity: number; positions: number[] }[];
+        if (prizes.length === 0) {
+          await expect(line).toHaveCount(0, { timeout: 1_000 });
+          await expect(adm.getByText("まだ景品がありません。")).toBeVisible({ timeout: 1_000 });
+          return;
+        }
+        const quantity = prizes.reduce((sum, p) => sum + p.quantity, 0);
+        const assigned = prizes.reduce((sum, p) => sum + p.positions.length, 0);
+        const left = quantity - assigned;
+        await expect(line).toHaveText(
+          `景品 ${prizes.length} 種類・数量 ${quantity} 個のうち ${assigned} 個を割り当て済み${left > 0 ? `（残り ${left}）` : "（残りなし）"}`,
+          { timeout: 1_000 },
+        );
+      }).toPass({ timeout: 15_000 });
+    await expectTotals();
     await expect(line.locator(".prize-totals-left")).toBeVisible();
 
     // 編集で割り当てを増やすと、合計がすぐ変わる
@@ -906,17 +917,13 @@ test.describe("景品", () => {
     await dialog.getByRole("button", { name: "保存" }).click();
     await expect(dialog).toHaveCount(0, { timeout: 20_000 });
     await expect(card).toContainText("数量 3・割り当て 3");
-    await expect(line).toHaveText(await totals());
+    await expectTotals();
 
-    // 削除しても、すぐ変わる（景品が無くなったときは、合計の代わりに「まだ景品がありません。」が出る）
+    // 削除しても、すぐ変わる
     await card.getByRole("button", { name: "削除" }).click();
     await acceptConfirm(adm);
     await expect(card).toHaveCount(0);
-    if ((await admin.get("/admin/prizes")).prizes.length > 0) await expect(line).toHaveText(await totals());
-    else {
-      await expect(line).toHaveCount(0);
-      await expect(adm.getByText("まだ景品がありません。")).toBeVisible();
-    }
+    await expectTotals();
   });
 });
 
