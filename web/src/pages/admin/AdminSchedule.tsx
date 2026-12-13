@@ -30,6 +30,7 @@ import { api, errorMessage } from "../../api";
 import { confirmDialog } from "../../components/ConfirmDialog";
 import { Modal } from "../../components/Modal";
 import { PageTitle } from "../../components/PageTitle";
+import { useTimeUpRetry } from "../../components/RoundTimer";
 import { SCHEDULE_COLOR_LABELS, ScheduleBlockDetail, scheduleColorClass } from "../../components/ScheduleTimeline";
 import { SwitchField } from "../../components/SwitchField";
 import { useFreshList } from "../../hooks/useFreshList";
@@ -156,6 +157,10 @@ export function AdminSchedule() {
     void load();
   }, [load]);
   useOnReload(load);
+  // 紐づけたラウンドが開催中で制限時間があれば、時間になったら読み直す（一覧を読むとサーバが終了する。#381）。
+  // 開催中にできるのは 1 つだけなので、同じラウンドを複数の項目に紐づけても、読み直しは 1 つにまとめる
+  const linkedEndsAt = rounds.find((r) => r.status === "open" && items?.some((i) => i.roundId === r.roundId))?.endsAt;
+  useTimeUpRetry(linkedEndsAt, load);
 
   async function toggleLock(next: boolean) {
     setLockBusy(true);
@@ -205,8 +210,9 @@ export function AdminSchedule() {
         ),
     );
     try {
-      // 列の名前・見せるかは送らない（サーバが置いた列に合わせて決める。手元の古い値で、列の名前の変更を戻さないため）
-      const { itemId, columnName: _name, hidden: _hidden, ...body } = updated;
+      // 列の名前・見せるかは送らない（サーバが置いた列に合わせて決める。手元の古い値で、列の名前の変更を戻さないため）。
+      // 紐づけたラウンドも送らない（今のまま。消したラウンドに紐づいた項目も動かせ、ほかの画面で直した紐づけを戻さないため）
+      const { itemId, columnName: _name, hidden: _hidden, roundId: _roundId, ...body } = updated;
       saved(
         (await api<ScheduleItemResponse>("PUT", `/admin/schedule/${itemId}`, body satisfies ScheduleItemRequest)).item,
       );
@@ -595,11 +601,7 @@ export function AdminSchedule() {
                     <span className="schedule-block-time">{formatScheduleRange(shown)}</span>
                     <span className="schedule-block-title">{item.title}</span>
                     {item.roundId && (
-                      <BlockRoundStatus
-                        round={rounds.find((r) => r.roundId === item.roundId)}
-                        games={games}
-                        onTimeUp={() => void load()}
-                      />
+                      <BlockRoundStatus round={rounds.find((r) => r.roundId === item.roundId)} games={games} />
                     )}
                     {/* 下の端の持ち手の分を空ける */}
                     <ScheduleBlockDetail detail={item.detail} height={height} reserved={8} />

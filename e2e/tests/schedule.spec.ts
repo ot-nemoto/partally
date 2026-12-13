@@ -495,7 +495,7 @@ test.describe("管理画面のタイムライン", () => {
     await expect(shown.locator(".schedule-block-round")).toHaveCount(0);
   });
 
-  test("P2 紐づけたラウンドを消すと、ブロックに「ラウンドが見つかりません」と出て、操作はできず、編集で外せる（#381）", async ({
+  test("P2 紐づけたラウンドを消すと、ブロックに「ラウンドが見つかりません」と出て、操作はできないが、ドラッグで動かせ、編集で外せる（#381）", async ({
     browser,
   }) => {
     const { round } = await admin.post("/admin/rounds", { name: unique("消すラウンド"), gameIds: [] });
@@ -510,6 +510,13 @@ test.describe("管理画面のタイムライン", () => {
     const ops = adm.locator("dialog.schedule-round-dialog[open]");
     await expect(ops).toContainText("紐づけたラウンドが見つかりません");
     await expect(ops.getByRole("button", { name: "開始" })).toHaveCount(0);
+    await ops.getByRole("button", { name: "閉じる" }).click();
+
+    // 紐づけたまま、ドラッグで動かせる（紐づけは送らず、今のまま残る）
+    await drag(adm, target, { dy: 30 * (await pxPerMinute(adm)) });
+    await expect.poll(async () => (await mustGetItem(name)).startMinute).toBe(10 * 60 + 30);
+    expect((await mustGetItem(name)).roundId).toBe(round.roundId);
+    await expect(adm.locator(".error")).toHaveCount(0);
 
     // 編集で「紐づけない」にすると外れ、押すと編集が開くようになる
     await ops.getByRole("button", { name: "項目を編集" }).click();

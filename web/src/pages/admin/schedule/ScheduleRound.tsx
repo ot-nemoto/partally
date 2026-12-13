@@ -1,5 +1,4 @@
 import { formatScheduleRange, type GameDto, type RoundDto, type ScheduleItemDto } from "@partally/shared";
-import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { Modal } from "../../../components/Modal";
 import { formatRemaining, useRemainingMs } from "../../../components/RoundTimer";
@@ -8,20 +7,14 @@ import { ROUND_STATUS_LABEL, RoundControls, roundPauseLabel, roundView, useRound
 
 /**
  * スケジュールのブロックに出す、紐づけたラウンドの状態（#381）。名前・状態と、開催中なら進み具合・残り時間。
- * ラウンドが見つからなければ（消した）そう出す。時間になったら onTimeUp で読み直す（一覧を読むとサーバが終了する）
+ * ラウンドが見つからなければ（消した）そう出す。時間になったときの読み直しは、スケジュールの画面がまとめて行う
  */
-export function BlockRoundStatus(props: { round: RoundDto | undefined; games: GameDto[]; onTimeUp: () => void }) {
+export function BlockRoundStatus(props: { round: RoundDto | undefined; games: GameDto[] }) {
   const { round } = props;
   const t = useT();
   const lang = useLang();
   const remaining = useRemainingMs(round?.status === "open" ? round.endsAt : undefined);
   const timeUp = remaining === 0;
-  // 時間になったら 1 回だけ読み直す（読み直すたびに作り直される関数で、読み直しが続かないように）
-  const onTimeUp = useRef(props.onTimeUp);
-  onTimeUp.current = props.onTimeUp;
-  useEffect(() => {
-    if (timeUp) onTimeUp.current();
-  }, [timeUp]);
   if (!round) {
     return <span className="schedule-block-round missing">{t("ラウンドが見つかりません", "Round not found")}</span>;
   }

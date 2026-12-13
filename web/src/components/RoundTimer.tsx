@@ -33,23 +33,22 @@ export function formatRemaining(ms: number): string {
 }
 
 /**
- * ラウンドの残り時間（#380）。時間になったら onTimeUp を呼び（サーバが終了する）、終わったことが分かるまで間を空けながら呼び直す。
- * 終わると、呼び出し側がこの部品を外す
+ * 終了の時刻までの残り（ミリ秒）を返し、時間になったら onTimeUp を呼ぶ（サーバが終了する）。終わったことが分かるまで
+ * （endsAt が変わるか無くなるまで）、間を空けながら呼び直す
  */
-export function RoundTimer(props: { endsAt: string; onTimeUp: () => void; className?: string }) {
-  const t = useT();
-  const remaining = useRemainingMs(props.endsAt) ?? 0;
+export function useTimeUpRetry(endsAt: string | undefined, onTimeUp: () => unknown): number | undefined {
+  const remaining = useRemainingMs(endsAt);
   const timeUp = remaining === 0;
-  const onTimeUp = useRef(props.onTimeUp);
-  onTimeUp.current = props.onTimeUp;
+  const callback = useRef(onTimeUp);
+  callback.current = onTimeUp;
   useEffect(() => {
     if (!timeUp) return;
-    onTimeUp.current();
+    callback.current();
     let delay = RETRY_FIRST_MS;
     let timer: ReturnType<typeof setTimeout>;
     const retry = () => {
       timer = setTimeout(() => {
-        onTimeUp.current();
+        callback.current();
         delay = Math.min(delay * 2, RETRY_MAX_MS);
         retry();
       }, delay);
@@ -57,6 +56,17 @@ export function RoundTimer(props: { endsAt: string; onTimeUp: () => void; classN
     retry();
     return () => clearTimeout(timer);
   }, [timeUp]);
+  return remaining;
+}
+
+/**
+ * ラウンドの残り時間（#380）。時間になったら onTimeUp を呼び（サーバが終了する）、終わったことが分かるまで間を空けながら呼び直す。
+ * 終わると、呼び出し側がこの部品を外す
+ */
+export function RoundTimer(props: { endsAt: string; onTimeUp: () => void; className?: string }) {
+  const t = useT();
+  const remaining = useTimeUpRetry(props.endsAt, props.onTimeUp) ?? 0;
+  const timeUp = remaining === 0;
   const end = formatRecentTime(props.endsAt);
   return (
     <p className={`round-timer${timeUp ? " round-timer-up" : ""} ${props.className ?? ""}`} role="timer">
