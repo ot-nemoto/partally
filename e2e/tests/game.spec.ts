@@ -1552,7 +1552,7 @@ test.describe("形式別", () => {
 
     await adm.goto("/admin/prizes");
     await adm.getByRole("button", { name: "景品を登録" }).click();
-    const prize = adm.locator("dialog[open]");
+    const prize = adm.locator("dialog.prize-dialog[open]");
     await prize.getByLabel("名前", { exact: true }).fill(name);
     await cancelPicker(prize);
     await expect(prize).toBeVisible();
