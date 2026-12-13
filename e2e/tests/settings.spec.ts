@@ -947,10 +947,16 @@ test.describe("景品", () => {
     const add = adm.getByRole("button", { name: "景品を登録" });
     expect((await line.boundingBox())!.x).toBeLessThan((await add.boundingBox())!.x);
     // 画面を低くして一覧の下までスクロールしても、合計はタイトルの行と一緒に見えている
+    // （スクロールする前の合計の下の端より下までスクロールし、そこでも合計がタイトルの行の中に全部見えていること）
     await adm.setViewportSize({ width: 1280, height: 420 });
-    await adm.locator("article.prize-card").last().scrollIntoViewIfNeeded();
-    await expect.poll(() => adm.evaluate(() => window.scrollY)).toBeGreaterThan(0);
-    await expect(line).toBeInViewport();
+    const bottomBefore = await line.evaluate((el) => el.getBoundingClientRect().bottom + window.scrollY);
+    await adm.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await expect.poll(() => adm.evaluate(() => window.scrollY)).toBeGreaterThan(bottomBefore);
+    const bar = (await adm.locator(".title-bar").boundingBox())!;
+    const box = (await line.boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(bar.y);
+    expect(box.y + box.height).toBeLessThanOrEqual(bar.y + bar.height);
+    await expect(line).toBeInViewport({ ratio: 1 });
     await adm.setViewportSize({ width: 1280, height: 720 });
 
     // 編集で割り当てを増やすと、合計がすぐ変わる
