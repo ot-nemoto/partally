@@ -536,7 +536,9 @@ export function AdminSchedule() {
             className="primary"
             disabled={locked}
             onClick={() => {
-              const start = list.length ? Math.min(last, DAY_MINUTES - NEW_DURATION) : DEFAULT_RANGE.start + 60;
+              // ふつうの列の項目を、いちばん遅く終わるふつうの項目の後ろに作る（ラウンドの列の項目は数えない）
+              const lastEnd = Math.max(...list.map((i) => i.startMinute + i.durationMinutes));
+              const start = list.length ? Math.min(lastEnd, DAY_MINUTES - NEW_DURATION) : DEFAULT_RANGE.start + 60;
               setEditing({ startMinute: start, durationMinutes: NEW_DURATION });
             }}
           >

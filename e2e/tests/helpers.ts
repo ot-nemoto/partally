@@ -126,8 +126,9 @@ export async function stopOpenGamesAndRounds(admin: AdminApi) {
  * 残すと同じ時刻に流すたびに列が増え（上限 50 列）、後のテストの「いま」も変わるので、テストの終わりに片付ける
  */
 export async function deleteScheduleItems(admin: AdminApi, titles: string[]) {
-  const { items } = await admin.get("/admin/schedule");
-  for (const item of items as { itemId: string; title: string }[]) {
+  // ラウンドの列の項目（#388）も、タイトル（ラウンドの名前）で消す
+  const { items, roundItems = [] } = await admin.get("/admin/schedule");
+  for (const item of [...items, ...roundItems] as { itemId: string; title: string }[]) {
     if (titles.includes(item.title)) await admin.del(`/admin/schedule/${item.itemId}`);
   }
 }
