@@ -820,9 +820,13 @@ export class DynamoRepository implements Repository {
     // 列の名前も、省いたら今のまま、"" なら消す
     const setColumnName = changes.columnName !== undefined && changes.columnName !== "";
     const columnName = setColumnName ? ", #columnName = :columnName" : "";
+    // 紐づけたラウンドも、省いたら今のまま、"" なら外す
+    const setRoundId = changes.roundId !== undefined && changes.roundId !== "";
+    const roundId = setRoundId ? ", roundId = :roundId" : "";
     const removes = [
       ...(changes.color === "" ? ["#color"] : []),
       ...(changes.columnName === "" ? ["#columnName"] : []),
+      ...(changes.roundId === "" ? ["roundId"] : []),
     ];
     const remove = removes.length > 0 ? ` REMOVE ${removes.join(", ")}` : "";
     try {
@@ -830,7 +834,7 @@ export class DynamoRepository implements Repository {
         new UpdateCommand({
           TableName: this.tableName,
           Key: keys.scheduleItem(itemId),
-          UpdateExpression: `SET #title = :title, #detail = :detail, startMinute = :start, durationMinutes = :duration, updatedAt = :updatedAt${column}${hidden}${color}${columnName}${remove}`,
+          UpdateExpression: `SET #title = :title, #detail = :detail, startMinute = :start, durationMinutes = :duration, updatedAt = :updatedAt${column}${hidden}${color}${columnName}${roundId}${remove}`,
           ConditionExpression: "attribute_exists(PK)",
           ExpressionAttributeNames: {
             "#title": "title",
@@ -850,6 +854,7 @@ export class DynamoRepository implements Repository {
             ...(changes.hidden === undefined ? {} : { ":hidden": changes.hidden }),
             ...(setColor ? { ":color": changes.color } : {}),
             ...(setColumnName ? { ":columnName": changes.columnName } : {}),
+            ...(setRoundId ? { ":roundId": changes.roundId } : {}),
           },
           ReturnValues: "ALL_NEW",
         }),
@@ -1703,6 +1708,7 @@ function toScheduleItemRecord(item: Record<string, unknown>): ScheduleItemRecord
     ...(item.hidden === true ? { hidden: true } : {}),
     ...(isScheduleColor(item.color) ? { color: item.color } : {}),
     ...(typeof item.columnName === "string" && item.columnName ? { columnName: item.columnName } : {}),
+    ...(typeof item.roundId === "string" && item.roundId ? { roundId: item.roundId } : {}),
     createdAt: item.createdAt as string,
     updatedAt: item.updatedAt as string,
   };

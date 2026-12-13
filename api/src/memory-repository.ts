@@ -341,8 +341,11 @@ export class MemoryRepository implements Repository {
   async updateScheduleItem(itemId: string, changes: ScheduleItemChanges, updatedAt: string) {
     const item = this.scheduleItems.get(itemId);
     if (!item) throw new NotFoundError();
-    const { color, columnName, ...rest } = changes;
+    const { color, columnName, roundId, ...rest } = changes;
     Object.assign(item, clone(rest), { updatedAt });
+    // 紐づけたラウンドも、省いたら今のまま、"" なら外す
+    if (roundId === "") delete item.roundId;
+    else if (roundId !== undefined) item.roundId = roundId;
     // 色は、省いたら今のまま、"" なら消す（標準に戻す）
     if (color === "") delete item.color;
     else if (color !== undefined) item.color = color;

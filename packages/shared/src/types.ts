@@ -345,6 +345,8 @@ export interface ScheduleItemDto {
   color?: ScheduleColor;
   /** 置いた列の名前（列ごとにそろう）。名前の無い列なら無い */
   columnName?: string;
+  /** 紐づけたラウンド（#381。管理画面の一覧だけに付け、参加者には返さない）。ラウンドを消しても残る */
+  roundId?: string;
 }
 
 /** スケジュール（開始時刻の早い順）とイベントの日付 */

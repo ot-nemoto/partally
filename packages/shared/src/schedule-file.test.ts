@@ -57,6 +57,14 @@ describe("スケジュールの JSON", () => {
     expect(errorOf(file({ items: [{ ...named[1], columnName: "あ".repeat(21) }] }))).toContain("1 件目（準備）");
   });
 
+  it("紐づけたラウンドは書き出さず、ファイルにあっても読まない（ラウンドの ID は環境ごとに違うため。#381）", () => {
+    const linked = [{ title: "クイズ", detail: "", startMinute: 0, durationMinutes: 30, roundId: "R1" }];
+    const text = buildScheduleFile({ items: linked }, "t");
+    expect(JSON.parse(text).items[0]).not.toHaveProperty("roundId");
+    const read = readScheduleFile(file({ items: linked }));
+    expect(read.ok && read.items[0]).not.toHaveProperty("roundId");
+  });
+
   it("形の違うファイルや、項目の決まりに合わない中身は、理由を出して何も取り込まない", () => {
     expect(errorOf("{")).toContain("JSON の形になっていません");
     expect(errorOf(file({ format: "partally-prizes" }))).toContain("スケジュールのエクスポートの形ではありません");
