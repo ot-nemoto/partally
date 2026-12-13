@@ -517,8 +517,11 @@ test.describe("管理画面のタイムライン", () => {
     await expect.poll(async () => (await mustGetItem(name)).startMinute).toBe(10 * 60 + 30);
     expect((await mustGetItem(name)).roundId).toBe(round.roundId);
     await expect(adm.locator(".error")).toHaveCount(0);
+    // ドラッグは押したことにならず、操作の画面は開かない
+    await expect(ops).toHaveCount(0);
 
     // 編集で「紐づけない」にすると外れ、押すと編集が開くようになる
+    await target.click();
     await ops.getByRole("button", { name: "項目を編集" }).click();
     const dialog = adm.locator("dialog[open]");
     await expect(dialog.getByLabel("ラウンド（任意）")).toHaveValue(round.roundId);
