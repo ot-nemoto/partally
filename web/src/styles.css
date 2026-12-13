@@ -2184,6 +2184,16 @@ table.game-number-answers td.game-voters {
   font-size: 1.1rem;
 }
 
+.prize-totals {
+  margin: 0 0 12px;
+}
+
+/* 割り当てていない景品が残っているときは目立たせる */
+.prize-totals-left {
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .prize-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));

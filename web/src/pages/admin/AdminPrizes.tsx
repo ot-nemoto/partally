@@ -67,6 +67,10 @@ export function AdminPrizes() {
   }
 
   const byPosition = prizesByPosition(prizes ?? []);
+  // 全景品の合計（割り当ての漏れに気づけるように。#378）
+  const totalQuantity = (prizes ?? []).reduce((sum, p) => sum + p.quantity, 0);
+  const totalAssigned = (prizes ?? []).reduce((sum, p) => sum + p.positions.length, 0);
+  const totalLeft = totalQuantity - totalAssigned;
 
   return (
     <section className="admin-prizes">
@@ -89,6 +93,15 @@ export function AdminPrizes() {
       {prizes && prizes.length > 0 && (
         <>
           <h2>{t("登録した景品", "Prizes")}</h2>
+          <p className="prize-totals">
+            {t(
+              `景品 ${prizes.length} 種類・数量 ${totalQuantity} 個のうち ${totalAssigned} 個を割り当て済み`,
+              `${prizes.length} ${prizes.length === 1 ? "prize" : "prizes"} · ${totalAssigned} of ${totalQuantity} assigned`,
+            )}
+            <span className={totalLeft > 0 ? "prize-totals-left" : "muted"}>
+              {totalLeft > 0 ? t(`（残り ${totalLeft}）`, ` (${totalLeft} left)`) : t("（残りなし）", " (none left)")}
+            </span>
+          </p>
           <div className="prize-grid">
             {prizes.map((p) => (
               <article key={p.prizeId} className="card prize-card">
