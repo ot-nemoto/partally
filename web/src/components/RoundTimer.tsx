@@ -1,0 +1,61 @@
+import { useEffect, useRef, useState } from "react";
+import { formatRecentTime } from "../format";
+import { useT } from "../i18n";
+
+/** 残り時間を数え直す間 */
+const TICK_MS = 1_000;
+/** 時間になった後も終わったことが分からないとき（端末の時計のずれなど）に、もう一度読み直すまでの間 */
+const RETRY_MS = 5_000;
+
+/** 終了の時刻までの残り（ミリ秒。過ぎていれば 0）。1 秒ごとに数え直す */
+export function useRemainingMs(endsAt: string | undefined): number | undefined {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!endsAt) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), TICK_MS);
+    return () => clearInterval(timer);
+  }, [endsAt]);
+  return endsAt ? Math.max(0, Date.parse(endsAt) - now) : undefined;
+}
+
+/** 「12:05」「1:02:05」の形（切り上げた秒で） */
+export function formatRemaining(ms: number): string {
+  const total = Math.ceil(ms / 1000);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = String(total % 60).padStart(2, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
+}
+
+/**
+ * ラウンドの残り時間（#380）。時間になったら onTimeUp を呼び（サーバが終了する）、終わったことが分かるまで少しおきに呼び直す。
+ * 終わると、呼び出し側がこの部品を外す
+ */
+export function RoundTimer(props: { endsAt: string; onTimeUp: () => void; className?: string }) {
+  const t = useT();
+  const remaining = useRemainingMs(props.endsAt) ?? 0;
+  const timeUp = remaining === 0;
+  const onTimeUp = useRef(props.onTimeUp);
+  onTimeUp.current = props.onTimeUp;
+  useEffect(() => {
+    if (!timeUp) return;
+    onTimeUp.current();
+    const timer = setInterval(() => onTimeUp.current(), RETRY_MS);
+    return () => clearInterval(timer);
+  }, [timeUp]);
+  const end = formatRecentTime(props.endsAt);
+  return (
+    <p className={`round-timer${timeUp ? " round-timer-up" : ""} ${props.className ?? ""}`} role="timer">
+      {timeUp ? (
+        t("時間になりました", "Time’s up")
+      ) : (
+        <>
+          {t("残り ", "")}
+          <strong className="round-timer-left">{formatRemaining(remaining)}</strong>
+          {t(`（${end} に終了）`, ` left (ends at ${end})`)}
+        </>
+      )}
+    </p>
+  );
+}

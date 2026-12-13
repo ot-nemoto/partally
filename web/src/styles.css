@@ -3331,6 +3331,30 @@ table.import-table td.nowrap {
   font-size: 0.95rem;
 }
 
+/* ラウンドの残り時間（#380。参加者の画面と、管理画面のラウンドのカード） */
+.round-timer {
+  margin: 0 0 1rem;
+  padding: 0.4rem 0.75rem;
+  border-radius: 0.5rem;
+  background: var(--notice-bg);
+}
+
+.round-timer-left {
+  font-size: 1.2rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.round-timer-up {
+  background: var(--error-bg);
+  color: var(--danger);
+  font-weight: bold;
+}
+
+.round-card .round-timer {
+  margin: 0.25rem 0 0;
+  padding: 0.2rem 0.6rem;
+}
+
 /* ラウンド（管理画面のゲームの上） */
 .rounds {
   margin-bottom: 2rem;

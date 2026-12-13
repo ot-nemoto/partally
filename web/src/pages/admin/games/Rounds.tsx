@@ -7,6 +7,7 @@ import {
   type NextQuestionRequest,
   ROUND_GAMES_MAX,
   ROUND_NAME_MAX_LENGTH,
+  ROUND_TIME_LIMIT_MAX,
   type RoundDto,
   type RoundMode,
   type RoundResponse,
@@ -17,6 +18,8 @@ import { type FormEvent, useState } from "react";
 import { api, errorMessage } from "../../../api";
 import { confirmDialog } from "../../../components/ConfirmDialog";
 import { Modal } from "../../../components/Modal";
+import { NumberField } from "../../../components/NumberField";
+import { RoundTimer } from "../../../components/RoundTimer";
 import { formatRecentTime } from "../../../format";
 import { type Lang, tr, useLang, useT } from "../../../i18n";
 import { FORMAT_ICON } from "./formats";
@@ -317,6 +320,11 @@ export function RoundsSection(props: {
                   {t(`${formatRecentTime(r.confirmedAt)} に終了`, `Ended at ${formatRecentTime(r.confirmedAt)}`)}
                 </span>
               )}
+              {r.timeLimitMinutes !== undefined && r.status !== "open" && (
+                <span className="muted small round-time-limit">
+                  {t(`制限時間 ${r.timeLimitMinutes} 分`, `${r.timeLimitMinutes} min limit`)}
+                </span>
+              )}
               {r.status === "draft" && (
                 <button
                   type="button"
@@ -352,6 +360,10 @@ export function RoundsSection(props: {
                 </button>
               )}
             </header>
+            {/* 時間になったら読み直す（一覧を読むとサーバが終了する） */}
+            {r.status === "open" && r.endsAt && (
+              <RoundTimer endsAt={r.endsAt} onTimeUp={() => void props.onChanged()} className="small" />
+            )}
             {problems.length > 0 && (
               <div id={problemId} className="game-problem small">
                 <p>
@@ -504,6 +516,8 @@ function RoundDialog(props: {
   const [name, setName] = useState(props.round?.name ?? "");
   const [gameIds, setGameIds] = useState<string[]>(props.round?.gameIds ?? []);
   const [mode, setMode] = useState<RoundMode>(props.round?.mode ?? "all");
+  // 制限時間（分）。空欄（NaN）は無し
+  const [timeLimit, setTimeLimit] = useState(props.round?.timeLimitMinutes ?? Number.NaN);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const editable = (props.round?.status ?? "draft") === "draft";
@@ -527,7 +541,7 @@ function RoundDialog(props: {
     setSaving(true);
     setError(undefined);
     try {
-      const body = { name, gameIds, mode };
+      const body = { name, gameIds, mode, timeLimitMinutes: Number.isNaN(timeLimit) ? null : timeLimit };
       const res = props.round
         ? await api<RoundResponse>("PUT", `/admin/rounds/${props.round.roundId}`, body)
         : await api<RoundResponse>("POST", "/admin/rounds", body);
@@ -571,6 +585,20 @@ function RoundDialog(props: {
             </label>
           ))}
         </fieldset>
+        <NumberField
+          label={t("制限時間（分）", "Time limit (minutes)")}
+          value={timeLimit}
+          min={1}
+          max={ROUND_TIME_LIMIT_MAX}
+          onChange={setTimeLimit}
+          optional
+        />
+        <p className="muted small round-time-limit-note">
+          {t(
+            "開始からこの時間がたつと、自動で終了してポイントが入ります（1 問ずつ出すときは、出している問題で終わり、残りの問題は出しません）。空欄なら自動では終了しません。開始中にも直せます。",
+            "When this much time has passed since the start, the round ends automatically and points are awarded (one at a time: it ends on the current question, and the rest aren’t shown). Leave it empty to never end automatically. You can change it while the round is live.",
+          )}
+        </p>
         <h3 className="small">
           {t(`入れるゲーム（出す順。${ROUND_GAMES_MAX} 問まで）`, `Games (in order, up to ${ROUND_GAMES_MAX})`)}
         </h3>
