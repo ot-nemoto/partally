@@ -80,27 +80,29 @@ export function useApiTest() {
       ((await request("GET", "/api/game-results")).body.rounds as { games: any[] }[]).flatMap((r) => r.games),
     /**
      * 終了したゲームを、終了したラウンドに入れる（1 問ずつ開始・終了したゲームの結果を見るため。リポジトリに直接作る）。
-     * gameIds を省くと、終了したゲームのうちラウンドに入っていないものを、終了した順に入れる。
-     * ラウンドの終了の時刻は、中のゲームのいちばん遅い終了の時刻にする
+     * 本物の API で作れる状態だけにするため、終了していないゲームを渡すと失敗にし、1 つのラウンドの中のゲームはどれも
+     * 同じ時刻に終了したものだけにする（まとめて出すラウンドと同じ）。gameIds を省くと、終了したゲームのうちラウンドに
+     * 入っていないものを、ゲームごとに 1 つずつのラウンドに入れる
      */
-    roundOf: async (ids?: string[], name = "ラウンド") => {
-      const inRound = new Set((await t.repo.listRounds()).flatMap((r) => r.gameIds));
-      const gameIds =
-        ids ??
-        (await t.repo.listGames())
+    roundOf: async (ids?: string[]) => {
+      if (!ids) {
+        const inRound = new Set((await t.repo.listRounds()).flatMap((r) => r.gameIds));
+        const games = (await t.repo.listGames())
           .filter((g) => g.status === "confirmed" && !inRound.has(g.gameId))
-          .sort((a, b) => (a.confirmedAt ?? "").localeCompare(b.confirmedAt ?? ""))
-          .map((g) => g.gameId);
-      const games = await Promise.all(gameIds.map((id) => t.repo.getGame(id)));
-      const confirmedAt = games
-        .map((g) => g?.confirmedAt ?? "")
-        .sort()
-        .at(-1);
-      const at = confirmedAt || "2026-01-01T00:00:00.000Z";
+          .sort((a, b) => (a.confirmedAt ?? "").localeCompare(b.confirmedAt ?? ""));
+        for (const g of games) await t.roundOf([g.gameId]);
+        return;
+      }
+      const games = await Promise.all(ids.map((id) => t.repo.getGame(id)));
+      const times = new Set(games.map((g) => (g?.status === "confirmed" ? g.confirmedAt : undefined)));
+      if (times.has(undefined)) throw new Error(`roundOf: 終了していないゲームがある（${ids.join(", ")}）`);
+      if (times.size > 1)
+        throw new Error(`roundOf: 終了した時刻が違うゲームは 1 つのラウンドに入れない（${ids.join(", ")}）`);
+      const at = [...times][0] as string;
       await t.repo.createRound({
         roundId: `R${++roundSeq}`,
-        name,
-        gameIds,
+        name: `ラウンド ${roundSeq}`,
+        gameIds: ids,
         status: "confirmed",
         position: roundSeq,
         createdAt: at,

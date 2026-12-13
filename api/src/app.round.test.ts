@@ -410,6 +410,14 @@ describe("API", () => {
         tick();
         await admin("POST", `/api/admin/rounds/${seq.roundId}/unconfirm`);
         expect(await results()).toEqual([["まとめて", ["B2", "B1"]]]);
+
+        // 中のゲームを削除すると、そのゲームだけ消える
+        expect((await admin("DELETE", `/api/admin/games/${b1.gameId}`)).status).toBe(200);
+        expect(await results()).toEqual([["まとめて", ["B2"]]]);
+        // 終了したラウンドを削除すると、中のゲームは終了したまま残るが、結果は返さない
+        expect((await admin("DELETE", `/api/admin/rounds/${batch.roundId}`)).status).toBe(200);
+        expect((await t.repo.getGame(b2.gameId))?.status).toBe("confirmed");
+        expect(await results()).toEqual([]);
       } finally {
         vi.useRealTimers();
       }
