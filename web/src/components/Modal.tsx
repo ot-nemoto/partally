@@ -38,8 +38,11 @@ export function Modal(props: {
       onCancel={(e) => {
         // Esc で閉じるかどうかはこちらで決め、表示状態は React 側で管理する。
         // ダイアログの中で開いたダイアログ（プレビューの中の詳細など）の Esc で、外側まで閉じないよう止める
-        e.preventDefault();
         e.stopPropagation();
+        // 閉じるのは <dialog> 自身の cancel（Esc）のときだけ。中のファイルの入力欄で選ぶ画面をキャンセルすると、
+        // ブラウザがその欄に泡立つ cancel を送り、ここにも届くが、そのときは閉じない（#394）
+        if (e.target !== e.currentTarget) return;
+        e.preventDefault();
         if (closable) onClose();
       }}
       onPointerDown={(e) => {
