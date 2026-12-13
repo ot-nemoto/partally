@@ -3,9 +3,11 @@ import {
   placedScheduleColumnName,
   placedScheduleHidden,
   SCHEDULE_COLUMNS_MAX,
+  type ScheduleLockResponse,
   scheduleColumnDeleteRequestSchema,
   scheduleColumnRequestSchema,
   scheduleItemRequestSchema,
+  scheduleLockRequestSchema,
   visibleSchedule,
 } from "@partally/shared";
 import type { Hono } from "hono";
@@ -13,6 +15,10 @@ import { sortSchedule, toScheduleItemDto } from "../dto.js";
 import { type Env, fail, parseBody } from "../http.js";
 import { NotFoundError, type ScheduleItemRecord, type ScheduleLayoutChange } from "../repository.js";
 import type { AppContext } from "./context.js";
+
+/** ロック中にスケジュールを変えようとしたときの理由 */
+export const SCHEDULE_LOCKED_MESSAGE =
+  "スケジュールはロック中です。変えるときは、スケジュールの画面でロックを外してください";
 
 export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
   const { repo, now, newId, requireUser } = ctx;
@@ -64,8 +70,25 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
   });
 
   app.get("/admin/schedule", async (c) => {
-    const [items, settings] = await Promise.all([repo.listScheduleItems(), repo.getSettings()]);
-    return c.json({ items: sortSchedule(items), date: settings.scheduleDate });
+    const [items, settings, locked] = await Promise.all([
+      repo.listScheduleItems(),
+      repo.getSettings(),
+      repo.getScheduleLocked(),
+    ]);
+    return c.json({ items: sortSchedule(items), date: settings.scheduleDate, locked });
+  });
+
+  // ロックの切り替え（#379）。ロック中は、下の項目・列の変更をすべて断る（ほかの幹事の画面・データの取り込みからも）
+  app.put("/admin/schedule/lock", async (c) => {
+    const body = await parseBody(c, scheduleLockRequestSchema);
+    if (!body.ok) return body.response;
+    await repo.setScheduleLocked(body.data.locked, now().toISOString());
+    return c.json({ locked: body.data.locked } satisfies ScheduleLockResponse);
+  });
+  app.on(["POST", "PUT", "DELETE"], ["/admin/schedule", "/admin/schedule/*"], async (c, next) => {
+    if (c.req.path.endsWith("/admin/schedule/lock")) return next();
+    if (await repo.getScheduleLocked()) return fail(c, 409, "invalid_state", SCHEDULE_LOCKED_MESSAGE);
+    return next();
   });
 
   app.post("/admin/schedule", async (c) => {

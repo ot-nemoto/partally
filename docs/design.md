@@ -534,7 +534,8 @@ sequenceDiagram
 | POST | `/api/admin/prizes` | 景品を登録する `{name, description?, adminNote?, quantity, positions, imageId?}`。割り当てが数量を超える・順位が重複するときは 400。`imageId` は受け口にアップロード済みであること（無い・別の景品で使った画像は 400 `image_not_uploaded`。画面は、保存し直すときに前にアップロードした画像を使い回し、これが返ったときだけアップロードし直す）。保存時に配信する領域へ移す |
 | PUT | `/api/admin/prizes/{prizeId}` | 景品を直す（登録と同じ形）。`imageId` を省くと画像を外す。差し替え・外した画像は消す |
 | DELETE | `/api/admin/prizes/{prizeId}` | 景品を削除（画像も消す） |
-| GET | `/api/admin/schedule` | スケジュール（開始時刻の早い順）とイベントの日付 |
+| GET | `/api/admin/schedule` | スケジュール（開始時刻の早い順）とイベントの日付、ロック中か `locked` |
+| PUT | `/api/admin/schedule/lock` | ロックの切り替え `{locked}`（#379）。ロック中は、下の項目・列の `POST`・`PUT`・`DELETE` と、`PUT /api/admin/settings` でのイベントの日付の変更を 409 で断る（ほかの設定は保存できる）。ロックの状態は 1 つの項目（`PK=SCHEDULE_LOCK`, `SK=GLOBAL`）に `locked` と `updatedAt` を持つ（記録が無ければロックしていない） |
 | POST | `/api/admin/schedule` | 項目を作る `{title, detail, startMinute, durationMinutes, column?, hidden?, color?}`（時刻は 0:00 からの分。長さは 5 分以上、終わりは 24:00 まで。列は 0〜49 で、省くと左端。色は `SCHEDULE_COLORS` の名前か `""`（標準）で、省くと標準。違えば 400）。同じ列のほかの項目と重なれば、すぐ右に列を足して移し、何もない列は詰める（`arrangeScheduleColumns`）。置いた列にほかの項目があれば、`hidden` はその列に合わせる（`placedScheduleHidden`。省いて新しい列なら見せる）。列・`hidden` が変わった項目は、その値だけを保存し直す（`setScheduleLayout`） |
 | PUT | `/api/admin/schedule/{itemId}` | 項目を直す（作るときと同じ形。タイムラインのドラッグでも使う。`column`・`hidden`・`color` を省くと今のまま。`color` を `""` にすると標準に戻す（属性を消す））。重なり・空いた列・見せるかの扱いは作るときと同じ |
 | PUT | `/api/admin/schedule/columns/{column}` | 列を参加者に見せるか・列の名前 `{hidden?, name?}`（どちらか 1 つ以上。省いたものは今のまま、`name` の `""` は名前を消す）。今の並びでその列にある項目をまとめて切り替え（列を持たない項目は、ほかの列も含めて今の列を保存する）、スケジュール全体を返す（`GET` と同じ形）。項目の無い列は 404 |

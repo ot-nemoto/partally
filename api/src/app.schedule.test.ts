@@ -421,5 +421,66 @@ describe("API", () => {
       expect(res.status).toBe(200);
       expect(res.body).toMatchObject({ date: "2026-12-20", items: [{ title: "開場", startMinute: 1080 }] });
     });
+
+    it("ロック中は、項目の追加・更新・削除、列の名前・見せるかの切り替え・列の削除、イベントの日付の変更を 409 で断り、外すとまた変えられる（#379）", async () => {
+      const admin = await t.adminClient();
+      const created = await admin("POST", "/api/admin/schedule", {
+        title: "開場",
+        detail: "",
+        startMinute: 18 * 60,
+        durationMinutes: 15,
+      });
+      const id = created.body.item.itemId;
+      expect((await admin("GET", "/api/admin/schedule")).body.locked).toBe(false);
+
+      const locked = await admin("PUT", "/api/admin/schedule/lock", { locked: true });
+      expect(locked.status).toBe(200);
+      expect(locked.body).toEqual({ locked: true });
+      expect((await admin("GET", "/api/admin/schedule")).body.locked).toBe(true);
+
+      const item = { title: "乾杯", detail: "", startMinute: 18 * 60 + 15, durationMinutes: 10 };
+      const attempts = [
+        await admin("POST", "/api/admin/schedule", item),
+        await admin("PUT", `/api/admin/schedule/${id}`, { ...item, title: "開場" }),
+        await admin("DELETE", `/api/admin/schedule/${id}`),
+        await admin("PUT", "/api/admin/schedule/columns/0", { name: "ステージ" }),
+        await admin("PUT", "/api/admin/schedule/columns/0", { hidden: true }),
+        await admin("DELETE", "/api/admin/schedule/columns/0", { itemIds: [id] }),
+      ];
+      for (const res of attempts) {
+        expect(res.status).toBe(409);
+        expect(res.body.message).toContain("ロック中");
+      }
+      // 何も変わっていない
+      const after = (await admin("GET", "/api/admin/schedule")).body.items;
+      expect(after).toEqual([expect.objectContaining({ itemId: id, title: "開場", startMinute: 1080, hidden: false })]);
+      expect(after[0]).not.toHaveProperty("columnName");
+
+      // イベントの日付は変えられないが、ほかの設定（日付が同じまま）は保存できる
+      const { settings } = (await admin("GET", "/api/admin/settings")).body;
+      const dated = await admin("PUT", "/api/admin/settings", { ...settings, scheduleDate: "2026-12-20" });
+      expect(dated.status).toBe(409);
+      expect(dated.body.message).toContain("ロック中");
+      expect((await admin("PUT", "/api/admin/settings", { ...settings, rankingVisible: true })).status).toBe(200);
+      expect((await admin("GET", "/api/admin/settings")).body.settings).toMatchObject({
+        scheduleDate: "",
+        rankingVisible: true,
+      });
+
+      // 参加者のスケジュールには、ロックの状態を付けない
+      await admin("PUT", "/api/admin/settings", { ...settings, rankingVisible: true, scheduleVisible: true });
+      const a = await t.register("田中");
+      const shown = await a.request("GET", "/api/schedule");
+      expect(shown.status).toBe(200);
+      expect(shown.body).not.toHaveProperty("locked");
+
+      // 外すとまた変えられる
+      expect((await admin("PUT", "/api/admin/schedule/lock", { locked: false })).body).toEqual({ locked: false });
+      expect((await admin("POST", "/api/admin/schedule", item)).status).toBe(201);
+      expect((await admin("PUT", "/api/admin/settings", { ...settings, scheduleDate: "2026-12-20" })).status).toBe(200);
+      // ロックの切り替えも管理者だけ
+      expect((await a.request("PUT", "/api/admin/schedule/lock", { locked: true })).status).toBe(401);
+      expect((await admin("PUT", "/api/admin/schedule/lock", { locked: "yes" })).status).toBe(400);
+    });
   });
 });

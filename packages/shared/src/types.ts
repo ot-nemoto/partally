@@ -352,6 +352,13 @@ export interface ScheduleResponse {
   items: ScheduleItemDto[];
   /** YYYY-MM-DD。空なら日付を決めていない */
   date: string;
+  /** ロック中か（管理画面の一覧だけに付ける。ロック中は項目・列・日付を変えられない。#379） */
+  locked?: boolean;
+}
+
+/** スケジュールのロックの切り替えの応答 */
+export interface ScheduleLockResponse {
+  locked: boolean;
 }
 
 export interface ScheduleItemResponse {

@@ -89,6 +89,24 @@ describe("DynamoRepository", () => {
     });
   });
 
+  describe("スケジュールのロック（#379）", () => {
+    it("ロックの状態を 1 つの項目に保存し、読むときは記録が無ければロックしていない", async () => {
+      ddb.on(PutCommand).resolves({});
+      await repo.setScheduleLocked(true, "2026-01-01T18:00:00.000Z");
+      expect(ddb.commandCalls(PutCommand)[0]!.args[0].input).toMatchObject({
+        Item: { PK: "SCHEDULE_LOCK", SK: "GLOBAL", locked: true, updatedAt: "2026-01-01T18:00:00.000Z" },
+      });
+      ddb.on(GetCommand).resolves({ Item: { PK: "SCHEDULE_LOCK", SK: "GLOBAL", locked: true } });
+      expect(await repo.getScheduleLocked()).toBe(true);
+      expect(ddb.commandCalls(GetCommand)[0]!.args[0].input).toMatchObject({
+        Key: { PK: "SCHEDULE_LOCK", SK: "GLOBAL" },
+        ConsistentRead: true,
+      });
+      ddb.on(GetCommand).resolves({});
+      expect(await repo.getScheduleLocked()).toBe(false);
+    });
+  });
+
   describe("イベントの終了", () => {
     const record = {
       endedAt: "2026-01-01T21:00:00.000Z",

@@ -15,6 +15,8 @@ import {
   type ScheduleItemDto,
   type ScheduleItemRequest,
   type ScheduleItemResponse,
+  type ScheduleLockRequest,
+  type ScheduleLockResponse,
   type ScheduleResponse,
   type SettingsResponse,
   scheduleColumnName,
@@ -25,6 +27,7 @@ import { confirmDialog } from "../../components/ConfirmDialog";
 import { Modal } from "../../components/Modal";
 import { PageTitle } from "../../components/PageTitle";
 import { SCHEDULE_COLOR_LABELS, ScheduleBlockDetail, scheduleColorClass } from "../../components/ScheduleTimeline";
+import { SwitchField } from "../../components/SwitchField";
 import { useFreshList } from "../../hooks/useFreshList";
 import { useOnReload } from "../../hooks/useReload";
 import { MIN_PX_PER_MINUTE, useScheduleScale } from "../../hooks/useScheduleScale";
@@ -103,6 +106,9 @@ export function AdminSchedule() {
   const t = useT();
   const [items, setItems] = useState<ScheduleItemDto[]>();
   const [date, setDate] = useState("");
+  /** ロック中か（サーバに保存し、ほかの幹事の画面もロックされる。ロック中は項目・列・日付を変えられない。#379） */
+  const [locked, setLocked] = useState(false);
+  const [lockBusy, setLockBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [editing, setEditing] = useState<Editing>();
   const [previewing, setPreviewing] = useState(false);
@@ -122,6 +128,7 @@ export function AdminSchedule() {
       const res = await api<ScheduleResponse>("GET", "/admin/schedule");
       setItems(merge(res.items));
       setDate(res.date);
+      setLocked(res.locked === true);
       setError(undefined);
     } catch (e) {
       setError(errorMessage(e));
@@ -131,6 +138,26 @@ export function AdminSchedule() {
     void load();
   }, [load]);
   useOnReload(load);
+
+  async function toggleLock(next: boolean) {
+    setLockBusy(true);
+    try {
+      const res = await api<ScheduleLockResponse>("PUT", "/admin/schedule/lock", {
+        locked: next,
+      } satisfies ScheduleLockRequest);
+      setLocked(res.locked);
+      // 編集・名前付けの途中でロックしたら閉じる（保存しても断られるため）
+      if (res.locked) {
+        setEditing(undefined);
+        setNaming(undefined);
+      }
+      setError(undefined);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setLockBusy(false);
+    }
+  }
 
   async function saveDate(next: string) {
     setDate(next);
@@ -287,7 +314,7 @@ export function AdminSchedule() {
   });
 
   function onBlockPointerDown(e: ReactPointerEvent<HTMLElement>, item: ScheduleItemDto, mode: Drag["mode"]) {
-    if (e.button !== 0 || drag) return;
+    if (e.button !== 0 || drag || locked) return;
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
     const grid = e.currentTarget.closest(".schedule-grid")?.getBoundingClientRect();
@@ -339,7 +366,7 @@ export function AdminSchedule() {
   // 空いている所を押して（指なら軽く触れて）離したら、その時刻に新しい項目を作る。スクロールしたときは作らない
   const [press, setPress] = useState<{ pointerId: number; y: number; minute: number; column: number }>();
   function onGridPointerDown(e: ReactPointerEvent<HTMLDivElement>) {
-    if (e.button !== 0 || e.target !== e.currentTarget) return;
+    if (e.button !== 0 || e.target !== e.currentTarget || locked) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const top = rect.top;
     const column = clamp(Math.floor(((e.clientX - rect.left) / (rect.width || 1)) * columnCount), 0, columnCount - 1);
@@ -367,14 +394,23 @@ export function AdminSchedule() {
         <div className="title-actions">
           <label className="schedule-date">
             {t("日付", "Date")}
-            <input type="date" value={date} onChange={(e) => void saveDate(e.target.value)} />
+            <input type="date" value={date} onChange={(e) => void saveDate(e.target.value)} disabled={locked} />
           </label>
+          <div className="schedule-lock">
+            <SwitchField
+              label={t("ロック", "Lock")}
+              checked={locked}
+              disabled={!items || lockBusy}
+              onChange={(v) => void toggleLock(v)}
+            />
+          </div>
           <button type="button" onClick={() => setPreviewing(true)} disabled={!items}>
             {t("プレビュー", "Preview")}
           </button>
           <button
             type="button"
             className="primary"
+            disabled={locked}
             onClick={() => {
               const start = list.length ? Math.min(last, DAY_MINUTES - NEW_DURATION) : DEFAULT_RANGE.start + 60;
               setEditing({ startMinute: start, durationMinutes: NEW_DURATION });
@@ -390,6 +426,14 @@ export function AdminSchedule() {
           "Click an empty spot to add an item at that time and column. Drag an item up/down to change its start time, left/right to change its column, and its bottom edge to change its length (in 5-minute steps; change items of 10 minutes or less in the editor). When items overlap in a column, the item moves to a new column right next to it, and empty columns disappear. Click an item to edit it. Click “Column N” (or its name) above a column to name it (participants see the name too). Use the buttons below it to show or hide each column for participants (hidden columns are striped; an item follows the name and visibility of the column it’s placed in). The “×” next to it deletes all items in that column (for example, a column imported by mistake). Whether participants see the schedule at all is set in Setting.",
         )}
       </p>
+      {locked && (
+        <p className="schedule-locked" role="status">
+          {t(
+            "🔒 ロック中です。項目・列・日付は変えられません（ほかの幹事の画面も同じです）。変えるときは「ロック」を外してください。",
+            "🔒 Locked. Items, columns, and the date can’t be changed (on other organizers’ screens too). Turn off “Lock” to make changes.",
+          )}
+        </p>
+      )}
       {error && <p className="error">{error}</p>}
       {!items && !error && <p className="muted">{t("読み込み中…", "Loading…")}</p>}
       {items && (
@@ -419,7 +463,7 @@ export function AdminSchedule() {
                         `${columnLabel(shownList, c, t)} (click to rename the column)`,
                       )}
                       title={t("列の名前を変える", "Rename the column")}
-                      disabled={drag?.moved}
+                      disabled={drag?.moved || locked}
                       onClick={() =>
                         setNaming({ column: c, itemIds: list.filter((i) => i.column === c).map((i) => i.itemId) })
                       }
@@ -439,7 +483,7 @@ export function AdminSchedule() {
                           ? t("参加者に見せていません（押すと見せる）", "Hidden from participants (click to show)")
                           : t("参加者に見せています（押すと見せない）", "Shown to participants (click to hide)")
                       }
-                      disabled={drag?.moved}
+                      disabled={drag?.moved || locked}
                       onClick={() => void toggleColumn(c, !hidden)}
                     >
                       {hidden ? t("見せない", "Hidden") : t("見せる", "Shown")}
@@ -452,7 +496,7 @@ export function AdminSchedule() {
                         `Delete all items in ${columnLabel(shownList, c, t)}`,
                       )}
                       title={t("この列の項目をすべて削除", "Delete all items in this column")}
-                      disabled={drag?.moved}
+                      disabled={drag?.moved || locked}
                       onClick={() => void deleteColumn(c)}
                     >
                       ×
@@ -506,13 +550,14 @@ export function AdminSchedule() {
                       left: `${(shown.column / shownColumns) * 100}%`,
                       width: `calc(${100 / shownColumns}% - 4px)`,
                     }}
-                    aria-label={`${formatScheduleRange(shown)} ${item.title}${shown.hidden ? t("（参加者に見せない）", " (hidden from participants)") : ""}${t("（押すと編集）", " (click to edit)")}`}
+                    aria-label={`${formatScheduleRange(shown)} ${item.title}${shown.hidden ? t("（参加者に見せない）", " (hidden from participants)") : ""}${locked ? t("（ロック中）", " (locked)") : t("（押すと編集）", " (click to edit)")}`}
                     onPointerDown={(e) => onBlockPointerDown(e, item, "move")}
                     onPointerMove={onBlockPointerMove}
                     onPointerUp={(e) => onBlockPointerUp(e, item)}
                     onPointerCancel={() => setDrag(undefined)}
                     onLostPointerCapture={() => setDrag(undefined)}
                     onKeyDown={(e) => {
+                      if (locked) return;
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
                         setEditing({ item, startMinute: item.startMinute, durationMinutes: item.durationMinutes });
@@ -524,7 +569,7 @@ export function AdminSchedule() {
                     {/* 下の端の持ち手の分を空ける */}
                     <ScheduleBlockDetail detail={item.detail} height={height} reserved={8} />
                     {/* 下の端をドラッグすると長さが変わる。短い項目には出さない（RESIZE_MIN_DURATION） */}
-                    {shown.durationMinutes >= RESIZE_MIN_DURATION && (
+                    {shown.durationMinutes >= RESIZE_MIN_DURATION && !locked && (
                       <span
                         className="schedule-resize"
                         aria-hidden="true"
