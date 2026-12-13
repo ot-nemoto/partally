@@ -2709,6 +2709,11 @@ table.import-table td.nowrap {
   max-width: 30rem;
 }
 
+/* 紐づけたラウンドの操作（#381）。ラウンドのカードと下のボタンが折り返さない幅にする */
+.schedule-round-dialog {
+  max-width: 34rem;
+}
+
 .schedule-time-fields {
   display: flex;
   align-items: flex-end;

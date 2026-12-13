@@ -38,7 +38,7 @@ export function BlockRoundStatus(props: { round: RoundDto | undefined; games: Ga
         ]),
   ];
   return (
-    <span className={`schedule-block-round status-${round.status}`}>
+    <span className="schedule-block-round">
       <span aria-hidden="true">🎯 </span>
       {round.name}
       <span className="schedule-block-round-state">（{parts.join("・")}）</span>
