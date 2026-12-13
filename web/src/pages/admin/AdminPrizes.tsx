@@ -76,6 +76,18 @@ export function AdminPrizes() {
     <section className="admin-prizes">
       <PageTitle en="Prize" ja="景品">
         <div className="title-actions">
+          {/* 全景品の合計。タイトルの行はスクロールしても残るので、一覧の下の方で割り当てていても見える（#389） */}
+          {prizes && prizes.length > 0 && (
+            <span className="prize-totals" role="status">
+              {t(
+                `景品 ${prizes.length} 種類・数量 ${totalQuantity} 個のうち ${totalAssigned} 個を割り当て済み`,
+                `${prizes.length} ${prizes.length === 1 ? "prize" : "prizes"} · ${totalAssigned} of ${totalQuantity} assigned`,
+              )}
+              <span className={`prize-totals-rest ${totalLeft > 0 ? "prize-totals-left" : "muted"}`}>
+                {totalLeft > 0 ? t(`（残り ${totalLeft}）`, ` (${totalLeft} left)`) : t("（残りなし）", " (none left)")}
+              </span>
+            </span>
+          )}
           <button type="button" className="primary" onClick={() => setEditing("new")}>
             {t("景品を登録", "Add prize")}
           </button>
@@ -93,15 +105,6 @@ export function AdminPrizes() {
       {prizes && prizes.length > 0 && (
         <>
           <h2>{t("登録した景品", "Prizes")}</h2>
-          <p className="prize-totals">
-            {t(
-              `景品 ${prizes.length} 種類・数量 ${totalQuantity} 個のうち ${totalAssigned} 個を割り当て済み`,
-              `${prizes.length} ${prizes.length === 1 ? "prize" : "prizes"} · ${totalAssigned} of ${totalQuantity} assigned`,
-            )}
-            <span className={totalLeft > 0 ? "prize-totals-left" : "muted"}>
-              {totalLeft > 0 ? t(`（残り ${totalLeft}）`, ` (${totalLeft} left)`) : t("（残りなし）", " (none left)")}
-            </span>
-          </p>
           <div className="prize-grid">
             {prizes.map((p) => (
               <article key={p.prizeId} className="card prize-card">
