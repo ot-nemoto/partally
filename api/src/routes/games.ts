@@ -43,6 +43,8 @@ import type { AppContext } from "./context.js";
 
 const GAME_CONFLICT_MESSAGE = "ほかの画面でこのゲームが変更されました。開き直してから直してください";
 const ROUND_TIME_UP_MESSAGE = "制限時間になったため、ラウンドは終了しました";
+/** 制限時間で抽選を終えるとき、直前の参加の保存を待つのは、終了の時刻からこの間だけ */
+const LOTTERY_SETTLE_WINDOW_MS = 5_000;
 
 /** 数値予想の点数の範囲を、順位の小さい順に */
 function sortRanks(ranks: GameRank[]): GameRank[] {
@@ -588,13 +590,20 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     const { current } = roundProgress(games);
     const ending = sequential ? (current ? [current] : []) : games;
     if (ending.some((g) => gameConfirmProblem(g))) return false;
-    // 抽選は、終了の時刻までに参加した人で順番を決める（終了の直前に受け付けた参加の保存を少し待つ）
+    // 抽選は、終了の時刻までに参加した人で順番を決める。終了の時刻の直後だけ、直前に受け付けた参加の保存を少し待つ
+    // （時間になった瞬間は参加者の確認が重なるので、それより後は待たない）
     const lotteries = ending.filter((g) => g.format === "lottery");
     const entryOf = async (g: GameRecord) =>
       (await repo.listGameAnswersByGame(g.gameId)).filter((a) => a.entry && a.answeredAt <= endsAt);
     const first = await Promise.all(lotteries.map(entryOf));
-    if (lotteries.length > 0) await settle();
-    const second = await Promise.all(lotteries.map(entryOf));
+    const wait = lotteries.length > 0 && now().getTime() - Date.parse(endsAt) < LOTTERY_SETTLE_WINDOW_MS;
+    if (wait) {
+      await settle();
+      // 待つ間に幹事が中断して開始し直していたら、古い終了の時刻で終えない（開始し直したラウンドは数え直す）
+      const fresh = await repo.getRound(round.roundId);
+      if (fresh?.status !== "open" || fresh.openedAt !== round.openedAt) return false;
+    }
+    const second = wait ? await Promise.all(lotteries.map(entryOf)) : first;
     const drawOrders: Record<string, string[]> = {};
     for (const [i, game] of lotteries.entries()) {
       drawOrders[game.gameId] = await drawLottery([...new Set([...first[i]!, ...second[i]!].map((a) => a.userId))]);
@@ -640,6 +649,8 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       check?: (game: GameRecord) => string | undefined,
     ) =>
     async (c: Context) => {
+      // 制限時間を過ぎたラウンドが残っていれば先に終える（開始が「ほかが開催中」で断られないように）
+      if (to === "open") await expireOpenRound();
       const game = await repo.getGame(c.req.param("gameId") ?? "");
       if (!game) return fail(c, 404, "not_found");
       // ラウンドに入っているゲームは、ラウンドでまとめて開始・終了する
@@ -843,8 +854,9 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     (to: GameRecord["status"], allowed: GameRecord["status"][], message: string) => async (c: Context) => {
       const round = await repo.getRound(c.req.param("roundId") ?? "");
       if (!round) return fail(c, 404, "not_found");
-      // 制限時間を過ぎていれば、押した操作の前に終了する
+      // 制限時間を過ぎていれば、押した操作の前に終了する。開始では、ほかの時間切れのラウンドも先に終える
       if (await expireRound(round)) return fail(c, 409, "invalid_state", ROUND_TIME_UP_MESSAGE);
+      if (to === "open") await expireOpenRound();
       if (!allowed.includes(round.status)) return fail(c, 409, "invalid_state", message);
       const games = (await Promise.all(round.gameIds.map((id) => repo.getGame(id)))).filter(
         (g): g is GameRecord => g !== undefined,

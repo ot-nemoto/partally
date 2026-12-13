@@ -4,8 +4,12 @@ import { useT } from "../i18n";
 
 /** 残り時間を数え直す間 */
 const TICK_MS = 1_000;
-/** 時間になった後も終わったことが分からないとき（端末の時計のずれなど）に、もう一度読み直すまでの間 */
-const RETRY_MS = 5_000;
+/**
+ * 時間になった後も終わったことが分からないとき（端末の時計のずれ・自動で終了できない問題があるなど）に、
+ * もう一度読み直すまでの間。呼び直すたびに倍にし（5 秒・10 秒・20 秒…）、1 分までにする
+ */
+const RETRY_FIRST_MS = 5_000;
+const RETRY_MAX_MS = 60_000;
 
 /** 終了の時刻までの残り（ミリ秒。過ぎていれば 0）。1 秒ごとに数え直す */
 export function useRemainingMs(endsAt: string | undefined): number | undefined {
@@ -29,7 +33,7 @@ export function formatRemaining(ms: number): string {
 }
 
 /**
- * ラウンドの残り時間（#380）。時間になったら onTimeUp を呼び（サーバが終了する）、終わったことが分かるまで少しおきに呼び直す。
+ * ラウンドの残り時間（#380）。時間になったら onTimeUp を呼び（サーバが終了する）、終わったことが分かるまで間を空けながら呼び直す。
  * 終わると、呼び出し側がこの部品を外す
  */
 export function RoundTimer(props: { endsAt: string; onTimeUp: () => void; className?: string }) {
@@ -41,8 +45,17 @@ export function RoundTimer(props: { endsAt: string; onTimeUp: () => void; classN
   useEffect(() => {
     if (!timeUp) return;
     onTimeUp.current();
-    const timer = setInterval(() => onTimeUp.current(), RETRY_MS);
-    return () => clearInterval(timer);
+    let delay = RETRY_FIRST_MS;
+    let timer: ReturnType<typeof setTimeout>;
+    const retry = () => {
+      timer = setTimeout(() => {
+        onTimeUp.current();
+        delay = Math.min(delay * 2, RETRY_MAX_MS);
+        retry();
+      }, delay);
+    };
+    retry();
+    return () => clearTimeout(timer);
   }, [timeUp]);
   const end = formatRecentTime(props.endsAt);
   return (

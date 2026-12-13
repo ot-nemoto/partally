@@ -602,6 +602,64 @@ describe("API", () => {
         });
       });
 
+      it("抽選は、終了の時刻までに参加した人で順番を決める。待つ間に開始し直されたら、古い終了の時刻では終えない", async () => {
+        await withClock(async (advance) => {
+          const admin = await t.adminClient();
+          const a = await participant("抽選 前");
+          const b = await participant("抽選 待ち");
+          const lottery = (
+            await admin("POST", "/api/admin/games", {
+              format: "lottery",
+              name: "時間の抽選",
+              ranks: [{ from: 1, to: 1, points: 30 }],
+            })
+          ).body.game;
+          const id = (
+            await admin("POST", "/api/admin/rounds", { name: "抽選", gameIds: [lottery.gameId], timeLimitMinutes: 1 })
+          ).body.round.roundId;
+          await admin("POST", `/api/admin/rounds/${id}/open`);
+          expect((await a.request("PUT", `/api/game/${lottery.gameId}/answer`, { entry: true })).status).toBe(200);
+
+          // 待つ間に、幹事が中断して開始し直す（開始の時刻が変わる）
+          advance(MIN);
+          let restarted = false;
+          t.settle = async () => {
+            if (restarted) return;
+            restarted = true;
+            const round = (await t.repo.getRound(id))!;
+            const at = new Date(Date.now()).toISOString();
+            await t.repo.changeRoundStatus(round, "open", "draft", at);
+            await t.repo.changeRoundStatus((await t.repo.getRound(id))!, "draft", "open", at);
+          };
+          expect((await b.request("GET", "/api/game/current")).body.games).toEqual([]);
+          const reopened = (await t.repo.getRound(id))!;
+          expect(reopened.status).toBe("open");
+          expect(reopened.openedAt).toBe(new Date(Date.now()).toISOString());
+
+          // 開始し直したラウンドが時間になると、その終了の時刻までに参加した人で順番を決める（時間を過ぎた参加は断る）
+          advance(MIN);
+          expect((await b.request("PUT", `/api/game/${lottery.gameId}/answer`, { entry: true })).status).toBe(409);
+          const ended = (await t.repo.getRound(id))!;
+          expect(ended.status).toBe("confirmed");
+          expect((await t.repo.getGame(lottery.gameId))?.drawOrder).toEqual([a.userId]);
+        });
+      });
+
+      it("時間を過ぎてまだ終わっていないラウンドがあっても、ほかのゲームを開始すると、先にそのラウンドを終えてから開始する", async () => {
+        await withClock(async (advance) => {
+          const admin = await t.adminClient();
+          const [q1, q2] = [await quiz(admin, "残り Q"), await quiz(admin, "次の Q")];
+          const id = (
+            await admin("POST", "/api/admin/rounds", { name: "残る", gameIds: [q1.gameId], timeLimitMinutes: 1 })
+          ).body.round.roundId;
+          await admin("POST", `/api/admin/rounds/${id}/open`);
+          advance(MIN);
+          expect((await admin("POST", `/api/admin/games/${q2.gameId}/open`)).status).toBe(200);
+          expect((await t.repo.getRound(id))?.status).toBe("confirmed");
+          await admin("POST", `/api/admin/games/${q2.gameId}/stop`);
+        });
+      });
+
       it("終了できない問題があれば、時間を過ぎても自動では終了しない（答えは断る。幹事は中断できる）", async () => {
         await withClock(async (advance) => {
           const admin = await t.adminClient();
