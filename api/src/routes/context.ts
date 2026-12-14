@@ -328,8 +328,8 @@ export function createContext(deps: AppDeps) {
     await next();
   };
 
-  /** ランキングと推移を今のデータから組み立てる（管理画面と参加者の画面で共通） */
-  async function loadRanking(settings: Settings) {
+  /** ランキングと推移を今のデータから組み立てる（管理画面と参加者の画面で共通）。from は管理画面の開始時刻（#400） */
+  async function loadRanking(settings: Settings, from?: string) {
     const [users, photos, games, eventEnd] = await Promise.all([
       repo.listUsers(),
       listAllApprovedPhotos(),
@@ -345,7 +345,7 @@ export function createContext(deps: AppDeps) {
         favorites.push(...list);
       }
     }
-    return buildRanking({ users, settings, photos, favorites, games, eventEnd, now: now().toISOString() });
+    return buildRanking({ users, settings, photos, favorites, games, eventEnd, now: now().toISOString(), from });
   }
 
   /** 景品・ゲームの画像の受け口（署名付き POST）を作る */

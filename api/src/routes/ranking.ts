@@ -43,5 +43,15 @@ export function registerRankingRoutes(app: Hono<Env>, ctx: AppContext) {
     } satisfies StandingResponse);
   });
 
-  app.get("/admin/ranking", async (c) => c.json(await loadRanking(await repo.getSettings())));
+  // from（開始時刻）があれば、その時刻から後に入ったポイントだけで出す（#400）。形の正しくない時刻は 400
+  app.get("/admin/ranking", async (c) => {
+    const raw = c.req.query("from");
+    let from: string | undefined;
+    if (raw !== undefined && raw !== "") {
+      const time = Date.parse(raw);
+      if (Number.isNaN(time)) return fail(c, 400, "bad_request", "from は日時で指定してください");
+      from = new Date(time).toISOString();
+    }
+    return c.json(await loadRanking(await repo.getSettings(), from));
+  });
 }

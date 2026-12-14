@@ -326,6 +326,8 @@ export interface RankingSource {
   /** イベントの終了。終了した後の出来事は数えない */
   eventEnd?: EventEndRecord;
   now: string;
+  /** 開始時刻。あれば、この時刻から後の出来事だけでポイント・順位・推移を出す（管理画面だけ。#400） */
+  from?: string;
 }
 
 /**
@@ -335,38 +337,49 @@ export interface RankingSource {
  * （GSI の反映待ちでずれることがあるため、最後の点は calculatePoints の値にそろえる）
  */
 export function buildRanking(source: RankingSource): RankingResponse {
-  const { settings, photos, favorites, games = [], eventEnd, now } = source;
+  const { settings, photos, favorites, games = [], eventEnd, now, from } = source;
   const endedAt = eventEnd?.endedAt;
   // 終了した後は、押した時点の数で数える
   const users = source.users.map((u) => countsAtEnd(u, eventEnd));
-  const events = new Map<string, { at: string; points: number }[]>();
-  const add = (userId: string, at: string, points: number | undefined) => {
-    // 終了した後の出来事は推移にも入れない
-    if (points && (endedAt === undefined || at <= endedAt)) appendTo(events, userId, { at, points });
+  const events = new Map<string, { at: string; points: number; key: PointKey }[]>();
+  const add = (userId: string, at: string, points: number | undefined, key: PointKey) => {
+    // 終了した後の出来事は推移にも入れない。開始時刻があれば、それより前の出来事も入れない（#400）
+    if (!points || (endedAt !== undefined && at > endedAt)) return;
+    if (from !== undefined && at < from) return;
+    appendTo(events, userId, { at, points, key });
   };
 
   const photosById = new Map(photos.map((p) => [p.photoId, p]));
   // 事前確認では承認した時刻、事後確認では投稿した時刻に公開される
-  for (const photo of photos) add(photo.uploaderId, photo.reviewedAt ?? photo.createdAt, settings.uploadPoints);
+  for (const photo of photos) {
+    add(photo.uploaderId, photo.reviewedAt ?? photo.createdAt, settings.uploadPoints, "upload");
+  }
   for (const favorite of favorites) {
     const photo = photosById.get(favorite.photoId);
     // 公開中の写真へのお気に入りだけを、選ばれた人と選んだ人（選んだ時刻）の両方に数える
     if (photo) {
-      add(photo.uploaderId, favorite.createdAt, settings.favoritePoints);
-      add(favorite.userId, favorite.createdAt, settings.favoriteGivenPoints);
+      add(photo.uploaderId, favorite.createdAt, settings.favoritePoints, "favoriteReceived");
+      add(favorite.userId, favorite.createdAt, settings.favoriteGivenPoints, "favoriteGiven");
     }
   }
   // ゲームの点数は確定した時刻に入る（gameStatsByUser と同じ gameAwards で数える）
-  for (const award of gameAwards(games, endedAt)) add(award.userId, award.at, award.points);
+  for (const award of gameAwards(games, endedAt)) add(award.userId, award.at, award.points, "game");
 
   const gameStats = gameStatsByUser(games, endedAt);
 
   const entries = users.map((user) => {
-    const byKey = pointsByKey(user, settings, gameStats.get(user.userId) ?? NO_GAME_STATS);
+    const userEvents = (events.get(user.userId) ?? []).sort((a, b) => a.at.localeCompare(b.at));
+    // 開始時刻があれば、項目ごとのポイントも出来事から数える（ユーザの数は全期間の数なので使えない）
+    const byKey =
+      from === undefined
+        ? pointsByKey(user, settings, gameStats.get(user.userId) ?? NO_GAME_STATS)
+        : eventPointsByKey(userEvents);
     const points = sumPoints(byKey);
-    const history: RankingPointDto[] = [{ at: user.createdAt, points: 0 }];
+    // 推移は登録した時刻（開始時刻があり、それより前に登録した人は開始時刻）の 0 から始める
+    const startAt = from !== undefined && from > user.createdAt ? from : user.createdAt;
+    const history: RankingPointDto[] = [{ at: startAt, points: 0 }];
     let total = 0;
-    for (const event of (events.get(user.userId) ?? []).sort((a, b) => a.at.localeCompare(b.at))) {
+    for (const event of userEvents) {
       total += event.points;
       const last = history[history.length - 1]!;
       // 登録時の 0 は残す（登録と同じ時刻の出来事でも、0 から上がる線にする）
@@ -408,7 +421,14 @@ export function buildRanking(source: RankingSource): RankingResponse {
       history: entry.history,
     });
   });
-  return { ranking, generatedAt: now };
+  return { ranking, generatedAt: now, ...(from !== undefined ? { from } : {}) };
+}
+
+/** 出来事から数えた項目ごとのポイント（開始時刻を指定したとき。#400） */
+function eventPointsByKey(events: { points: number; key: PointKey }[]): Record<PointKey, number> {
+  const byKey: Record<PointKey, number> = { upload: 0, favoriteGiven: 0, favoriteReceived: 0, game: 0 };
+  for (const e of events) byKey[e.key] += e.points;
+  return byKey;
 }
 
 /** 名前を伏せたときの名前・称号 */

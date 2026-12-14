@@ -109,6 +109,49 @@ describe("buildRanking", () => {
     expect(result.ranking[2]!.history.map((h) => h.points)).toEqual([0, 2, 2]);
   });
 
+  it("開始時刻を指定すると、その時刻から後の出来事だけで数え、同点の比べ方も推移もその分で出す（#400）", () => {
+    const result = buildRanking({
+      users: [
+        // 全期間なら写真 2 枚（6 点）があるが、どちらも開始時刻の前
+        user("u1", "田中", { approvedCount: 2, favoritesReceived: 1 }),
+        user("u2", "鈴木", { favoritesGiven: 1 }),
+        user("u3", "佐藤", { approvedCount: 1 }),
+        // 開始時刻の後に登録した人
+        user("u4", "高橋", { createdAt: "2026-01-01T01:10:00.000Z" }),
+      ],
+      settings: { ...DEFAULT_SETTINGS, uploadPoints: 3, favoritePoints: 3, favoriteGivenPoints: 5 },
+      games: [{ game: quiz(), answers: [answer("Q1", "u2", "A", "2026-01-01T01:59:00.000Z")] }],
+      photos: [
+        photo("P1", "u1", "2026-01-01T00:10:00.000Z", "2026-01-01T00:20:00.000Z"),
+        photo("P2", "u1", "2026-01-01T00:20:00.000Z"),
+        photo("P3", "u3", "2026-01-01T00:30:00.000Z"),
+      ],
+      favorites: [{ userId: "u2", photoId: "P2", createdAt: "2026-01-01T01:00:00.000Z" }],
+      now: "2026-01-01T03:00:00.000Z",
+      from: "2026-01-01T00:25:00.000Z",
+    });
+
+    expect(result.from).toBe("2026-01-01T00:25:00.000Z");
+    // u1 と u3 は 3 点で同じ。開始時刻からの写真のポイント（u3 だけ 3 点）で比べるので u3 が上
+    expect(result.ranking.map((r) => [r.rank, r.userId, r.points])).toEqual([
+      [1, "u2", 15],
+      [2, "u3", 3],
+      [3, "u1", 3],
+      [4, "u4", 0],
+    ]);
+    const historyOf = (userId: string) => result.ranking.find((r) => r.userId === userId)!.history;
+    // 推移は開始時刻の 0 から（その後に登録した人は登録した時刻の 0 から）
+    expect(historyOf("u1")).toEqual([
+      { at: "2026-01-01T00:25:00.000Z", points: 0 },
+      { at: "2026-01-01T01:00:00.000Z", points: 3 },
+      { at: "2026-01-01T03:00:00.000Z", points: 3 },
+    ]);
+    expect(historyOf("u4")).toEqual([
+      { at: "2026-01-01T01:10:00.000Z", points: 0 },
+      { at: "2026-01-01T03:00:00.000Z", points: 0 },
+    ]);
+  });
+
   it("合計も項目のポイントも同じ人は、登録順（先に登録した人が上）で別の順位にする", () => {
     const result = buildRanking({
       users: [user("u3", "佐藤"), user("u1", "田中", { approvedCount: 1 }), user("u2", "鈴木", { approvedCount: 1 })],

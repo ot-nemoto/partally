@@ -268,6 +268,8 @@ export interface RankingEntryDto {
 export interface RankingResponse {
   ranking: RankingEntryDto[];
   generatedAt: string;
+  /** 開始時刻を指定したとき（管理画面だけ）、その時刻。ポイント・順位・推移はこの時刻から後の分（#400） */
+  from?: string;
 }
 
 /**
