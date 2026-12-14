@@ -1074,3 +1074,49 @@ test("P2 管理画面の Trend は、初めは上位 10 人に色が付き、表
   await expect(legend).toHaveCount(10);
   await expect(boxes.nth(0)).toBeDisabled();
 });
+
+test("P1 管理画面の Ranking に開始時刻を入れると、その時刻から後のポイントで順位が出て景品を添えず、Trend に移っても同じ開始時刻で出て、「全期間に戻す」で戻る（#400）", async ({
+  browser,
+}) => {
+  // 先に登録した人（0 点）と、後に登録した人（点が入る）。開始時刻の後にはどちらも点が無いので、登録順で並ぶ
+  const first = await participant(browser, admin, unique("開始 先"));
+  const later = await participant(browser, admin, unique("開始 後"));
+  await award(later.user.userId, 100, "E2E の開始時刻");
+  const { page: adm } = await adminPage(browser);
+  const row = (name: string) => adm.locator(".ranking-table tbody tr", { hasText: name });
+  const rankAt = async (name: string) => Number(await row(name).locator("td").first().textContent());
+  const pointsOf = (name: string) => row(name).locator("td.num strong");
+
+  await adm.goto("/admin/ranking");
+  await expect(pointsOf(later.user.name)).toHaveText("100");
+  expect(await rankAt(later.user.name)).toBeLessThan(await rankAt(first.user.name));
+
+  // 2 分後を開始時刻にする（まだ誰にも点が入っていない時刻）
+  const d = new Date(Date.now() + 2 * 60_000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const local = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const input = adm.getByLabel("開始時刻");
+  await input.fill(local);
+  const note = adm.locator(".ranking-from-note");
+  await expect(note).toContainText("からのポイントで出しています。");
+  await expect(note).toContainText("景品は全期間の順位で渡すので");
+  await expect(pointsOf(later.user.name)).toHaveText("0");
+  expect(await rankAt(first.user.name)).toBeLessThan(await rankAt(later.user.name));
+  await expect(adm.locator(".ranking-table .prize-chips")).toHaveCount(0);
+
+  // Trend に移っても同じ開始時刻で出る
+  await adm.getByRole("link", { name: "Trend", exact: true }).click();
+  await expect(adm).toHaveURL(/\/admin\/trend$/);
+  await expect(adm.getByLabel("開始時刻")).toHaveValue(local);
+  await expect(adm.locator(".ranking-from-note")).toContainText("からのポイントで出しています。");
+  const trendRow = adm.locator("table tbody tr", { hasText: later.user.name });
+  await expect(trendRow.locator("td.num strong")).toHaveText("0");
+
+  // 「全期間に戻す」で戻り、Ranking でも戻っている
+  await adm.getByRole("button", { name: "全期間に戻す" }).click();
+  await expect(adm.locator(".ranking-from-note")).toHaveCount(0);
+  await expect(trendRow.locator("td.num strong")).toHaveText("100");
+  await adm.getByRole("link", { name: "Ranking", exact: true }).click();
+  await expect(adm.getByLabel("開始時刻")).toHaveValue("");
+  await expect(pointsOf(later.user.name)).toHaveText("100");
+});
