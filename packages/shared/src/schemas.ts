@@ -158,6 +158,10 @@ export const updateSettingsRequestSchema = z.object({
   scheduleDate: z
     .union([z.literal(""), z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "日付は YYYY-MM-DD で入れてください")])
     .optional(),
+  /** 管理画面の Ranking・Trend の開始時刻（HH:MM）。空なら全期間（#403） */
+  rankingFromTime: z
+    .union([z.literal(""), z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "時刻は HH:MM で入れてください")])
+    .optional(),
 });
 
 export type UpdateSettingsRequest = z.infer<typeof updateSettingsRequestSchema>;

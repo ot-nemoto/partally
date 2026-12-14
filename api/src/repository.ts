@@ -336,6 +336,8 @@ export const DEFAULT_SETTINGS: Settings = {
   homeRankVisible: false,
   homePrizeVisible: false,
   scheduleDate: "",
+  // 管理画面の Ranking・Trend は、幹事が開始時刻を入れるまで全期間で出す（#403）
+  rankingFromTime: "",
 };
 
 export interface UserChanges {

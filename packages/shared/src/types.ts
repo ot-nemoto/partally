@@ -211,6 +211,11 @@ export interface Settings {
   homePrizeVisible: boolean;
   /** イベントの日付（YYYY-MM-DD）。空なら日付を決めない（参加者の「いま」は毎日の時刻で判定する） */
   scheduleDate: string;
+  /**
+   * 管理画面の Ranking・Trend の開始時刻（HH:MM）。空なら全期間。日付はイベントの日付（無ければ今日）で、
+   * その日時から後に入ったポイントだけで出す。参加者には返さない（#400・#403）
+   */
+  rankingFromTime: string;
 }
 
 /** 同じポイントのときに比べる項目（一覧は TIE_BREAK_KEYS） */
@@ -220,7 +225,7 @@ export type TieBreakKey = (typeof TIE_BREAK_KEYS)[number];
 export type PointKey = (typeof POINT_KEYS)[number];
 
 /** 参加者に見せるポイントのルール（設定のうち公開してよい部分） */
-export type Rules = Omit<Settings, "moderation"> & {
+export type Rules = Omit<Settings, "moderation" | "rankingFromTime"> & {
   /** イベントを終了した時刻。これより後の出来事はポイントに数えない（受付は続く） */
   eventEndedAt?: string;
 };

@@ -1075,7 +1075,7 @@ test("P2 管理画面の Trend は、初めは上位 10 人に色が付き、表
   await expect(boxes.nth(0)).toBeDisabled();
 });
 
-test("P1 管理画面の Ranking に開始時刻を入れると、その時刻から後のポイントで順位が出て景品を添えず、Trend に移っても同じ開始時刻で出て、「全期間に戻す」で戻る（#400）", async ({
+test("P1 管理画面の Ranking に開始時刻（時刻だけ。日付はイベントの日付）を入れると、その日時から後のポイントで順位が出て景品を添えず、設定に保存されてほかの幹事の Trend でも同じ開始時刻で出て、「全期間に戻す」で戻る（#400・#403）", async ({
   browser,
 }) => {
   // 先に登録した人（0 点）と、後に登録した人（点が入る）。開始時刻の後にはどちらも点が無いので、登録順で並ぶ
@@ -1091,14 +1091,22 @@ test("P1 管理画面の Ranking に開始時刻を入れると、その時刻�
   await expect(pointsOf(later.user.name)).toHaveText("100");
   expect(await rankAt(later.user.name)).toBeLessThan(await rankAt(first.user.name));
 
-  // 2 分後を開始時刻にする（まだ誰にも点が入っていない時刻）
-  const d = new Date(Date.now() + 2 * 60_000);
+  // イベントの日付を明日にし、開始時刻を 0:00 にする（まだ誰にも点が入っていない日時。日付は設定のイベントの日付から取る）
+  const d = new Date(Date.now() + 24 * 60 * 60_000);
   const pad = (n: number) => String(n).padStart(2, "0");
-  const local = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  await updateSettings(admin, { scheduleDate: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` });
+  await adm.reload();
+  await expect(pointsOf(later.user.name)).toHaveText("100");
   const input = adm.getByLabel("開始時刻");
-  await input.fill(local);
+  // 入力中は保存しない（打っている途中の値を保存しないため）。Enter か入力欄から離れると確定して保存する
+  await input.fill("00:00");
+  await adm.waitForTimeout(500);
+  expect((await admin.get("/admin/settings")).settings.rankingFromTime).toBe("");
+  await input.press("Enter");
   const note = adm.locator(".ranking-from-note");
-  await expect(note).toContainText("からのポイントで出しています。");
+  await expect(note).toContainText(`${d.getMonth() + 1}/${d.getDate()} 0:00 からのポイントで出しています。`);
+  // 設定に時刻だけが保存される
+  await expect.poll(async () => (await admin.get("/admin/settings")).settings.rankingFromTime).toBe("00:00");
   await expect(note).toContainText("景品は全期間の順位で渡すので");
   await expect(pointsOf(later.user.name)).toHaveText("0");
   expect(await rankAt(first.user.name)).toBeLessThan(await rankAt(later.user.name));
@@ -1112,10 +1120,17 @@ test("P1 管理画面の Ranking に開始時刻を入れると、その時刻�
   await adm.getByRole("button", { name: /^(停止|表に戻る)$/ }).click();
   await expect(adm.locator(".ranking-table")).toBeVisible();
 
-  // Trend に移っても同じ開始時刻で出る
+  // ほかの幹事（別のブラウザのコンテキスト）の Trend でも、同じ開始時刻で出る
+  const { page: other } = await adminPage(browser);
+  await other.goto("/admin/trend");
+  await expect(other.getByLabel("開始時刻")).toHaveValue("00:00");
+  await expect(other.locator(".ranking-from-note")).toContainText("0:00 からのポイントで出しています。");
+  await expect(other.locator("table tbody tr", { hasText: later.user.name }).locator("td.num strong")).toHaveText("0");
+
+  // 同じ幹事が Trend に移っても同じ開始時刻で出る
   await adm.getByRole("link", { name: "Trend", exact: true }).click();
   await expect(adm).toHaveURL(/\/admin\/trend$/);
-  await expect(adm.getByLabel("開始時刻")).toHaveValue(local);
+  await expect(adm.getByLabel("開始時刻")).toHaveValue("00:00");
   await expect(adm.locator(".ranking-from-note")).toContainText("からのポイントで出しています。");
   const trendRow = adm.locator("table tbody tr", { hasText: later.user.name });
   await expect(trendRow.locator("td.num strong")).toHaveText("0");
@@ -1127,4 +1142,5 @@ test("P1 管理画面の Ranking に開始時刻を入れると、その時刻�
   await adm.getByRole("link", { name: "Ranking", exact: true }).click();
   await expect(adm.getByLabel("開始時刻")).toHaveValue("");
   await expect(pointsOf(later.user.name)).toHaveText("100");
+  expect((await admin.get("/admin/settings")).settings.rankingFromTime).toBe("");
 });

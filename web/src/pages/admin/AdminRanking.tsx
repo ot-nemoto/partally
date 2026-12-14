@@ -15,8 +15,9 @@ import { RankingRace } from "./RankingRace";
 export function AdminRanking() {
   const t = useT();
   // 開始時刻を入れると、その時刻から後に入ったポイントだけで出す（#400）
-  const [from, setFrom] = useRankingFrom();
-  const { data, error } = useRanking(from);
+  const rankingFrom = useRankingFrom();
+  const { data, error: rankingError } = useRanking(rankingFrom.from, rankingFrom.loaded);
+  const error = rankingFrom.error ?? rankingError;
   /** 再生中のデータ。押した時点のものを使い、途中で「更新」しても再生を止めない */
   const [race, setRace] = useState<RankingResponse>();
   // 各行にその順位の景品を添える。読めなくてもランキングは出す
@@ -26,7 +27,7 @@ export function AdminRanking() {
     <section className="ranking">
       <PageTitle en="Ranking" ja="ランキング">
         <div className="title-actions">
-          {!race && <RankingFrom from={from} onChange={setFrom} />}
+          {!race && <RankingFrom time={rankingFrom.time} onChange={(time) => void rankingFrom.setTime(time)} />}
           {!race && data && data.ranking.length > 0 && (
             <button type="button" onClick={() => setRace(data)}>
               {t("▶ 推移を再生", "▶ Play the race")}

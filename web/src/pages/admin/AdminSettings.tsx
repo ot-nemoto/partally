@@ -102,7 +102,9 @@ export function AdminSettings() {
     setError(undefined);
     setMessage(undefined);
     try {
-      const res = await api<SettingsResponse>("PUT", "/admin/settings", settings);
+      // ランキングの開始時刻は Ranking・Trend の画面で変えるので送らない（この画面を開いた後に変わっていても戻さない。#403）
+      const { rankingFromTime: _rankingFromTime, ...changes } = settings;
+      const res = await api<SettingsResponse>("PUT", "/admin/settings", changes);
       setSettings(res.settings);
       setSaved(res.settings);
       setMessage(["保存しました。", "Saved."]);

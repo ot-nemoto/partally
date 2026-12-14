@@ -64,6 +64,15 @@ export function SettingsPreview(props: { settings: SettingsArchive }) {
       s.tieBreakOrder?.map((k) => tieBreak[k]).join(" → ") ?? "-",
     ],
     [
+      t("ランキングの開始時刻", "Ranking start time"),
+      // 時刻だけを引き継ぐ（日付は取り込んだ先のイベントの日付。#403）。古いファイルには無いので、今のまま
+      s.rankingFromTime === undefined
+        ? t("ファイルに無い（今のまま）", "Not in the file (unchanged)")
+        : s.rankingFromTime
+          ? t(`${s.rankingFromTime}（日付はイベントの日付）`, `${s.rankingFromTime} (on the event date)`)
+          : t("全期間", "All time"),
+    ],
+    [
       t("参加者への公開", "What participants can see"),
       t(
         `ランキング ${show(s.rankingVisible)}・推移 ${show(s.trendVisible)}・景品 ${show(s.prizesVisible)}・スケジュール ${show(s.scheduleVisible)}・ゲームの結果 ${show(s.gameResultsVisible)}・ホームの順位 ${show(s.homeRankVisible)}・ホームの景品 ${show(s.homePrizeVisible)}`,

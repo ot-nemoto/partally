@@ -125,7 +125,13 @@ test("P1 ZIP に書き出したゲーム（ラウンドを含む）・景品（�
     columnName,
   });
   // ホームでの発表は、終了する前でも取り込みでオンになり得る（順位だけオン・景品はオフで、取り違えないことも確かめる）
-  await updateSettings(admin, { uploadPoints: 7, rankingVisible: true, scheduleDate: date, homeRankVisible: true });
+  await updateSettings(admin, {
+    uploadPoints: 7,
+    rankingVisible: true,
+    scheduleDate: date,
+    homeRankVisible: true,
+    rankingFromTime: "21:30",
+  });
   const { page: adm } = await adminPage(browser);
   await adm.goto("/admin/prizes");
   await adm.getByRole("button", { name: "景品を登録" }).click();
@@ -173,6 +179,8 @@ test("P1 ZIP に書き出したゲーム（ラウンドを含む）・景品（�
   expect(manifest.schedule.date).toBe(date);
   expect(manifest.settings.uploadPoints).toBe(7);
   expect([manifest.settings.homeRankVisible, manifest.settings.homePrizeVisible]).toEqual([true, false]);
+  // ランキングの開始時刻は、時刻だけが入る（#403）
+  expect(manifest.settings.rankingFromTime).toBe("21:30");
 
   // このテストで作ったものだけの ZIP にする（書き出した ZIP と同じ読み方で、画像も含めて読む）
   const parsedGames = parseGames(games, contents.file);
@@ -210,6 +218,9 @@ test("P1 ZIP に書き出したゲーム（ラウンドを含む）・景品（�
   await expect(dialog.getByRole("row", { name: /^参加者への公開/ })).toContainText(
     "ホームの順位 見せる・ホームの景品 見せない",
   );
+  await expect(dialog.getByRole("row", { name: /^ランキングの開始時刻/ })).toContainText(
+    "21:30（日付はイベントの日付）",
+  );
   await dialog.getByRole("checkbox", { name: new RegExp(`^イベントの日付も取り込む（${date}`) }).check();
   await dialog.getByRole("button", { name: "取り込む" }).click();
   await acceptConfirm(adm);
@@ -246,6 +257,7 @@ test("P1 ZIP に書き出したゲーム（ラウンドを含む）・景品（�
   const { settings } = await admin.get("/admin/settings");
   expect([settings.uploadPoints, settings.rankingVisible, settings.scheduleDate]).toEqual([7, true, date]);
   expect([settings.homeRankVisible, settings.homePrizeVisible]).toEqual([true, false]);
+  expect(settings.rankingFromTime).toBe("21:30");
 });
 
 test("P2 不正な ZIP は何も取り込まずに理由が出て、以前の形式（景品・ゲームの ZIP、スケジュールの JSON）は取り込める", async ({
