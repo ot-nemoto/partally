@@ -403,7 +403,8 @@ test.describe("参加者への公開", () => {
 
       // 自分の順位（紐づけを解除した人を除いて上から何番目か）に景品を用意する
       const { ranking }: RankingResponse = await admin.get("/admin/ranking");
-      const rank = ranking.filter((r) => r.status !== "unbound").findIndex((r) => r.userId === a.user.userId) + 1;
+      const rank =
+        ranking.filter((r) => r.status !== "unbound" && !r.excluded).findIndex((r) => r.userId === a.user.userId) + 1;
       expect(rank).toBeGreaterThan(0);
       // 画像のある景品（管理画面の Prize で画像を付ける）と、画像の無い景品を、その順位に割り当てる
       const withImage = unique("E2E ホームの景品 画像あり");
@@ -561,7 +562,7 @@ test.describe("参加者への公開", () => {
       // 終了した時点の順位（幹事のランキングは解除した人も並ぶ。順位は解除した人を除いて上から数える）
       const { ranking }: RankingResponse = await admin.get("/admin/ranking");
       const indexOf = (userId: string) => ranking.findIndex((r) => r.userId === userId);
-      const bound = ranking.filter((r) => r.status !== "unbound");
+      const bound = ranking.filter((r) => r.status !== "unbound" && !r.excluded);
       const rankOfUser = (userId: string) => bound.findIndex((r) => r.userId === userId) + 1;
       const topRank = rankOfUser(top.user.userId);
       const lowRank = rankOfUser(low.userId);
@@ -655,6 +656,76 @@ test.describe("参加者への公開", () => {
     } finally {
       await reopenIfEnded();
       for (const id of prizeIds) await admin.del(`/admin/prizes/${id}`);
+    }
+  });
+
+  test("P1 ユーザ管理で幹事（ランキング・景品の対象外）にした人は、参加者のランキングに出ず、景品の順位は次の人から数え、その人のホームには順位・景品が出ない。幹事のランキングには「（幹事）」と出る（#397）", async ({
+    browser,
+  }) => {
+    await prepareEventEnd();
+    // 幹事（いちばん多い）と、その下の参加者
+    const boss = await participant(browser, admin, unique("幹事 対象外"));
+    const a = await participant(browser, admin, unique("幹事 下"));
+    for (const i of [1, 2, 3]) await award(boss.user.userId, 100, `E2E の幹事 ${i}`);
+    for (const i of [1, 2]) await award(a.user.userId, 100, `E2E の幹事の下 ${i}`);
+    const prizeIds: string[] = [];
+    try {
+      // ユーザ管理の「編集」で、幹事を対象外にする
+      const { page: adm } = await adminPage(browser);
+      await adm.goto("/admin/users");
+      const userRow = adm.locator("tbody tr", { hasText: boss.user.name });
+      await userRow.getByRole("button", { name: "編集" }).click();
+      const dialog = adm.getByRole("dialog", { name: "ユーザの編集" });
+      const excludedSwitch = dialog.getByRole("switch", { name: "ランキング・景品の対象外にする（幹事など）" });
+      await expect(excludedSwitch).not.toBeChecked();
+      await excludedSwitch.check();
+      await dialog.getByRole("button", { name: "保存" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(userRow.locator(".user-excluded")).toHaveText("・幹事");
+
+      // 幹事のランキングには、対象外の人も「（幹事）」と薄い表示で並ぶ
+      await adm.goto("/admin/ranking");
+      const adminRow = adm.locator(".ranking-table tbody tr", { hasText: boss.user.name });
+      await expect(adminRow).toContainText("（幹事）");
+      await expect(adminRow).toHaveClass(/dimmed/);
+
+      // 景品は、解除した人と幹事を除いて上から数えた a の順位に用意する
+      const { ranking }: RankingResponse = await admin.get("/admin/ranking");
+      expect(ranking.find((r) => r.userId === boss.user.userId)?.excluded).toBe(true);
+      const counted = ranking.filter((r) => r.status !== "unbound" && !r.excluded);
+      const rankA = counted.findIndex((r) => r.userId === a.user.userId) + 1;
+      expect(rankA).toBeGreaterThan(0);
+      const prizeName = unique("E2E 幹事の次の景品");
+      prizeIds.push(
+        (await admin.post("/admin/prizes", { name: prizeName, quantity: 1, positions: [rankA] })).prize.prizeId,
+      );
+      await updateSettings(admin, { rankingVisible: true, prizesVisible: true });
+      await admin.post("/admin/event/end");
+      await updateSettings(admin, { homeRankVisible: true, homePrizeVisible: true });
+
+      // a のホームには、幹事を飛ばした順位と、その順位の景品が出る
+      const card = a.page.locator(".home-standing-card");
+      await a.page.goto("/");
+      await expect(card.locator(".home-rank-value")).toHaveText(`${rankA} 位`);
+      await expect(card.locator(".home-prize-name", { hasText: prizeName })).toBeVisible();
+
+      // 参加者のランキングには、幹事が出ない
+      await a.page.getByRole("link", { name: "イベント情報" }).click();
+      await a.page.getByRole("tab", { name: "ランキング" }).click();
+      await expect(rankingRow(a.page, a.user.name).locator("td").first()).toHaveText(String(rankA));
+      await expect(rankingRow(a.page, boss.user.name)).toHaveCount(0);
+
+      // 幹事のホームには、順位・景品が出ない（取得の応答を待ってから確かめる）
+      const loaded = boss.page.waitForResponse((r) => new URL(r.url()).pathname === "/api/me/standing");
+      await boss.page.goto("/");
+      expect(await (await loaded).json()).toEqual({ prizes: [] });
+      await expect(boss.page.locator(".event-ended")).toBeVisible();
+      await expect(boss.page.locator(".home-standing-card")).toHaveCount(0);
+    } finally {
+      await reopenIfEnded();
+      for (const id of prizeIds) await admin.del(`/admin/prizes/${id}`);
+      // ほかのテストの順位に影響しないよう、対象外を外す
+      await admin.patch(`/admin/users/${boss.user.userId}`, { excluded: false });
     }
   });
 
