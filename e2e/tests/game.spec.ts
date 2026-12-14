@@ -336,6 +336,80 @@ test.describe("ラウンド", () => {
     expect(await homePoints(a.page)).toBe(0);
   });
 
+  test("P1 まとめて出すラウンドでは、進み具合と「未決定」の印が出て、決定すると次の決定していない問題へ送る（#407）", async ({
+    browser,
+  }) => {
+    const a = await participant(browser, admin, "ラウンド 進み具合");
+    // 決定のあと送られるのを確かめられるよう、説明を長くして画面より縦に長くする
+    const longQuiz = (name: string) =>
+      createGame({
+        format: "quiz",
+        name,
+        description: "日本でいちばん北にある都道府県はどこでしょう。".repeat(12),
+        choices: [
+          { text: "北海道", points: 10 },
+          { text: "沖縄", points: 0 },
+        ],
+      });
+    const qs = [await longQuiz("進み 1"), await longQuiz("進み 2"), await longQuiz("進み 3")];
+    const { round } = await admin.post("/admin/rounds", { name: unique("進み具合"), gameIds: qs.map((q) => q.gameId) });
+    await admin.post(`/admin/rounds/${round.roundId}/open`);
+    try {
+      await a.page.goto("/game");
+      const progress = a.page.locator(".round-progress");
+      const items = a.page.locator("li.round-game");
+      const undecided = (i: number) => items.nth(i).locator(".round-game-undecided");
+      /** その問題の見出しが、画面の上の端に来ている（決定のあと送られた） */
+      const atTop = (i: number) =>
+        expect
+          .poll(async () => Math.round(await items.nth(i).evaluate((el) => el.getBoundingClientRect().top)))
+          .toBeLessThan(40);
+      await expect(progress).toHaveText("3 問中 0 問 決定済み");
+      await expect(undecided(0)).toHaveCount(0);
+
+      // 選んだだけでは「未決定」。進み具合にも未決定の数が出る
+      await items.nth(0).getByRole("button", { name: "北海道", exact: true }).click();
+      await items.nth(2).getByRole("button", { name: "沖縄", exact: true }).click();
+      await expect(undecided(0)).toHaveText("未決定");
+      await expect(undecided(1)).toHaveCount(0);
+      await expect(undecided(2)).toHaveText("未決定");
+      await expect(progress).toHaveText("3 問中 0 問 決定済み・未決定 2 問");
+
+      // 決定すると「未決定」が消えて「対応済み」になり、次の決定していない問題（2 問目）へ送る
+      await items.nth(0).getByRole("button", { name: "決定" }).click();
+      await expect(items.nth(0).locator(".game-done-stamp")).toBeVisible();
+      await expect(undecided(0)).toHaveCount(0);
+      await expect(progress).toHaveText("3 問中 1 問 決定済み・未決定 1 問");
+      await atTop(1);
+
+      // 最後の問題を決定すると、前に残っている決定していない問題（2 問目）へ戻る
+      await items.nth(2).getByRole("button", { name: "決定" }).click();
+      await expect(items.nth(2).locator(".game-done-stamp")).toBeVisible();
+      await expect(progress).toHaveText("3 問中 2 問 決定済み");
+      await atTop(1);
+
+      await items.nth(1).getByRole("button", { name: "北海道", exact: true }).click();
+      await items.nth(1).getByRole("button", { name: "決定" }).click();
+      await expect(items.nth(1).locator(".game-done-stamp")).toBeVisible();
+      await expect(progress).toHaveText("3 問中 3 問 決定済み");
+    } finally {
+      await admin.post(`/admin/rounds/${round.roundId}/stop`);
+    }
+
+    // 答える問題が無いラウンド（結果入力だけ）では、進み具合を出さない
+    const r = await createResult("進み 結果");
+    const { round: only } = await admin.post("/admin/rounds", { name: unique("結果だけ"), gameIds: [r.gameId] });
+    await admin.post(`/admin/rounds/${only.roundId}/open`);
+    try {
+      await a.page.goto("/game");
+      await expect(a.page.getByRole("heading", { level: 1 })).toHaveText(only.name);
+      await expect(a.page.locator("li.round-game")).toHaveCount(1);
+      await expect(a.page.locator(".round-progress")).toHaveCount(0);
+    } finally {
+      await admin.post(`/admin/rounds/${only.roundId}/stop`);
+    }
+  });
+
   test("P1 ラウンドの管理画面で、作る・ゲームの出し入れ・並べ替え・削除ができ、消しても中のゲームは残る", async ({
     browser,
   }) => {

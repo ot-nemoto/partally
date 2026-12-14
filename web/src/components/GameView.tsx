@@ -39,8 +39,13 @@ export function GameView(props: {
   loadCandidates: () => Promise<GameCandidateDto[]>;
   /** 投票の候補を読もうとしたら、もう終わっていたとき */
   onClosed: () => void;
+  /**
+   * 選んだのに「決定」していないかどうかが変わったとき（ラウンドの進み具合に使う。#407）。
+   * 「決定」で送る形式（クイズ・多数決・ドボン・数値予想・投票）だけが対象
+   */
+  onUndecidedChange?: (undecided: boolean) => void;
 }) {
-  const { game, sending, error, onAnswer } = props;
+  const { game, sending, error, onAnswer, onUndecidedChange } = props;
   const t = useT();
   /** 数値予想で入れている数（空欄は NaN） */
   const [value, setValue] = useState(Number.NaN);
@@ -48,6 +53,8 @@ export function GameView(props: {
   const [picked, setPicked] = useState<string>();
   /** ドボンで選んでいる選択肢（押すたびに選ぶ・外す。「決定」を押すまで送らない） */
   const [pickedMany, setPickedMany] = useState<string[]>([]);
+  /** 投票で人を選んでいるか（選んでいる人は VoteSection が持つ） */
+  const [votePicked, setVotePicked] = useState(false);
 
   // 別のゲームに変わったら、入れている数と選んでいる選択肢を消す
   const gameId = game.gameId;
@@ -56,7 +63,13 @@ export function GameView(props: {
     setValue(Number.NaN);
     setPicked(undefined);
     setPickedMany([]);
+    setVotePicked(false);
   }, [gameId]);
+
+  const undecided = isUndecided(game, { picked, pickedMany, value, votePicked });
+  useEffect(() => {
+    onUndecidedChange?.(undecided);
+  }, [undecided, onUndecidedChange]);
 
   return (
     <>
@@ -66,6 +79,7 @@ export function GameView(props: {
         <h2 className="round-game-title">
           <span className="round-game-number">{props.number}</span>
           {game.name}
+          {undecided && <span className="round-game-undecided">{t("未決定", "Not submitted")}</span>}
         </h2>
       )}
       {(game.imageUrl || game.description) && (
@@ -199,6 +213,7 @@ export function GameView(props: {
           onVote={(userId) => onAnswer({ targetUserId: userId }, userId)}
           loadCandidates={props.loadCandidates}
           onClosed={props.onClosed}
+          onPickedChange={setVotePicked}
         />
       ) : game.format === "number" && game.myValue !== undefined ? (
         <section className="card">
@@ -231,6 +246,26 @@ export function GameView(props: {
       ) : null}
     </>
   );
+}
+
+/** 選んだ（入れた）のに「決定」していないか。「決定」で送る形式だけが対象で、答え済みなら false */
+function isUndecided(
+  game: CurrentGameDto,
+  draft: { picked?: string; pickedMany: string[]; value: number; votePicked: boolean },
+): boolean {
+  switch (game.format) {
+    case "quiz":
+    case "majority":
+      return game.myChoiceId === undefined && draft.picked !== undefined;
+    case "dobon":
+      return !game.myChoiceIds?.length && draft.pickedMany.length > 0;
+    case "number":
+      return game.myValue === undefined && !Number.isNaN(draft.value);
+    case "vote":
+      return game.myTargetUserId === undefined && draft.votePicked;
+    default:
+      return false;
+  }
 }
 
 /** 選んだ答えを送るボタン。送った後は答え直せない */
@@ -268,8 +303,10 @@ function VoteSection(props: {
   onVote: (userId: string) => void;
   loadCandidates: () => Promise<GameCandidateDto[]>;
   onClosed: () => void;
+  /** 人を選んでいるかどうかが変わったとき */
+  onPickedChange: (picked: boolean) => void;
 }) {
-  const { game, onClosed, loadCandidates } = props;
+  const { game, onClosed, loadCandidates, onPickedChange } = props;
   const t = useT();
   const [candidates, setCandidates] = useState<GameCandidateDto[]>();
   const [loadError, setLoadError] = useState<string>();
@@ -278,6 +315,9 @@ function VoteSection(props: {
   const reload = useCallback(() => setLoadCount((n) => n + 1), []);
   /** 選んでいる人（「決定」を押すまで送らない） */
   const [picked, setPicked] = useState<string>();
+  useEffect(() => {
+    onPickedChange(picked !== undefined);
+  }, [picked, onPickedChange]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: loadCount は読み直しの合図
   useEffect(() => {
