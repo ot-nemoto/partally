@@ -1,7 +1,8 @@
 import { type PointerEvent, useEffect, useMemo, useState } from "react";
 import { PageTitle } from "../../components/PageTitle";
 import { MAX_LINES, RankingChart } from "../../components/RankingChart";
-import { useRanking } from "../../hooks/useRanking";
+import { RankingFrom, RankingFromNote } from "../../components/RankingFrom";
+import { useRanking, useRankingFrom } from "../../hooks/useRanking";
 import { people, useT } from "../../i18n";
 
 /**
@@ -10,7 +11,9 @@ import { people, useT } from "../../i18n";
  */
 export function AdminTrend() {
   const t = useT();
-  const { data, error } = useRanking();
+  // 開始時刻は Ranking と同じ値を使う（#400）
+  const [from, setFrom] = useRankingFrom();
+  const { data, error } = useRanking(from);
   /** グラフに出す人と色の番号（0〜9）。更新しても色は人に付いたまま変えない */
   const [slots, setSlots] = useState<Map<string, number>>();
   /**
@@ -67,8 +70,13 @@ export function AdminTrend() {
 
   return (
     <section className="ranking">
-      <PageTitle en="Trend" ja="ポイントの推移" />
+      <PageTitle en="Trend" ja="ポイントの推移">
+        <div className="title-actions">
+          <RankingFrom from={from} onChange={setFrom} />
+        </div>
+      </PageTitle>
       {error && <p className="error">{error}</p>}
+      <RankingFromNote from={data?.from} />
       {data && data.ranking.length === 0 && (
         <p className="muted">{t("まだ参加者がいません。", "No participants yet.")}</p>
       )}

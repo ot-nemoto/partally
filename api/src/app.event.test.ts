@@ -253,6 +253,53 @@ describe("API", () => {
       expect((await next.request("GET", "/api/me/standing")).body.rank).toBe(2);
     });
 
+    it("管理画面のランキングは、開始時刻（from）から後に入ったポイントだけで出せ、参加者のランキングは変わらない（#400）", async () => {
+      now = Date.now();
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const admin = await t.adminClient();
+      const a = await participant("先");
+      const b = await participant("後");
+      await finishGame(admin, a.userId, 30);
+      tick();
+      const from = new Date(now).toISOString();
+      tick();
+      await finishGame(admin, b.userId, 20);
+
+      const ranked = async (query: string) =>
+        ((await admin("GET", `/api/admin/ranking${query}`)).body.ranking as { userId: string; points: number }[]).map(
+          (r) => [r.userId, r.points],
+        );
+      expect(await ranked("")).toEqual([
+        [a.userId, 30],
+        [b.userId, 20],
+      ]);
+      const res = await admin("GET", `/api/admin/ranking?from=${encodeURIComponent(from)}`);
+      expect(res.body.from).toBe(from);
+      expect(await ranked(`?from=${encodeURIComponent(from)}`)).toEqual([
+        [b.userId, 20],
+        [a.userId, 0],
+      ]);
+      // 空の from は全期間、形の正しくない from は 400
+      expect(await ranked("?from=")).toEqual([
+        [a.userId, 30],
+        [b.userId, 20],
+      ]);
+      expect((await admin("GET", "/api/admin/ranking?from=yesterday")).status).toBe(400);
+      // Date.parse が日時として読んでしまう形や、タイムゾーンの無い日時も 400
+      for (const bad of ["1", "foo 2026", "2026-12-14T10:00"]) {
+        expect((await admin("GET", `/api/admin/ranking?from=${encodeURIComponent(bad)}`)).status).toBe(400);
+      }
+      expect(
+        (await admin("GET", `/api/admin/ranking?from=${encodeURIComponent("2026-12-14T19:00+09:00")}`)).body.from,
+      ).toBe("2026-12-14T10:00:00.000Z");
+
+      // 参加者のランキングは全期間のまま
+      const settings = (await admin("GET", "/api/admin/settings")).body.settings;
+      await admin("PUT", "/api/admin/settings", { ...settings, rankingVisible: true });
+      const participantRanking = (await a.request("GET", `/api/ranking?from=${encodeURIComponent(from)}`)).body;
+      expect(participantRanking.ranking.map((r: { userId: string }) => r.userId)).toEqual([a.userId, b.userId]);
+    });
+
     it("ランキング・景品の対象外にした人（幹事）は、参加者のランキング・推移に出ず、景品の順位は次の人から数える（#397）", async () => {
       const admin = await t.adminClient();
       const boss = await participant("幹事");
