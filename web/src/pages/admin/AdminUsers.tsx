@@ -242,7 +242,7 @@ function EditUserDialog(props: { user: UserDto; onClose: () => void; onSaved: (u
   }
 
   return (
-    <Modal className="dialog" label={t("ユーザの編集", "Edit user")} onClose={props.onClose} closable={!saving}>
+    <Modal className="dialog user-dialog" label={t("ユーザの編集", "Edit user")} onClose={props.onClose} closable={!saving}>
       <form className="card" onSubmit={onSubmit}>
         <h2>{t("ユーザの編集", "Edit user")}</h2>
         <label className="field">
