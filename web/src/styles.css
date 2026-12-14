@@ -3422,6 +3422,34 @@ table.import-table td.nowrap {
 }
 
 /* ラウンドの残り時間（#380。参加者の画面と、管理画面のラウンドのカード） */
+/* ラウンドの進み具合（#407）。未決定があれば目立たせる */
+.round-progress {
+  margin: 0 0 1rem;
+  font-weight: bold;
+}
+
+.round-progress-undecided {
+  color: var(--danger);
+}
+
+/* 選んだのに「決定」していない問題の印（#407） */
+.round-game-undecided {
+  flex: none;
+  margin-left: auto;
+  padding: 0.1rem 0.5rem;
+  border: 1px solid var(--danger);
+  border-radius: 999px;
+  background: var(--error-bg);
+  color: var(--danger);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+/* 決定したあと次の問題へ送るとき、見出しが画面の端に貼り付かないようにする */
+.round-game {
+  scroll-margin-top: 1rem;
+}
+
 .round-timer {
   margin: 0 0 1rem;
   padding: 0.4rem 0.75rem;

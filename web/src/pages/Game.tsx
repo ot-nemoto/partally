@@ -1,4 +1,9 @@
-import type { CurrentGameDto, GameAnswerResponse, GameCandidatesResponse } from "@partally/shared";
+import {
+  type CurrentGameDto,
+  type GameAnswerResponse,
+  type GameCandidatesResponse,
+  isGameAnswered,
+} from "@partally/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError, api, errorMessage } from "../api";
@@ -9,6 +14,7 @@ import { useT } from "../i18n";
 
 /**
  * 開催中のゲーム（中身は GameView）。ラウンドなら名前の下に全問を順に並べ、1 問ずつ答える。
+ * ラウンドでは進み具合（決定済み・未決定の数）を出し、決定したら次の決定していない問題へ送る（#407）。
  * 答えは API に送り、終わったらそのことを伝える
  */
 export function Game() {
@@ -18,6 +24,36 @@ export function Game() {
   const seen = useRef(false);
   const lastEndsAt = useRef<string | undefined>(undefined);
   const [ended, setEnded] = useState<"ended" | "timeUp">();
+  /** 選んだのに「決定」していない問題（ラウンドの進み具合に使う） */
+  const [undecided, setUndecided] = useState<ReadonlySet<string>>(() => new Set());
+  const listRef = useRef<HTMLOListElement>(null);
+  /**
+   * 決定した問題。描き直しの後で、次の決定していない問題（後ろに無ければ前の問題）を画面に入れる。全部決定したら動かさない。
+   * 決定した問題に「対応済み」が出て高さが変わってから送るためと、続けて決定して応答が遅れて返っても、
+   * 決定済みの問題へ戻らないよう、そのときの最新の問題の一覧で次を決めるため
+   */
+  const [decided, setDecided] = useState<string>();
+  useEffect(() => {
+    if (!decided || !games) return;
+    setDecided(undefined);
+    const i = games.findIndex((g) => g.gameId === decided);
+    const rest = [...games.slice(i + 1), ...games.slice(0, Math.max(i, 0))];
+    const next = rest.find((g) => isGameAnswered(g) === false);
+    if (!next) return;
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    listRef.current
+      ?.querySelector(`[data-game-id="${CSS.escape(next.gameId)}"]`)
+      ?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+  }, [decided, games]);
+  const changeUndecided = useCallback((gameId: string, value: boolean) => {
+    setUndecided((prev) => {
+      if (prev.has(gameId) === value) return prev;
+      const next = new Set(prev);
+      if (value) next.add(gameId);
+      else next.delete(gameId);
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     if (games && games.length > 0) {
@@ -65,14 +101,29 @@ export function Game() {
       </>
     );
   }
+  // 答える問題（結果入力などを除く）の数と、決定済みの数。ほかの画面のお知らせと同じ数え方
+  const answerable = games.map(isGameAnswered).filter((a) => a !== undefined);
+  const done = answerable.filter(Boolean).length;
+  const undecidedCount = games.filter((g) => undecided.has(g.gameId)).length;
+
   return (
     <>
       <h1>{round.name}</h1>
       {timer}
-      <ol className="round-games">
+      {answerable.length > 0 && (
+        <p className="round-progress" aria-live="polite">
+          {t(`${answerable.length} 問中 ${done} 問 決定済み`, `${done} of ${answerable.length} submitted`)}
+          {undecidedCount > 0 && (
+            <span className="round-progress-undecided">
+              {t(`・未決定 ${undecidedCount} 問`, ` · ${undecidedCount} not submitted`)}
+            </span>
+          )}
+        </p>
+      )}
+      <ol className="round-games" ref={listRef}>
         {games.map((game, i) => (
-          <li key={game.gameId} className="round-game">
-            <GameItem game={game} number={i + 1} />
+          <li key={game.gameId} className="round-game" data-game-id={game.gameId}>
+            <GameItem game={game} number={i + 1} onUndecidedChange={changeUndecided} onDecided={setDecided} />
           </li>
         ))}
       </ol>
@@ -81,13 +132,24 @@ export function Game() {
 }
 
 /** 1 問分。送っている間・誤りは問題ごとに持つ */
-function GameItem(props: { game: CurrentGameDto; number?: number }) {
-  const { game } = props;
+function GameItem(props: {
+  game: CurrentGameDto;
+  number?: number;
+  /** ラウンドのとき: 選んだのに決定していないかが変わった */
+  onUndecidedChange?: (gameId: string, undecided: boolean) => void;
+  /** ラウンドのとき: 答え済みになった */
+  onDecided?: (gameId: string) => void;
+}) {
+  const { game, onUndecidedChange } = props;
   const { setGame, closeGames, refreshGames } = useParticipant();
   const [sending, setSending] = useState<string>();
   const [error, setError] = useState<string>();
   const gameId = game.gameId;
   // 投票の候補を読み直さないよう、同じ関数を渡し続ける
+  const changeUndecided = useCallback(
+    (value: boolean) => onUndecidedChange?.(gameId, value),
+    [gameId, onUndecidedChange],
+  );
   const loadCandidates = useCallback(
     async () => (await api<GameCandidatesResponse>("GET", `/game/${gameId}/candidates`)).candidates,
     [gameId],
@@ -99,6 +161,7 @@ function GameItem(props: { game: CurrentGameDto; number?: number }) {
     try {
       const res = await api<GameAnswerResponse>("PUT", `/game/${gameId}/answer`, body);
       setGame(res.game);
+      if (isGameAnswered(res.game)) props.onDecided?.(gameId);
       return res;
     } catch (e) {
       // 次の確認を待たずに「終わりました」に切り替える
@@ -120,6 +183,7 @@ function GameItem(props: { game: CurrentGameDto; number?: number }) {
       onAnswer={answer}
       loadCandidates={loadCandidates}
       onClosed={closeGames}
+      onUndecidedChange={props.onUndecidedChange && changeUndecided}
     />
   );
 }
