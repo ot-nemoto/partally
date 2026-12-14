@@ -3648,3 +3648,28 @@ table.import-table td.nowrap {
   margin: 0.5rem 0 1rem;
   padding-left: 0.75rem;
 }
+
+/* 管理画面の Ranking・Trend の開始時刻（#400） */
+.ranking-from {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ranking-from label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.9rem;
+}
+
+.ranking-from .ranking-from-input {
+  width: auto;
+}
+
+.ranking-from-note {
+  margin: 0 0 0.75rem;
+  color: var(--accent);
+  font-weight: 600;
+}

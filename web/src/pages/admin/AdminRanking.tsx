@@ -2,8 +2,9 @@ import type { RankingResponse } from "@partally/shared";
 import { useState } from "react";
 import { PageTitle } from "../../components/PageTitle";
 import { RankingBars } from "../../components/RankingBars";
+import { RankingFrom, RankingFromNote } from "../../components/RankingFrom";
 import { usePrizes } from "../../hooks/usePrizes";
-import { useRanking } from "../../hooks/useRanking";
+import { useRanking, useRankingFrom } from "../../hooks/useRanking";
 import { useT } from "../../i18n";
 import { RankingRace } from "./RankingRace";
 
@@ -13,7 +14,9 @@ import { RankingRace } from "./RankingRace";
  */
 export function AdminRanking() {
   const t = useT();
-  const { data, error } = useRanking();
+  // 開始時刻を入れると、その時刻から後に入ったポイントだけで出す（#400）
+  const [from, setFrom] = useRankingFrom();
+  const { data, error } = useRanking(from);
   /** 再生中のデータ。押した時点のものを使い、途中で「更新」しても再生を止めない */
   const [race, setRace] = useState<RankingResponse>();
   // 各行にその順位の景品を添える。読めなくてもランキングは出す
@@ -22,18 +25,25 @@ export function AdminRanking() {
   return (
     <section className="ranking">
       <PageTitle en="Ranking" ja="ランキング">
-        {!race && data && data.ranking.length > 0 && (
-          <button type="button" onClick={() => setRace(data)}>
-            {t("▶ 推移を再生", "▶ Play the race")}
-          </button>
-        )}
+        <div className="title-actions">
+          {!race && <RankingFrom from={from} onChange={setFrom} />}
+          {!race && data && data.ranking.length > 0 && (
+            <button type="button" onClick={() => setRace(data)}>
+              {t("▶ 推移を再生", "▶ Play the race")}
+            </button>
+          )}
+        </div>
       </PageTitle>
       {error && <p className="error">{error}</p>}
+      {!race && <RankingFromNote from={data?.from} prizes />}
       {data && data.ranking.length === 0 && (
         <p className="muted">{t("まだ参加者がいません。", "No participants yet.")}</p>
       )}
       {race && <RankingRace data={race} onClose={() => setRace(undefined)} />}
-      {!race && data && data.ranking.length > 0 && <RankingBars ranking={data.ranking} showStatus prizes={prizes} />}
+      {!race && data && data.ranking.length > 0 && (
+        // 景品は全期間の順位で渡すので、開始時刻を指定している間は添えない
+        <RankingBars ranking={data.ranking} showStatus prizes={data.from ? undefined : prizes} />
+      )}
     </section>
   );
 }
