@@ -25,28 +25,46 @@ export function rankingFromOf(time: string, scheduleDate: string): string | unde
 export function useRankingFrom() {
   const [settings, setSettings] = useState<Settings>();
   const [error, setError] = useState<string>();
-  const load = useCallback(() => {
-    api<SettingsResponse>("GET", "/admin/settings")
-      .then((res) => {
-        setSettings(res.settings);
-        setError(undefined);
-      })
-      .catch((e) => setError(errorMessage(e)));
+  // 読み直し・保存の応答は、最後に始めたものだけを使う（後から返ってきた古い応答で、表示を前の値に戻さない）
+  const latest = useRef(0);
+  // 保存は 1 件ずつ順に送る（続けて変えたとき、先に始めた保存が後から届いて前の時刻が残らないように）
+  const saving = useRef<Promise<unknown>>(Promise.resolve());
+  const apply = useCallback((request: number, next: Settings) => {
+    if (request !== latest.current) return;
+    setSettings(next);
+    setError(undefined);
   }, []);
+  const fail = useCallback((request: number, e: unknown) => {
+    if (request === latest.current) setError(errorMessage(e));
+  }, []);
+
+  const load = useCallback(() => {
+    const request = ++latest.current;
+    api<SettingsResponse>("GET", "/admin/settings")
+      .then((res) => apply(request, res.settings))
+      .catch((e) => fail(request, e));
+  }, [apply, fail]);
   useEffect(load, [load]);
   useOnReload(load);
 
   /** 開始時刻を保存する（空なら全期間）。今の設定を読み直し、開始時刻だけを変える */
-  const setTime = useCallback(async (time: string) => {
-    try {
-      const { settings: current } = await api<SettingsResponse>("GET", "/admin/settings");
-      const res = await api<SettingsResponse>("PUT", "/admin/settings", { ...current, rankingFromTime: time });
-      setSettings(res.settings);
-      setError(undefined);
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  }, []);
+  const setTime = useCallback(
+    (time: string) => {
+      const request = ++latest.current;
+      const run = async () => {
+        try {
+          const { settings: current } = await api<SettingsResponse>("GET", "/admin/settings");
+          const res = await api<SettingsResponse>("PUT", "/admin/settings", { ...current, rankingFromTime: time });
+          apply(request, res.settings);
+        } catch (e) {
+          fail(request, e);
+        }
+      };
+      saving.current = saving.current.then(run);
+      return saving.current;
+    },
+    [apply, fail],
+  );
 
   const time = settings?.rankingFromTime ?? "";
   return {

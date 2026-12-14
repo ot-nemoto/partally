@@ -1098,7 +1098,11 @@ test("P1 管理画面の Ranking に開始時刻（時刻だけ。日付はイ�
   await adm.reload();
   await expect(pointsOf(later.user.name)).toHaveText("100");
   const input = adm.getByLabel("開始時刻");
+  // 入力中は保存しない（打っている途中の値を保存しないため）。Enter か入力欄から離れると確定して保存する
   await input.fill("00:00");
+  await adm.waitForTimeout(500);
+  expect((await admin.get("/admin/settings")).settings.rankingFromTime).toBe("");
+  await input.press("Enter");
   const note = adm.locator(".ranking-from-note");
   await expect(note).toContainText(`${d.getMonth() + 1}/${d.getDate()} 0:00 からのポイントで出しています。`);
   // 設定に時刻だけが保存される
