@@ -208,11 +208,17 @@ export class DynamoRepository implements Repository {
       sets.push("epithet = :epithet");
       values[":epithet"] = changes.epithet;
     }
+    // 対象外のときだけ true を持ち、外したら項目ごと消す（#397）
+    if (changes.excluded === true) {
+      sets.push("excluded = :excluded");
+      values[":excluded"] = true;
+    }
+    const removes = changes.excluded === false ? " REMOVE excluded" : "";
 
     const userUpdate = {
       TableName: this.tableName,
       Key: keys.user(userId),
-      UpdateExpression: `SET ${sets.join(", ")}`,
+      UpdateExpression: `SET ${sets.join(", ")}${removes}`,
       ConditionExpression: "attribute_exists(PK)",
       ExpressionAttributeNames: changes.name !== undefined ? { "#name": "name" } : undefined,
       ExpressionAttributeValues: values,
@@ -1780,6 +1786,7 @@ function toUserRecord(item: Record<string, unknown>): UserRecord {
     favoritesReceived: Number(item.favoritesReceived ?? 0),
     ...(typeof item.pinHash === "string" ? { pinHash: item.pinHash } : {}),
     ...(item.pinFailures === undefined || item.pinFailures === null ? {} : { pinFailures: Number(item.pinFailures) }),
+    ...(item.excluded === true ? { excluded: true } : {}),
     createdAt: item.createdAt as string,
     updatedAt: item.updatedAt as string,
   };

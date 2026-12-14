@@ -199,6 +199,27 @@ describe("DynamoRepository", () => {
       ddb.on(TransactWriteCommand).rejects(canceled(["None", "None", "ConditionalCheckFailed"]));
       await expect(repo.registerUser(user)).rejects.toBeInstanceOf(EpithetTakenError);
     });
+
+    it("ランキング・景品の対象外は、true なら保存し、false なら項目ごと消し、省けば変えない（#397）", async () => {
+      ddb.on(GetCommand).resolves({ Item: user });
+      ddb.on(UpdateCommand).resolves({ Attributes: { ...user, excluded: true } });
+      expect((await repo.updateUser("u1", { excluded: true }, "t")).excluded).toBe(true);
+      await repo.updateUser("u1", { excluded: false }, "t");
+      await repo.updateUser("u1", { name: "鈴木" }, "t");
+      const [set, removed, kept] = ddb.commandCalls(UpdateCommand).map((c) => c.args[0].input);
+      expect(set).toMatchObject({
+        UpdateExpression: "SET updatedAt = :updatedAt, excluded = :excluded",
+        ExpressionAttributeValues: { ":excluded": true },
+      });
+      expect(removed!.UpdateExpression).toBe("SET updatedAt = :updatedAt REMOVE excluded");
+      expect(kept!.UpdateExpression).not.toContain("excluded");
+
+      // 対象外でなければ、読み出したユーザに excluded を付けない
+      ddb.reset();
+      ddb.on(UpdateCommand).resolves({ Attributes: { ...user } });
+      ddb.on(GetCommand).resolves({ Item: user });
+      expect(await repo.updateUser("u1", { excluded: false }, "t")).not.toHaveProperty("excluded");
+    });
   });
 
   describe("暗証番号", () => {

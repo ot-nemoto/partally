@@ -33,6 +33,8 @@ export interface UserRecord {
   pinHash?: string;
   /** 暗証番号を続けて間違えた回数（試す前に数え、合えば 0 に戻す）。PIN_MAX_FAILURES 以上ならロック中 */
   pinFailures?: number;
+  /** ランキング・景品の対象外（幹事など）。対象外のときだけ true（#397） */
+  excluded?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -339,6 +341,7 @@ export const DEFAULT_SETTINGS: Settings = {
 export interface UserChanges {
   name?: string;
   epithet?: string;
+  excluded?: boolean;
 }
 
 /** 未紐づけでないトークンに登録しようとした */

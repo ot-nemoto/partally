@@ -71,9 +71,11 @@ export const updateUserRequestSchema = z
   .object({
     name: nameSchema.optional(),
     epithet: epithetSchema.optional(),
+    /** ランキング・景品の対象外にするか（幹事など。#397） */
+    excluded: z.boolean().optional(),
   })
-  .refine((v) => v.name !== undefined || v.epithet !== undefined, {
-    message: "name か epithet のどちらかを指定してください",
+  .refine((v) => v.name !== undefined || v.epithet !== undefined || v.excluded !== undefined, {
+    message: "name・epithet・excluded のどれかを指定してください",
   });
 
 export type QrLoginRequest = z.infer<typeof qrLoginRequestSchema>;

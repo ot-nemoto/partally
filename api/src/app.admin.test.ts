@@ -89,6 +89,14 @@ describe("API", () => {
       expect(taken.body.error).toBe("epithet_taken");
 
       expect((await admin("PATCH", "/api/admin/users/nobody", { name: "x" })).status).toBe(404);
+      // 何も変えない・型の違う指定は 400（#397）
+      expect((await admin("PATCH", `/api/admin/users/${b.body.user.userId}`, {})).status).toBe(400);
+      expect((await admin("PATCH", `/api/admin/users/${b.body.user.userId}`, { excluded: "yes" })).status).toBe(400);
+      // 対象外だけを変えても、名前・二つ名はそのまま
+      const excluded = await admin("PATCH", `/api/admin/users/${a.body.user.userId}`, { excluded: true });
+      expect(excluded.body.user).toMatchObject({ displayName: "〈宴の幹事〉田中 一郎", excluded: true });
+      const listed = (await admin("GET", "/api/admin/users")).body.users as { userId: string; excluded?: boolean }[];
+      expect(listed.find((u) => u.userId === a.body.user.userId)?.excluded).toBe(true);
     });
 
     it("紐づけ解除すると旧セッションは無効になり、トークンは再登録できる", async () => {

@@ -252,5 +252,60 @@ describe("API", () => {
       expect((await top.request("GET", "/api/me/standing")).body.rank).toBe(1);
       expect((await next.request("GET", "/api/me/standing")).body.rank).toBe(2);
     });
+
+    it("ランキング・景品の対象外にした人（幹事）は、参加者のランキング・推移に出ず、景品の順位は次の人から数える（#397）", async () => {
+      const admin = await t.adminClient();
+      const boss = await participant("幹事");
+      const a = await participant("甲");
+      const b = await participant("乙");
+      // 幹事がいちばん上
+      await finishGame(admin, boss.userId, 50);
+      await finishGame(admin, a.userId, 30);
+      await finishGame(admin, b.userId, 20);
+      const patched = await admin("PATCH", `/api/admin/users/${boss.userId}`, { excluded: true });
+      expect(patched.status).toBe(200);
+      expect(patched.body.user.excluded).toBe(true);
+      // 本人に返すユーザ情報には出さない
+      expect((await boss.request("GET", "/api/me")).body.user.excluded).toBeUndefined();
+
+      const tv = (await admin("POST", "/api/admin/prizes", { name: "TV", quantity: 1, positions: [1] })).body.prize;
+      const settings = (await admin("GET", "/api/admin/settings")).body.settings;
+      await admin("PUT", "/api/admin/settings", {
+        ...settings,
+        rankingVisible: true,
+        trendVisible: true,
+        homeRankVisible: true,
+        homePrizeVisible: true,
+      });
+      expect((await admin("POST", "/api/admin/event/end")).status).toBe(200);
+
+      const ids = (body: { ranking: { userId: string; rank: number }[] }) =>
+        body.ranking.map((r) => [r.userId, r.rank]);
+      expect(ids((await a.request("GET", "/api/ranking")).body)).toEqual([
+        [a.userId, 1],
+        [b.userId, 2],
+      ]);
+      expect(ids((await a.request("GET", "/api/trend")).body)).toEqual([
+        [a.userId, 1],
+        [b.userId, 2],
+      ]);
+      // 管理画面のランキングには、対象外の印を付けて出す（ポイントも見える）
+      const adminRanking = (await admin("GET", "/api/admin/ranking")).body.ranking;
+      expect(adminRanking[0]).toMatchObject({ userId: boss.userId, excluded: true, points: 50 });
+      expect(adminRanking[1].excluded).toBeUndefined();
+
+      // 景品は繰り上がり、幹事のホーム画面には順位・景品を出さない
+      expect((await a.request("GET", "/api/me/standing")).body).toEqual({
+        rank: 1,
+        prizes: [expect.objectContaining({ prizeId: tv.prizeId })],
+      });
+      expect((await b.request("GET", "/api/me/standing")).body).toEqual({ rank: 2, prizes: [] });
+      expect((await boss.request("GET", "/api/me/standing")).body).toEqual({ prizes: [] });
+
+      // 対象外を外すと元に戻る
+      const back = await admin("PATCH", `/api/admin/users/${boss.userId}`, { excluded: false });
+      expect(back.body.user.excluded).toBeUndefined();
+      expect((await boss.request("GET", "/api/me/standing")).body.rank).toBe(1);
+    });
   });
 });
