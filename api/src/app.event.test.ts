@@ -285,6 +285,13 @@ describe("API", () => {
         [b.userId, 20],
       ]);
       expect((await admin("GET", "/api/admin/ranking?from=yesterday")).status).toBe(400);
+      // Date.parse が日時として読んでしまう形や、タイムゾーンの無い日時も 400
+      for (const bad of ["1", "foo 2026", "2026-12-14T10:00"]) {
+        expect((await admin("GET", `/api/admin/ranking?from=${encodeURIComponent(bad)}`)).status).toBe(400);
+      }
+      expect(
+        (await admin("GET", `/api/admin/ranking?from=${encodeURIComponent("2026-12-14T19:00+09:00")}`)).body.from,
+      ).toBe("2026-12-14T10:00:00.000Z");
 
       // 参加者のランキングは全期間のまま
       const settings = (await admin("GET", "/api/admin/settings")).body.settings;

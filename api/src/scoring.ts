@@ -375,8 +375,11 @@ export function buildRanking(source: RankingSource): RankingResponse {
         ? pointsByKey(user, settings, gameStats.get(user.userId) ?? NO_GAME_STATS)
         : eventPointsByKey(userEvents);
     const points = sumPoints(byKey);
-    // 推移は登録した時刻（開始時刻があり、それより前に登録した人は開始時刻）の 0 から始める
-    const startAt = from !== undefined && from > user.createdAt ? from : user.createdAt;
+    // 推移は登録した時刻（開始時刻があり、それより前に登録した人は開始時刻）の 0 から始める。
+    // 開始時刻が未来（二次会の前に入れておくなど）でも、最初の点が最後の点（now）より後にならないようにする
+    // （時刻は ISO の文字列なので、Math.min ではなく文字列で比べる）
+    let startAt = from !== undefined && from > user.createdAt ? from : user.createdAt;
+    if (startAt > now) startAt = now;
     const history: RankingPointDto[] = [{ at: startAt, points: 0 }];
     let total = 0;
     for (const event of userEvents) {

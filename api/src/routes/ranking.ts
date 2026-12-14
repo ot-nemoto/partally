@@ -4,6 +4,9 @@ import { type Env, fail } from "../http.js";
 import { toParticipantRanking } from "../scoring.js";
 import type { AppContext } from "./context.js";
 
+/** 管理画面のランキングの開始時刻の形（例: 2026-12-24T10:00:00.000Z、2026-12-24T19:00+09:00） */
+const ISO_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
+
 export function registerRankingRoutes(app: Hono<Env>, ctx: AppContext) {
   const { repo, loadRanking, requireUser, toPrizeDto } = ctx;
 
@@ -48,8 +51,10 @@ export function registerRankingRoutes(app: Hono<Env>, ctx: AppContext) {
     const raw = c.req.query("from");
     let from: string | undefined;
     if (raw !== undefined && raw !== "") {
-      const time = Date.parse(raw);
-      if (Number.isNaN(time)) return fail(c, 400, "bad_request", "from は日時で指定してください");
+      // ISO 8601 の日時（タイムゾーン付き）だけを受ける。Date.parse は「1」なども日時として読むため、形を先に確かめる
+      const time = ISO_DATETIME.test(raw) ? Date.parse(raw) : Number.NaN;
+      if (Number.isNaN(time))
+        return fail(c, 400, "bad_request", "from はタイムゾーン付きの ISO 8601 の日時で指定してください");
       from = new Date(time).toISOString();
     }
     return c.json(await loadRanking(await repo.getSettings(), from));

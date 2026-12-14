@@ -150,6 +150,21 @@ describe("buildRanking", () => {
       { at: "2026-01-01T01:10:00.000Z", points: 0 },
       { at: "2026-01-01T03:00:00.000Z", points: 0 },
     ]);
+
+    // 未来の開始時刻でも、推移の最初の点は今より後にならない（全員 0 点）
+    const future = buildRanking({
+      users: [user("u1", "田中", { approvedCount: 2 })],
+      settings: DEFAULT_SETTINGS,
+      photos: [photo("P1", "u1", "2026-01-01T00:10:00.000Z")],
+      favorites: [],
+      now: "2026-01-01T03:00:00.000Z",
+      from: "2026-01-01T05:00:00.000Z",
+    });
+    expect(future.ranking[0]!.points).toBe(0);
+    expect(future.ranking[0]!.history).toEqual([
+      { at: "2026-01-01T03:00:00.000Z", points: 0 },
+      { at: "2026-01-01T03:00:00.000Z", points: 0 },
+    ]);
   });
 
   it("合計も項目のポイントも同じ人は、登録順（先に登録した人が上）で別の順位にする", () => {

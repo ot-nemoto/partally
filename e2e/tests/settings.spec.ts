@@ -1104,6 +1104,14 @@ test("P1 管理画面の Ranking に開始時刻を入れると、その時刻�
   expect(await rankAt(first.user.name)).toBeLessThan(await rankAt(later.user.name));
   await expect(adm.locator(".ranking-table .prize-chips")).toHaveCount(0);
 
+  // 未来の開始時刻でも、「推移を再生」に参加者が並ぶ（推移の始まりは今の時刻に切り詰める）
+  await adm.getByRole("button", { name: "▶ 推移を再生" }).click();
+  const raceRow = adm.locator(".race-row", { hasText: later.user.name });
+  await expect(raceRow).toHaveCSS("opacity", "1");
+  await expect(raceRow.locator(".race-points")).toHaveText("0");
+  await adm.getByRole("button", { name: /^(停止|表に戻る)$/ }).click();
+  await expect(adm.locator(".ranking-table")).toBeVisible();
+
   // Trend に移っても同じ開始時刻で出る
   await adm.getByRole("link", { name: "Trend", exact: true }).click();
   await expect(adm).toHaveURL(/\/admin\/trend$/);
