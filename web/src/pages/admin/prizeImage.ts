@@ -1,5 +1,6 @@
 import type { ImageUploadResponse, PresignedPost } from "@partally/shared";
 import { ApiError, api } from "../../api";
+import { postPresigned } from "../../photos/presignedPost";
 
 /** 景品の画像（縮小済みの JPEG）を受け口へアップロードし、景品に付ける imageId を返す */
 export function uploadPrizeImage(jpeg: Blob): Promise<string> {
@@ -57,9 +58,6 @@ async function uploadImage(path: string, jpeg: Blob): Promise<string> {
 }
 
 async function upload(target: PresignedPost, blob: Blob) {
-  const form = new FormData();
-  for (const [k, v] of Object.entries(target.fields)) form.append(k, v);
-  form.append("file", blob, "image.jpg");
-  const res = await fetch(target.url, { method: "POST", body: form });
+  const res = await postPresigned(target, () => blob, "image.jpg");
   if (!res.ok) throw new Error(`画像のアップロードに失敗しました（${res.status}）`);
 }

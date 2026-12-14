@@ -1,5 +1,6 @@
 // ローカル開発用サーバ。DynamoDB・S3 の代わりにメモリ上のリポジトリ・ストレージを使う（再起動でデータは消える）
 import { serve } from "@hono/node-server";
+import { PHOTO_FULL_MAX_BYTES, PHOTO_THUMB_MAX_BYTES, PRIZE_IMAGE_MAX_BYTES } from "@partally/shared";
 import { Hono } from "hono";
 import { createApp } from "./app.js";
 import { ingestUpload } from "./ingest.js";
@@ -37,6 +38,13 @@ root.post("/__dev/upload", async (c) => {
   const key = String(form.get("key"));
   const file = form.get("file");
   if (!(file instanceof File)) return c.text("file がありません", 400);
+  // S3 の署名付き POST の content-length-range と同じく、空のファイルと上限を超えるファイルは断る（#405）
+  const max = key.endsWith("/thumb.jpg")
+    ? PHOTO_THUMB_MAX_BYTES
+    : key.endsWith("/full.jpg")
+      ? PHOTO_FULL_MAX_BYTES
+      : PRIZE_IMAGE_MAX_BYTES;
+  if (file.size < 1 || file.size > max) return c.text(`ファイルの大きさが範囲外です（${file.size} バイト）`, 400);
   storage.put(key, new Uint8Array(await file.arrayBuffer()), String(form.get("x-amz-meta-uploader")));
   if (key.endsWith("/full.jpg")) console.log(`取り込み: ${key} → ${await ingestUpload({ repo, storage }, key)}`);
   return c.body(null, 204);
