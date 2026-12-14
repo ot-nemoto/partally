@@ -27,16 +27,24 @@ export function Game() {
   /** 選んだのに「決定」していない問題（ラウンドの進み具合に使う） */
   const [undecided, setUndecided] = useState<ReadonlySet<string>>(() => new Set());
   const listRef = useRef<HTMLOListElement>(null);
-  /** 決定のあと画面に入れる問題。決定した問題に「対応済み」が出て高さが変わってから送るため、描き直しの後で動かす */
-  const [scrollTo, setScrollTo] = useState<string>();
+  /**
+   * 決定した問題。描き直しの後で、次の決定していない問題（後ろに無ければ前の問題）を画面に入れる。全部決定したら動かさない。
+   * 決定した問題に「対応済み」が出て高さが変わってから送るためと、続けて決定して応答が遅れて返っても、
+   * 決定済みの問題へ戻らないよう、そのときの最新の問題の一覧で次を決めるため
+   */
+  const [decided, setDecided] = useState<string>();
   useEffect(() => {
-    if (!scrollTo) return;
-    setScrollTo(undefined);
+    if (!decided || !games) return;
+    setDecided(undefined);
+    const i = games.findIndex((g) => g.gameId === decided);
+    const rest = [...games.slice(i + 1), ...games.slice(0, Math.max(i, 0))];
+    const next = rest.find((g) => isGameAnswered(g) === false);
+    if (!next) return;
     const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     listRef.current
-      ?.querySelector(`[data-game-id="${CSS.escape(scrollTo)}"]`)
+      ?.querySelector(`[data-game-id="${CSS.escape(next.gameId)}"]`)
       ?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
-  }, [scrollTo]);
+  }, [decided, games]);
   const changeUndecided = useCallback((gameId: string, value: boolean) => {
     setUndecided((prev) => {
       if (prev.has(gameId) === value) return prev;
@@ -98,14 +106,6 @@ export function Game() {
   const done = answerable.filter(Boolean).length;
   const undecidedCount = games.filter((g) => undecided.has(g.gameId)).length;
 
-  /** 決定したら、次の決定していない問題（無ければ前の問題）を画面に入れる。全部決定したら動かさない */
-  function showNext(decided: string) {
-    const i = games!.findIndex((g) => g.gameId === decided);
-    const rest = [...games!.slice(i + 1), ...games!.slice(0, i)];
-    const next = rest.find((g) => isGameAnswered(g) === false);
-    if (next) setScrollTo(next.gameId);
-  }
-
   return (
     <>
       <h1>{round.name}</h1>
@@ -123,7 +123,7 @@ export function Game() {
       <ol className="round-games" ref={listRef}>
         {games.map((game, i) => (
           <li key={game.gameId} className="round-game" data-game-id={game.gameId}>
-            <GameItem game={game} number={i + 1} onUndecidedChange={changeUndecided} onDecided={showNext} />
+            <GameItem game={game} number={i + 1} onUndecidedChange={changeUndecided} onDecided={setDecided} />
           </li>
         ))}
       </ol>

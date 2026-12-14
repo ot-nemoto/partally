@@ -359,11 +359,14 @@ test.describe("ラウンド", () => {
       const progress = a.page.locator(".round-progress");
       const items = a.page.locator("li.round-game");
       const undecided = (i: number) => items.nth(i).locator(".round-game-undecided");
-      /** その問題の見出しが、画面の上の端に来ている（決定のあと送られた） */
+      /** その問題の見出しが、画面の上の端に来ている（決定のあと送られた。上の端より上に行き過ぎてもいない） */
       const atTop = (i: number) =>
         expect
-          .poll(async () => Math.round(await items.nth(i).evaluate((el) => el.getBoundingClientRect().top)))
-          .toBeLessThan(40);
+          .poll(async () => {
+            const top = Math.round(await items.nth(i).evaluate((el) => el.getBoundingClientRect().top));
+            return top >= 0 && top < 40;
+          })
+          .toBe(true);
       await expect(progress).toHaveText("3 問中 0 問 決定済み");
       await expect(undecided(0)).toHaveCount(0);
 
