@@ -35,6 +35,8 @@ const settings: SettingsArchive = {
   prizesVisible: true,
   tieBreakOrder: [...TIE_BREAK_KEYS].reverse(),
   scheduleVisible: true,
+  // ランキングの開始時刻は時刻だけを引き継ぐ（#403）
+  rankingFromTime: "19:00",
 };
 const all: DataArchive = {
   prizes: [
@@ -152,5 +154,8 @@ describe("まとめた ZIP（Data タブ）", () => {
     expect(errorOf(zipOf({ schedule: { items: [] } }))).toContain("スケジュール: 項目が 1 つも入っていません");
     expect(errorOf(zipOf({ settings: { ...settings, moderation: "x" } }))).toContain("設定: moderation");
     expect(errorOf(zipOf({ settings: { uploadPoints: 1 } }))).toContain("設定:");
+    expect(errorOf(zipOf({ settings: { ...settings, rankingFromTime: "2026-12-24T19:00" } }))).toContain(
+      "設定: rankingFromTime",
+    );
   });
 });

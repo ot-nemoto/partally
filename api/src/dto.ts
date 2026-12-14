@@ -180,7 +180,8 @@ export function toCurrentGameDto(
 }
 
 export function toRules(settings: Settings, end?: EventEndRecord): Rules {
-  const { moderation: _moderation, ...rules } = settings;
+  // 写真の公開方法と、管理画面のランキングの開始時刻は参加者に返さない
+  const { moderation: _moderation, rankingFromTime: _rankingFromTime, ...rules } = settings;
   return { ...rules, ...(end ? { eventEndedAt: end.endedAt } : {}) };
 }
 

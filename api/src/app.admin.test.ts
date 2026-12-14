@@ -160,5 +160,26 @@ describe("API", () => {
       expect((await admin("DELETE", "/api/admin/users/nobody/pin")).status).toBe(404);
       expect((await participant("DELETE", `/api/admin/users/${userId}/pin`)).status).toBe(401);
     });
+
+    it("ランキングの開始時刻（HH:MM）を設定に保存でき、空で消せ、ほかの形は 400。ほかの設定を保存しても、送らなければ変わらない（#403）", async () => {
+      const admin = await adminClient();
+      const { settings } = (await admin("GET", "/api/admin/settings")).body;
+      expect(settings.rankingFromTime).toBe("");
+
+      const saved = await admin("PUT", "/api/admin/settings", { ...settings, rankingFromTime: "19:00" });
+      expect(saved.status).toBe(200);
+      expect(saved.body.settings.rankingFromTime).toBe("19:00");
+      for (const bad of ["7:00", "24:00", "19:60", "19:00:00", "夜"]) {
+        expect((await admin("PUT", "/api/admin/settings", { ...settings, rankingFromTime: bad })).status).toBe(400);
+      }
+      // Setting 画面の保存のように開始時刻を送らなければ、今のまま
+      const { rankingFromTime: _omit, ...rest } = settings;
+      expect((await admin("PUT", "/api/admin/settings", { ...rest, uploadPoints: 3 })).body.settings).toMatchObject({
+        uploadPoints: 3,
+        rankingFromTime: "19:00",
+      });
+      const cleared = await admin("PUT", "/api/admin/settings", { ...settings, rankingFromTime: "" });
+      expect(cleared.body.settings.rankingFromTime).toBe("");
+    });
   });
 });

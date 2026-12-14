@@ -12,8 +12,9 @@ import { people, useT } from "../../i18n";
 export function AdminTrend() {
   const t = useT();
   // 開始時刻は Ranking と同じ値を使う（#400）
-  const [from, setFrom] = useRankingFrom();
-  const { data, error } = useRanking(from);
+  const rankingFrom = useRankingFrom();
+  const { data, error: rankingError } = useRanking(rankingFrom.from, rankingFrom.loaded);
+  const error = rankingFrom.error ?? rankingError;
   /** グラフに出す人と色の番号（0〜9）。更新しても色は人に付いたまま変えない */
   const [slots, setSlots] = useState<Map<string, number>>();
   /**
@@ -72,7 +73,7 @@ export function AdminTrend() {
     <section className="ranking">
       <PageTitle en="Trend" ja="ポイントの推移">
         <div className="title-actions">
-          <RankingFrom from={from} onChange={setFrom} />
+          <RankingFrom time={rankingFrom.time} onChange={(time) => void rankingFrom.setTime(time)} />
         </div>
       </PageTitle>
       {error && <p className="error">{error}</p>}
