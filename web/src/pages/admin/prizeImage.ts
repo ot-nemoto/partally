@@ -58,6 +58,8 @@ async function uploadImage(path: string, jpeg: Blob): Promise<string> {
 }
 
 async function upload(target: PresignedPost, blob: Blob) {
-  const res = await postPresigned(target, () => blob, "image.jpg");
+  // 写真と同じく、送るたびに Blob を作り直す（送り直しで同じ Blob を使い回さない）
+  const data = await blob.arrayBuffer();
+  const res = await postPresigned(target, () => new Blob([data], { type: "image/jpeg" }), "image.jpg");
   if (!res.ok) throw new Error(`画像のアップロードに失敗しました（${res.status}）`);
 }
