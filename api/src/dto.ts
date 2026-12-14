@@ -49,6 +49,7 @@ export function toUserDto(user: UserRecord, settings: Settings, game: GameStats,
     gamePoints: game.points,
     points: calculatePoints(counted, settings, game),
     pin: !user.pinHash ? "none" : isPinLocked(user.pinFailures) ? "locked" : "set",
+    ...(user.excluded ? { excluded: true } : {}),
     createdAt: user.createdAt,
   };
 }
@@ -63,8 +64,15 @@ export function toParticipantUserDto(
   game: GameStats,
   end?: EventEndRecord,
 ): UserDto {
-  // 暗証番号の状態は管理画面だけに返す
-  const { points, favoritesReceived, gamePoints, pin: _pin, ...rest } = toUserDto(user, settings, game, end);
+  // 暗証番号の状態と、ランキング・景品の対象外かどうかは管理画面だけに返す
+  const {
+    points,
+    favoritesReceived,
+    gamePoints,
+    pin: _pin,
+    excluded: _excluded,
+    ...rest
+  } = toUserDto(user, settings, game, end);
   return {
     ...rest,
     ...(settings.showPoints ? { points, favoritesReceived } : {}),

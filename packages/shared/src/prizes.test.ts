@@ -102,6 +102,12 @@ describe("prizePositions", () => {
       ["b", 2],
       ["c", 3],
     ]);
+    // ランキング・景品の対象外にした人（幹事）も数えない（#397）
+    const withBoss = prizePositions([{ ...entry("boss", 1), excluded: true }, entry("a", 2), entry("b", 3)]);
+    expect([...withBoss]).toEqual([
+      ["a", 1],
+      ["b", 2],
+    ]);
   });
 });
 

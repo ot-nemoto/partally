@@ -108,7 +108,7 @@ export function AdminTrend() {
                   return (
                     <tr
                       key={r.userId}
-                      className={r.status === "unbound" ? "dimmed" : undefined}
+                      className={r.status === "unbound" || r.excluded ? "dimmed" : undefined}
                       {...hoverProps(r.userId)}
                     >
                       <td>
@@ -132,6 +132,7 @@ export function AdminTrend() {
                       <td className="name-cell">
                         {r.displayName}
                         {r.status === "unbound" && t("（解除済み）", " (unlinked)")}
+                        {r.status !== "unbound" && r.excluded && t("（幹事）", " (organizer)")}
                       </td>
                       <td className="num">
                         <strong>{r.points}</strong>

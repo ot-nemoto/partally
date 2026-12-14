@@ -106,7 +106,11 @@ export class MemoryRepository implements Repository {
       this.epithets.delete(user.epithet);
       this.epithets.set(changes.epithet, userId);
     }
-    const updated = { ...user, ...definedOnly(changes), updatedAt };
+    const { excluded, ...rest } = changes;
+    const updated: UserRecord = { ...user, ...definedOnly(rest), updatedAt };
+    // 対象外でなくなったら項目ごと消す（DynamoDB と同じく、対象外のときだけ true を持つ）
+    if (excluded === true) updated.excluded = true;
+    else if (excluded === false) delete updated.excluded;
     this.users.set(userId, updated);
     return clone(updated);
   }

@@ -27,6 +27,8 @@ export interface UserDto {
   points?: number;
   /** 暗証番号の状態。管理画面だけに返す */
   pin?: PinStatus;
+  /** ランキング・景品の対象外（幹事など）。対象外のときだけ true。管理画面だけに返す（#397） */
+  excluded?: boolean;
   createdAt: string;
 }
 
@@ -255,6 +257,8 @@ export interface RankingEntryDto {
   epithet: string;
   displayName: string;
   status: UserStatus;
+  /** ランキング・景品の対象外（幹事など）。対象外のときだけ true。参加者に返すランキングには対象外の人が入らない（#397） */
+  excluded?: boolean;
   /** ユーザ管理と同じく、現在の設定で計算したポイント */
   points: number;
   /** 登録時の 0 から現在までの累計ポイント。点が増減した時刻ごとに 1 点、最後は現在の時刻 */

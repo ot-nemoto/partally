@@ -57,6 +57,7 @@ function wrap(ctx: APIRequestContext) {
     get: (path: string) => send("GET", path),
     post: (path: string, data?: unknown) => send("POST", path, data),
     put: (path: string, data?: unknown) => send("PUT", path, data),
+    patch: (path: string, data?: unknown) => send("PATCH", path, data),
     del: (path: string) => send("DELETE", path),
     dispose: () => ctx.dispose(),
   };

@@ -403,6 +403,7 @@ export function buildRanking(source: RankingSource): RankingResponse {
       epithet: entry.user.epithet,
       displayName: formatDisplayName(entry.user.epithet, entry.user.name),
       status: entry.user.status,
+      ...(entry.user.excluded ? { excluded: true } : {}),
       points: entry.points,
       history: entry.history,
     });
@@ -414,7 +415,7 @@ export function buildRanking(source: RankingSource): RankingResponse {
 export const HIDDEN_NAME = "???";
 
 /**
- * 参加者に返すランキング・推移。紐づけを解除した人は除き、並び順のとおりに 1 位から順位を付け直す。
+ * 参加者に返すランキング・推移。紐づけを解除した人と、ランキング・景品の対象外にした人（#397）は除き、並び順のとおりに 1 位から順位を付け直す。
  * 名前を伏せるときは名前・称号・ユーザ ID を返さず（ID は順番の番号に置き換える）、
  * 登録した時刻から人が分からないよう、推移の始まり（登録時の 0）を全員そろえる。
  * ポイントを伏せるときは、最大値を 100 とした割合（小数第 1 位まで）に置き換える
@@ -424,7 +425,7 @@ export function toParticipantRanking(
   hideNames: boolean,
   hidePoints: boolean,
 ): ParticipantRankingResponse {
-  const entries = ranking.ranking.filter((e) => e.status !== "unbound");
+  const entries = ranking.ranking.filter((e) => e.status !== "unbound" && !e.excluded);
   let max = 0;
   let start = ranking.generatedAt;
   for (const e of entries) {

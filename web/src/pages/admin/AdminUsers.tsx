@@ -5,6 +5,7 @@ import { confirmDialog } from "../../components/ConfirmDialog";
 import { Modal } from "../../components/Modal";
 import { PageTitle } from "../../components/PageTitle";
 import { StatusFilter, useShownStatuses } from "../../components/StatusFilter";
+import { SwitchField } from "../../components/SwitchField";
 import { useOnReload } from "../../hooks/useReload";
 import { useT } from "../../i18n";
 
@@ -166,7 +167,10 @@ export function AdminUsers() {
                     {DETAIL_VALUE[c](u)}
                   </td>
                 ))}
-                <td>{u.status === "active" ? t("登録済み", "Active") : t("解除済み", "Unlinked")}</td>
+                <td>
+                  {u.status === "active" ? t("登録済み", "Active") : t("解除済み", "Unlinked")}
+                  {u.excluded && <span className="user-excluded">{t("・幹事", " · organizer")}</span>}
+                </td>
                 <td className={u.pin === "locked" ? "pin-locked nowrap" : "nowrap"}>
                   {u.status === "active" && u.pin ? t(...PIN_LABEL[u.pin]) : ""}
                 </td>
@@ -215,6 +219,7 @@ function EditUserDialog(props: { user: UserDto; onClose: () => void; onSaved: (u
   const t = useT();
   const [name, setName] = useState(props.user.name);
   const [epithet, setEpithet] = useState(props.user.epithet);
+  const [excluded, setExcluded] = useState(props.user.excluded === true);
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
 
@@ -223,7 +228,11 @@ function EditUserDialog(props: { user: UserDto; onClose: () => void; onSaved: (u
     setSaving(true);
     setError(undefined);
     try {
-      const res = await api<UserResponse>("PATCH", `/admin/users/${props.user.userId}`, { name, epithet });
+      const res = await api<UserResponse>("PATCH", `/admin/users/${props.user.userId}`, {
+        name,
+        epithet,
+        excluded,
+      });
       props.onSaved(res.user);
     } catch (err) {
       setError(errorMessage(err));
@@ -233,7 +242,12 @@ function EditUserDialog(props: { user: UserDto; onClose: () => void; onSaved: (u
   }
 
   return (
-    <Modal className="dialog" label={t("ユーザの編集", "Edit user")} onClose={props.onClose} closable={!saving}>
+    <Modal
+      className="dialog user-dialog"
+      label={t("ユーザの編集", "Edit user")}
+      onClose={props.onClose}
+      closable={!saving}
+    >
       <form className="card" onSubmit={onSubmit}>
         <h2>{t("ユーザの編集", "Edit user")}</h2>
         <label className="field">
@@ -244,6 +258,18 @@ function EditUserDialog(props: { user: UserDto; onClose: () => void; onSaved: (u
           <span>{t("名前", "Name")}</span>
           <input value={name} onChange={(e) => setName(e.target.value)} maxLength={20} required />
         </label>
+        <SwitchField
+          label={t(
+            "ランキング・景品の対象外にする（幹事など）",
+            "Leave out of the ranking and prizes (organizers, etc.)",
+          )}
+          description={t(
+            "ゲームや写真にはこれまでどおり参加でき、ポイントも数えます。参加者に見せるランキング・推移には出ず、景品の順位は次の人から繰り上げて数えます。",
+            "They can still play and post, and their points are counted. They are hidden from the ranking and trend shown to participants, and prize positions skip them.",
+          )}
+          checked={excluded}
+          onChange={setExcluded}
+        />
         {error && <p className="error">{error}</p>}
         <div className="buttons">
           <button type="button" onClick={props.onClose} disabled={saving}>
