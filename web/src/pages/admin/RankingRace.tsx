@@ -127,19 +127,19 @@ export function RankingRace({ data, onClose }: { data: RankingResponse; onClose:
           const pos = positions.get(entry.userId);
           // 登録前の人は最後の行のすぐ下に隠しておき、登録したら下から現れる
           const shown = pos !== undefined;
+          // 紐づけを解除した人と、ランキング・景品の対象外の人（#397）は薄くし、表彰台の色も付けない
+          const dimmed = entry.status === "unbound" || entry.excluded === true;
           return (
             <div
               key={entry.userId}
-              className={`race-row${entry.status === "unbound" ? " dimmed" : ""}`}
+              className={`race-row${dimmed ? " dimmed" : ""}`}
               style={{
                 transform: `translateY(${(pos?.index ?? standings.length) * ROW_HEIGHT}px)`,
                 opacity: shown ? 1 : 0,
                 height: ROW_HEIGHT,
               }}
             >
-              <span className={`race-rank${pos && pos.rank <= 3 && entry.status !== "unbound" ? " podium" : ""}`}>
-                {pos?.rank}
-              </span>
+              <span className={`race-rank${pos && pos.rank <= 3 && !dimmed ? " podium" : ""}`}>{pos?.rank}</span>
               <span className="race-name" title={entry.displayName}>
                 <span className="race-epithet">〈{entry.epithet}〉</span>
                 <span className="race-person">{entry.name}</span>
