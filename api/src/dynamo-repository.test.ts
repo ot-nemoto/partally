@@ -219,6 +219,16 @@ describe("DynamoRepository", () => {
       ddb.on(UpdateCommand).resolves({ Attributes: { ...user } });
       ddb.on(GetCommand).resolves({ Item: user });
       expect(await repo.updateUser("u1", { excluded: false }, "t")).not.toHaveProperty("excluded");
+
+      // 二つ名も変える（トランザクションの）経路でも同じ
+      ddb.reset();
+      ddb.on(GetCommand).resolves({ Item: { ...user, excluded: true } });
+      ddb.on(TransactWriteCommand).resolves({});
+      const renamed = await repo.updateUser("u1", { epithet: "宴の幹事", excluded: false }, "t");
+      expect(renamed).toMatchObject({ epithet: "宴の幹事" });
+      expect(renamed).not.toHaveProperty("excluded");
+      const [update] = ddb.commandCalls(TransactWriteCommand)[0]!.args[0].input.TransactItems!;
+      expect(update!.Update!.UpdateExpression).toBe("SET updatedAt = :updatedAt, epithet = :epithet REMOVE excluded");
     });
   });
 

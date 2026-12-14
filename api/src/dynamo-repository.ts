@@ -269,7 +269,12 @@ export class DynamoRepository implements Repository {
       if (failed?.[0] || failed?.[1]) throw new NotFoundError();
       throw e;
     }
-    return { ...current, ...definedOnly(changes), updatedAt };
+    // 対象外は true のときだけ持つ（false なら属性ごと消したので、返すユーザにも残さない。#397）
+    const { excluded, ...rest } = changes;
+    const updated: UserRecord = { ...current, ...definedOnly(rest), updatedAt };
+    if (excluded === true) updated.excluded = true;
+    else if (excluded === false) delete updated.excluded;
+    return updated;
   }
 
   async setUserPin(userId: string, pinHash: string, onlyIfUnset: boolean) {
