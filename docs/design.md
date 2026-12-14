@@ -195,6 +195,7 @@ SSM Parameter Store の標準パラメータは無料。Lambda のコールド�
 | `trendVisible` / `trendHideNames` / `trendHidePoints` | boolean | 参加者にポイントの推移を見せるか（既定 オフ）と、名前・ポイントを伏せるか（既定 オフ） |
 | `prizesVisible` | boolean | 参加者に景品（何位で何がもらえるか）を見せるか（既定 オフ） |
 | `scheduleVisible` / `scheduleDate` | boolean / string | 参加者にスケジュールを見せるか（既定 オフ）と、イベントの日付（`YYYY-MM-DD`、空なら決めない） |
+| `rankingFromTime` | string | 管理画面の Ranking・Trend の開始時刻（`HH:MM`、空なら全期間。既定 空）。画面が「`scheduleDate`（空なら端末の今日）＋この時刻」を端末の時刻として日時にし、`GET /api/admin/ranking?from=` に渡す。参加者向けの `rules` には返さない。Setting 画面の保存では送らない（Ranking・Trend で変える。#403） |
 | `homeRankVisible` | boolean | イベントを終了した後、参加者のホームに自分の順位を見せるか（既定 オフ）。終了していない間は `/api/me/standing` が返さない |
 | `homePrizeVisible` | boolean | イベントを終了した後、参加者のホームに自分の順位の景品（画像・名前）を見せるか（既定 オフ）。終了していない間は `/api/me/standing` が返さない |
 | `gameResultsVisible` | boolean | 参加者に終了したラウンドの中のゲームの結果（正解・自分の答えと結果・入った人。点数は見せない）を見せるか（既定 オフ）。オフの間は `/api/game-results` が空を返す |
