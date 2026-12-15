@@ -1172,7 +1172,9 @@ test.describe("景品", () => {
     const filter = adm.getByRole("button", { name: /^未割り当てあり/ });
     await filter.click();
     await expect(card(shared)).toHaveCount(0);
-    await entry(91, shared).getByRole("button", { name: `${shared}を編集` }).click();
+    await entry(91, shared)
+      .getByRole("button", { name: `${shared}を編集` })
+      .click();
     await expect(dialog.getByLabel("名前")).toHaveValue(shared);
     await dialog.getByLabel("名前").fill(renamed);
     await dialog.getByLabel(/^幹事メモ/).fill("変えたメモ");
@@ -1189,7 +1191,9 @@ test.describe("景品", () => {
     await expect(card(renamed).locator(".prize-admin-note")).toHaveText("幹事メモ変えたメモ");
 
     // 渡す順位を減らすと、その順位の行から消える
-    await entry(92, renamed).getByRole("button", { name: `${renamed}を編集` }).click();
+    await entry(92, renamed)
+      .getByRole("button", { name: `${renamed}を編集` })
+      .click();
     await dialog.getByLabel(/^渡す順位/).fill("91");
     await dialog.getByRole("button", { name: "保存" }).click();
     await expect(dialog).toHaveCount(0, { timeout: 20_000 });

@@ -179,7 +179,7 @@ export function AdminPrizes() {
                       <td>
                         <ul className="prize-rows">
                           {list.map((p) => (
-                            <li key={p.prizeId}>
+                            <li key={p.prizeId} className="prize-row">
                               <PrizeImage prize={p} small />
                               <div className="prize-row-body">
                                 <span className="prize-row-name">{p.name}</span>
@@ -187,6 +187,7 @@ export function AdminPrizes() {
                               </div>
                               <button
                                 type="button"
+                                className="prize-row-edit"
                                 onClick={() => setEditing(p)}
                                 disabled={busy}
                                 aria-label={t(`${p.name}を編集`, `Edit ${p.name}`)}
