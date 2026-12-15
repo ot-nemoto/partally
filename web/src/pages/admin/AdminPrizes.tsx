@@ -33,6 +33,8 @@ export function AdminPrizes() {
   const [error, setError] = useState<string>();
   const [editing, setEditing] = useState<AdminPrizeDto | "new">();
   const [busy, setBusy] = useState(false);
+  /** 割り当てが残っている景品だけを出すか。景品が減ったと勘違いしないよう、覚えずに毎回全部から始める（#411） */
+  const [onlyLeft, setOnlyLeft] = useState(false);
   // 保存・削除の直後に取り直した一覧が古くても、保存したものを出し、削除したものを出さない
   const { saved, removed, merge, apply } = useFreshList(prizeIdOf);
 
@@ -71,6 +73,8 @@ export function AdminPrizes() {
   const totalQuantity = (prizes ?? []).reduce((sum, p) => sum + p.quantity, 0);
   const totalAssigned = (prizes ?? []).reduce((sum, p) => sum + p.positions.length, 0);
   const totalLeft = totalQuantity - totalAssigned;
+  const withLeft = (prizes ?? []).filter(hasLeft);
+  const listed = onlyLeft ? withLeft : (prizes ?? []);
 
   return (
     <section className="admin-prizes">
@@ -104,9 +108,22 @@ export function AdminPrizes() {
 
       {prizes && prizes.length > 0 && (
         <>
-          <h2>{t("登録した景品", "Prizes")}</h2>
+          <div className="prize-list-head">
+            <h2>{t("登録した景品", "Prizes")}</h2>
+            <div className="status-filter">
+              <button
+                type="button"
+                className={onlyLeft ? "on" : undefined}
+                aria-pressed={onlyLeft}
+                onClick={() => setOnlyLeft((v) => !v)}
+              >
+                {t(`未割り当てあり（${withLeft.length}）`, `Not fully assigned (${withLeft.length})`)}
+              </button>
+            </div>
+          </div>
+          {listed.length === 0 && <p className="muted">{t("すべて割り当て済みです。", "Everything is assigned.")}</p>}
           <div className="prize-grid">
-            {prizes.map((p) => (
+            {listed.map((p) => (
               <article key={p.prizeId} className="card prize-card">
                 <PrizeImage prize={p} />
                 <div className="prize-card-body">
@@ -182,6 +199,8 @@ export function AdminPrizes() {
           prize={editing === "new" ? undefined : editing}
           onClose={() => setEditing(undefined)}
           onSaved={(prize) => {
+            // 新しく登録した景品が絞り込みで隠れるときは、絞り込みを外して見えるようにする
+            if (editing === "new" && !hasLeft(prize)) setOnlyLeft(false);
             setEditing(undefined);
             saved(prize);
             setPrizes(apply);
@@ -194,6 +213,9 @@ export function AdminPrizes() {
 }
 
 const prizeIdOf = (p: AdminPrizeDto) => p.prizeId;
+
+/** 割り当てが数量に届いていない（1 つも割り当てていないか、一部だけ割り当てた）景品か */
+const hasLeft = (p: AdminPrizeDto) => p.positions.length < p.quantity;
 
 function PrizeFormDialog(props: {
   prize?: AdminPrizeDto;

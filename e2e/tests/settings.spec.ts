@@ -1046,6 +1046,88 @@ test.describe("景品", () => {
     await expect(card).toHaveCount(0);
     await expectTotals();
   });
+
+  test("P2 景品の一覧を「未割り当てあり」で絞り込むと、割り当てが残っている景品だけが出て、全部割り当てると消える（#411）", async ({
+    browser,
+  }) => {
+    const none = unique("割り当てなし");
+    const some = unique("一部だけ割り当て");
+    const full = unique("全部割り当て");
+    const added = unique("絞り込み中に登録");
+    await admin.post("/admin/prizes", { name: none, quantity: 2, positions: [] });
+    await admin.post("/admin/prizes", { name: some, quantity: 3, positions: [1] });
+    await admin.post("/admin/prizes", { name: full, quantity: 1, positions: [2] });
+
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/prizes");
+    const card = (name: string) =>
+      adm.locator("article.prize-card").filter({ has: adm.getByRole("heading", { name, exact: true }) });
+    const filter = adm.getByRole("button", { name: /^未割り当てあり/ });
+    const count = async () => Number((await filter.textContent())!.match(/（(\d+)）/)![1]);
+    const totals = adm.locator(".prize-totals");
+    const rows = adm.locator(".prize-table tbody tr");
+    const dialog = adm.locator("dialog[open]");
+    const save = async () => {
+      await dialog.getByRole("button", { name: "保存" }).click();
+      await expect(dialog).toHaveCount(0, { timeout: 20_000 });
+    };
+
+    // 初めは全部出る
+    for (const name of [none, some, full]) await expect(card(name)).toBeVisible();
+    await expect(filter).toHaveAttribute("aria-pressed", "false");
+    const before = await count();
+    const totalsBefore = (await totals.textContent())!;
+    const rowsBefore = await rows.allTextContents();
+
+    // 絞り込むと、全部割り当てた景品だけが消える。合計と「順位ごとの景品」の表は変わらない
+    await filter.click();
+    await expect(filter).toHaveAttribute("aria-pressed", "true");
+    await expect(card(full)).toHaveCount(0);
+    await expect(card(none)).toBeVisible();
+    await expect(card(some)).toBeVisible();
+    await expect(adm.locator("article.prize-card")).toHaveCount(before);
+    await expect(totals).toHaveText(totalsBefore);
+    await expect(rows).toHaveText(rowsBefore);
+
+    // 絞り込んだまま残りを全部割り当てると、一覧から消えて件数が減る
+    await card(some).getByRole("button", { name: "編集" }).click();
+    await dialog.getByLabel(/^渡す順位/).fill("1-3");
+    await save();
+    await expect(card(some)).toHaveCount(0);
+    await expect(card(none)).toBeVisible();
+    await expect.poll(count).toBe(before - 1);
+
+    // もう一度押すと全部に戻る
+    await filter.click();
+    for (const name of [none, some, full]) await expect(card(name)).toBeVisible();
+
+    // 絞り込み中に、全部割り当てた景品を新しく登録すると、絞り込みが外れて見える
+    await filter.click();
+    await expect(card(full)).toHaveCount(0);
+    await adm.getByRole("button", { name: "景品を登録" }).click();
+    await dialog.getByLabel("名前").fill(added);
+    await dialog.getByLabel(/^渡す順位/).fill("4");
+    await save();
+    await expect(filter).toHaveAttribute("aria-pressed", "false");
+    await expect(card(added)).toBeVisible();
+
+    // 絞り込みは覚えない。当てはまる景品が無いときは、その旨を出す
+    // （環境にあるほかの景品を触らないよう、一覧の応答から、割り当てが残っている景品を除いて確かめる）
+    await filter.click();
+    await adm.route("**/api/admin/prizes", async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const response = await route.fetch();
+      const { prizes } = (await response.json()) as { prizes: { quantity: number; positions: number[] }[] };
+      await route.fulfill({ response, json: { prizes: prizes.filter((p) => p.positions.length === p.quantity) } });
+    });
+    await adm.reload();
+    await expect(filter).toHaveText("未割り当てあり（0）");
+    await expect(filter).toHaveAttribute("aria-pressed", "false");
+    await expect(card(full)).toBeVisible();
+    await filter.click();
+    await expect(adm.getByText("すべて割り当て済みです。")).toBeVisible();
+    await expect(adm.locator("article.prize-card")).toHaveCount(0);
+  });
 });
 
 test("P2 管理画面の Trend は、初めは上位 10 人に色が付き、表で選び替えられ、10 人を超えては選べない", async ({
