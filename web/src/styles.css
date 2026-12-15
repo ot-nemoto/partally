@@ -2211,6 +2211,14 @@ table.game-number-answers td.game-voters {
   font-weight: 600;
 }
 
+/* 「登録した景品」の見出しと、割り当てが残っている景品だけを出す切り替え（#411） */
+.prize-list-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 1rem;
+}
+
 .prize-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
