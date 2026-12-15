@@ -122,12 +122,15 @@ export async function setQrImage(admin: AdminApi, image: Buffer | null) {
 }
 
 /**
- * QR コードのカードの画像を使うテストの前提。テストのたびに画像なしから始め、終わったら、初めに登録してあった画像に戻す
- * （データの入った環境の画像を消したままにしない）。spec の初めに 1 回呼ぶ
+ * QR コードのカードの画像を使うテストの前提。テストのたびに画像なしから始めて画像なしに戻し（テストが失敗しても、
+ * テストの画像を環境に残さない）、終わったら、初めに登録してあった画像に戻す（データの入った環境の画像を消したままに
+ * しない）。spec の初めに 1 回呼ぶ
  */
 export function useNoQrImage() {
   let api: AdminApi;
   let original: Buffer | null = null;
+  // 初めの画像を読み終えたか（読めずに止まったときは、登録してある画像に触らない）
+  let ready = false;
   test.beforeAll(async () => {
     api = await adminApi();
     const { imageUrl } = await api.get("/admin/settings/qr-image");
@@ -139,11 +142,14 @@ export function useNoQrImage() {
       original = await res.body();
       await ctx.dispose();
     }
+    ready = true;
   });
   test.beforeEach(() => setQrImage(api, null));
+  test.afterEach(async () => {
+    if (ready) await setQrImage(api, null);
+  });
   test.afterAll(async () => {
     if (!api) return;
-    // 初めの画像を読めずに止まったときは、登録してある画像に触らない
     if (original) await setQrImage(api, original);
     await api.dispose();
   });

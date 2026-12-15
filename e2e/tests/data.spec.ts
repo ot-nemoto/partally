@@ -586,4 +586,18 @@ test("P2 取り込みが途中で止まると、どこで止まったかと理�
   await expect(adm.getByText("取り込みました。", { exact: true })).toHaveCount(0);
   expect(await prizesNamed(first)).toHaveLength(1);
   expect(await prizesNamed(second)).toEqual([]);
+
+  // 設定の後の、QR コードのカードの画像で止まったときは、設定は取り込み済みと出る（#413）
+  const { scheduleDate: _, ...settings } = (await admin.get("/admin/settings")).settings;
+  const settingsZip = buildDataArchive({ settings, qrImage: null }, new Date().toISOString());
+  await adm.route("**/api/admin/settings/qr-image", (route) =>
+    route.fulfill({ status: 500, json: { error: "internal", message: "internal" } }),
+  );
+  await chooseFile(adm, { name: "stop-image.zip", mimeType: "application/zip", buffer: Buffer.from(settingsZip) });
+  await dialog.getByRole("checkbox", { name: "設定", exact: true }).check();
+  await dialog.getByRole("button", { name: "取り込む" }).click();
+  await adm.getByRole("dialog", { name: "確認" }).getByRole("button", { name: "OK" }).click();
+  await expect(dialog.locator(".error")).toContainText(
+    "QR コードのカードの画像の保存で止まりました（設定は取り込み済み）。",
+  );
 });

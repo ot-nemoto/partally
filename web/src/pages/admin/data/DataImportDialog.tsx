@@ -317,6 +317,7 @@ export function DataImportDialog(props: {
         await saveSettings({ settings: include.settings ? data.settings : undefined, scheduleDate: date });
         // QR コードのカードの画像は設定と一緒に取り込む（以前のファイルには無いので、今の画像のまま。#413）
         if (include.settings && data.qrImage !== undefined) {
+          done.push(t("設定", "settings"));
           doing = t("QR コードのカードの画像の保存", "saving the QR card image");
           await importQrImage(data.qrImage);
         }
