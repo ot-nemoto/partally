@@ -2370,12 +2370,42 @@ table.game-number-answers td.game-voters {
   overflow-wrap: anywhere;
 }
 
+/* 説明・幹事メモで行が高くなるので、順位は上（最初の景品の名前の高さ）にそろえる */
 table.prize-table td {
   white-space: normal;
+  vertical-align: top;
 }
 
-.prize-table .prize-chips {
+/* 「順位ごとの景品」の 1 つの順位の景品。1 つずつ縦に並べ、説明・幹事メモと「編集」を添える（#415） */
+.prize-rows {
+  display: grid;
+  gap: 0.75rem;
   margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.prize-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.prize-row-edit {
+  flex: none;
+}
+
+.prize-row-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.prize-row-name {
+  overflow-wrap: anywhere;
+}
+
+.prize-row-body > p {
+  margin: 0.25rem 0 0;
 }
 
 .import-dialog {

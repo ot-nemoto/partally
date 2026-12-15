@@ -12,7 +12,7 @@ export function PrizeImage({ prize, small = false }: { prize: PrizeDto; small?: 
   );
 }
 
-/** 景品を小さな画像と名前で横に並べる（順位の表・ランキングの行に添える） */
+/** 景品を小さな画像と名前で横に並べる（ランキングの行に添える） */
 export function PrizeChips({ prizes }: { prizes: PrizeDto[] }) {
   return (
     <ul className="prize-chips">

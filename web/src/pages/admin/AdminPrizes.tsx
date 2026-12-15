@@ -16,7 +16,7 @@ import { confirmDialog } from "../../components/ConfirmDialog";
 import { Modal } from "../../components/Modal";
 import { NumberField } from "../../components/NumberField";
 import { PageTitle } from "../../components/PageTitle";
-import { PrizeChips, PrizeImage } from "../../components/PrizeChips";
+import { PrizeImage } from "../../components/PrizeChips";
 import { useFreshList } from "../../hooks/useFreshList";
 import { useOnReload } from "../../hooks/useReload";
 import { tr, useLang, useT } from "../../i18n";
@@ -128,13 +128,7 @@ export function AdminPrizes() {
                 <PrizeImage prize={p} />
                 <div className="prize-card-body">
                   <h3>{p.name}</h3>
-                  {p.description && <p className="small prize-description">{p.description}</p>}
-                  {p.adminNote && (
-                    <p className="small prize-admin-note">
-                      <span className="prize-admin-note-label">{t("幹事メモ", "Organizer note")}</span>
-                      {p.adminNote}
-                    </p>
-                  )}
+                  <PrizeNotes prize={p} />
                   <p className="small">
                     {t(
                       `数量 ${p.quantity}・割り当て ${p.positions.length}`,
@@ -183,7 +177,26 @@ export function AdminPrizes() {
                     <tr key={position}>
                       <td className="num">{position}</td>
                       <td>
-                        <PrizeChips prizes={list} />
+                        <ul className="prize-rows">
+                          {list.map((p) => (
+                            <li key={p.prizeId} className="prize-row">
+                              <PrizeImage prize={p} small />
+                              <div className="prize-row-body">
+                                <span className="prize-row-name">{p.name}</span>
+                                <PrizeNotes prize={p} />
+                              </div>
+                              <button
+                                type="button"
+                                className="prize-row-edit"
+                                onClick={() => setEditing(p)}
+                                disabled={busy}
+                                aria-label={t(`${p.name}を編集`, `Edit ${p.name}`)}
+                              >
+                                {t("編集", "Edit")}
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
                       </td>
                     </tr>
                   ))}
@@ -216,6 +229,22 @@ const prizeIdOf = (p: AdminPrizeDto) => p.prizeId;
 
 /** 割り当てが数量に届いていない（1 つも割り当てていないか、一部だけ割り当てた）景品か */
 const hasLeft = (p: AdminPrizeDto) => p.positions.length < p.quantity;
+
+/** 景品の説明と幹事メモ（管理画面だけ）。どちらも、無ければ出さない */
+function PrizeNotes({ prize }: { prize: AdminPrizeDto }) {
+  const t = useT();
+  return (
+    <>
+      {prize.description && <p className="small prize-description">{prize.description}</p>}
+      {prize.adminNote && (
+        <p className="small prize-admin-note">
+          <span className="prize-admin-note-label">{t("幹事メモ", "Organizer note")}</span>
+          {prize.adminNote}
+        </p>
+      )}
+    </>
+  );
+}
 
 function PrizeFormDialog(props: {
   prize?: AdminPrizeDto;

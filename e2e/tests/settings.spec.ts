@@ -1,5 +1,5 @@
 import { ordinal, type RankingResponse } from "@partally/shared";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
   type AdminApi,
   acceptConfirm,
@@ -1129,6 +1129,79 @@ test.describe("景品", () => {
     await filter.click();
     await expect(adm.getByText("すべて割り当て済みです。")).toBeVisible();
     await expect(adm.locator("article.prize-card")).toHaveCount(0);
+  });
+
+  test("P2 「順位ごとの景品」の表に説明と幹事メモが出て、そこから編集すると、その景品のすべての順位と一覧に反映される（#415）", async ({
+    browser,
+  }) => {
+    const shared = unique("E2E 順位の表で編集");
+    const other = unique("E2E 同じ順位の別の景品");
+    const renamed = unique("E2E 順位の表で変えた");
+    const description = "説明の 1 行目\n2 行目";
+    const adminNote = "メモの 1 行目\n2 行目";
+    // ほかの景品と重ならないよう、下の方の順位を使う。どちらも全部割り当てる
+    await admin.post("/admin/prizes", { name: other, quantity: 1, positions: [91] });
+    await admin.post("/admin/prizes", { name: shared, description, adminNote, quantity: 2, positions: [91, 92] });
+
+    const { page: adm } = await adminPage(browser);
+    const dialog = adm.locator("dialog[open]");
+    const card = (name: string) =>
+      adm.locator("article.prize-card").filter({ has: adm.getByRole("heading", { name, exact: true }) });
+    /** 表の、その順位のその景品 */
+    const entry = (position: number, name: string) =>
+      adm
+        .locator(".prize-table tbody tr")
+        .filter({ has: adm.getByRole("cell", { name: String(position), exact: true }) })
+        .getByRole("listitem")
+        .filter({ hasText: name });
+
+    // develop の一覧（DynamoDB の GSI）は作った直後に古い内容を返すことがあるので、そろうまで開き直す
+    await expect(async () => {
+      await adm.goto("/admin/prizes");
+      for (const name of [shared, other]) await expect(entry(91, name)).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 20_000 });
+
+    // 割り当てたどの順位にも、書いたとおりの改行で出る。無い景品には出ない
+    const shownText = (target: Locator) =>
+      // biome-ignore lint/performance/useDomNodeTextContent: 改行は CSS で決まるので、画面に出た文字を見る（toHaveText は改行と空白を区別しない）
+      target.innerText();
+    for (const position of [91, 92]) {
+      expect(await shownText(entry(position, shared).locator(".prize-description"))).toBe(description);
+      expect(await shownText(entry(position, shared).locator(".prize-admin-note"))).toBe(`幹事メモ\n${adminNote}`);
+    }
+    await expect(entry(91, other).locator(".prize-description, .prize-admin-note")).toHaveCount(0);
+
+    // 絞り込みで一覧に出ていない景品も、表から編集できる。同じ順位に複数あっても、押した景品が開く
+    const filter = adm.getByRole("button", { name: /^未割り当てあり/ });
+    await filter.click();
+    await expect(card(shared)).toHaveCount(0);
+    await entry(91, shared)
+      .getByRole("button", { name: `${shared}を編集` })
+      .click();
+    await expect(dialog.getByLabel("名前")).toHaveValue(shared);
+    await dialog.getByLabel("名前").fill(renamed);
+    await dialog.getByLabel(/^幹事メモ/).fill("変えたメモ");
+    await dialog.getByRole("button", { name: "保存" }).click();
+    await expect(dialog).toHaveCount(0, { timeout: 20_000 });
+
+    // その景品のすべての順位と、一覧に反映される。ほかの景品は変わらない
+    for (const position of [91, 92]) {
+      await expect(entry(position, renamed).locator(".prize-admin-note")).toHaveText("幹事メモ変えたメモ");
+      await expect(entry(position, shared)).toHaveCount(0);
+    }
+    await expect(entry(91, other)).toBeVisible();
+    await filter.click();
+    await expect(card(renamed).locator(".prize-admin-note")).toHaveText("幹事メモ変えたメモ");
+
+    // 渡す順位を減らすと、その順位の行から消える
+    await entry(92, renamed)
+      .getByRole("button", { name: `${renamed}を編集` })
+      .click();
+    await dialog.getByLabel(/^渡す順位/).fill("91");
+    await dialog.getByRole("button", { name: "保存" }).click();
+    await expect(dialog).toHaveCount(0, { timeout: 20_000 });
+    await expect(entry(92, renamed)).toHaveCount(0);
+    await expect(entry(91, renamed)).toBeVisible();
   });
 });
 
