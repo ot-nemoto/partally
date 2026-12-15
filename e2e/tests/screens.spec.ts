@@ -264,6 +264,8 @@ test("P1 設定で登録した画像が QR コードのカードの左半分に�
     await boxInMm(card.locator("img.qr")),
   ];
   expect([cardBox.width, cardBox.height]).toEqual([91, 55]);
+  const halves = [await boxInMm(card.locator(".qr-card-image")), await boxInMm(card.locator(".qr-card-code"))];
+  expect(halves.map((half) => half.width)).toEqual([45.5, 45.5]);
   expect(imageBox.x).toBeGreaterThan(cardBox.x);
   expect(imageBox.x + imageBox.width).toBeLessThanOrEqual(cardBox.x + 45.5);
   expect(qrBox.x).toBeGreaterThanOrEqual(cardBox.x + 45.5);

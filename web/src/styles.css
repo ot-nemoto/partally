@@ -946,16 +946,12 @@ dialog::backdrop {
   break-inside: avoid;
 }
 
-.qr-card-image,
-.qr-card-code {
-  flex: 1 1 0;
-  min-width: 0;
-  box-sizing: border-box;
-  height: 55mm;
-}
-
-/* 切るときにずれても欠けないよう、端から離す */
+/* 切るときにずれても欠けないよう、端から離す。余白が幅の配分に加わらないよう、ちょうど半分に決める */
 .qr-card-image {
+  flex: none;
+  box-sizing: border-box;
+  width: 50%;
+  height: 55mm;
   padding: 5mm 2mm 5mm 5mm;
 }
 
@@ -967,6 +963,9 @@ dialog::backdrop {
 }
 
 .qr-card-code {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 55mm;
   display: flex;
   flex-direction: column;
   align-items: center;
