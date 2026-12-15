@@ -15,7 +15,8 @@ export interface ImageDraft {
 
 /**
  * 種類ごとの見た目と縮小の大きさ。景品の画像は形がまちまちなので、枠に収めて全体を見せる。
- * ゲームの問題・選択肢の画像は四角く切り抜いて見せる（選択肢は小さく出し、縮小も小さめにする）
+ * ゲームの問題・選択肢の画像は四角く切り抜いて見せる（選択肢は小さく出し、縮小も小さめにする）。
+ * QR コードのカードの画像（ロゴなど）は、景品と同じく全体を見せる
  */
 const VARIANTS = {
   game: {
@@ -45,6 +46,15 @@ const VARIANTS = {
     remove: ["画像を外す", "Remove image"],
     maxEdge: PRIZE_IMAGE_MAX_EDGE,
   },
+  qr: {
+    field: "",
+    body: "prize-image-field",
+    preview: "prize-image",
+    actions: "prize-image-actions",
+    placeholder: "🖼",
+    remove: ["画像を外す", "Remove image"],
+    maxEdge: PRIZE_IMAGE_MAX_EDGE,
+  },
 } as const;
 
 /** 画像として受け取るファイルか（HEIC は種類が空のことがあるので名前でも見る） */
@@ -62,7 +72,7 @@ function imageFileOf(data: DataTransfer | null): File | undefined {
 const PASTE_KEY = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘+V" : "Ctrl+V";
 
 /**
- * 画像を選ぶ・変える・外す（景品・ゲームで共通）。選んだ画像は端末で縮小・JPEG にしてから持つ
+ * 画像を選ぶ・変える・外す（景品・ゲーム・QR コードのカードで共通）。選んだ画像は端末で縮小・JPEG にしてから持つ
  * （アップロードは保存のとき。ImageUploads を使う）。
  * ファイルを選ぶほかに、欄にフォーカスして貼り付け（Ctrl+V）、「貼り付け」ボタン（クリップボードを読む）、
  * 画像ファイルのドラッグ＆ドロップでも入れられる（#330）。貼り付けは欄ごとに受けるので、ほかの欄には入らない

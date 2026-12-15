@@ -338,6 +338,13 @@ export interface ImageUploadResponse {
   upload: PresignedPost;
 }
 
+/** QR コードのカードの片側に入れる画像（#413）。登録していなければどちらも無い */
+export interface QrImageResponse {
+  imageId?: string;
+  /** 画像の URL（署名付き） */
+  imageUrl?: string;
+}
+
 /** 景品の画像のアップロード（ImageUploadResponse と同じ形） */
 export type PrizeImageUploadResponse = ImageUploadResponse;
 

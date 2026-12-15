@@ -87,6 +87,35 @@ describe("まとめた ZIP（Data タブ）", () => {
     expect(readDataArchive(zip)).toEqual({ ok: true, data: all });
   });
 
+  it("QR コードのカードの画像を設定と一緒に移す。無いことも書き出し、以前のファイル（項目が無い）と見分ける（#413）", () => {
+    const at = "2026-01-01T00:00:00.000Z";
+    // 画像は最後の通し番号で入る
+    const withImage = buildDataArchive({ ...all, qrImage: jpeg(9) }, at);
+    expect(unzipSync(withImage)["images/04.jpg"]).toEqual(jpeg(9));
+    expect(readDataArchive(withImage)).toEqual({ ok: true, data: { ...all, qrImage: jpeg(9) } });
+    // 登録していない
+    expect(readDataArchive(buildDataArchive({ settings, qrImage: null }, at))).toEqual({
+      ok: true,
+      data: { settings, qrImage: null },
+    });
+    // 以前のファイル
+    const old = readDataArchive(zipOf({ settings }));
+    expect(old.ok && "qrImage" in old.data).toBe(false);
+    // 設定を選ばなければ、画像も書き出さない
+    const without = buildDataArchive(
+      { prizes: [{ name: "お菓子", quantity: 1, positions: [] }], qrImage: jpeg(9) },
+      at,
+    );
+    expect(Object.keys(unzipSync(without))).toEqual(["data.json"]);
+    // 画像が無い・パスがおかしい
+    expect(errorOf(zipOf({ settings: { ...settings, qrImage: "images/01.jpg" } }))).toBe(
+      "設定: 画像 images/01.jpg が ZIP の中にありません。",
+    );
+    expect(errorOf(zipOf({ settings: { ...settings, qrImage: 1 } }))).toBe(
+      "設定: QR コードのカードの画像のパスが正しくありません。",
+    );
+  });
+
   it("選んだ種類だけを書き出せ、入っている種類だけが読める", () => {
     const zip = buildDataArchive({ schedule: all.schedule, settings }, "t");
     expect(Object.keys(unzipSync(zip))).toEqual(["data.json"]);

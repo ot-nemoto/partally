@@ -12,6 +12,11 @@ export function uploadGameImage(jpeg: Blob): Promise<string> {
   return uploadImage("/admin/games/image-upload", jpeg);
 }
 
+/** QR コードのカードの画像（縮小済みの JPEG）を受け口へアップロードし、設定に付ける imageId を返す（#413） */
+export function uploadQrImage(jpeg: Blob): Promise<string> {
+  return uploadImage("/admin/settings/qr-image/image-upload", jpeg);
+}
+
 /**
  * 保存し直すときに、同じ画像をアップロードし直さないための覚え書き（ダイアログごとに 1 つ作る）。
  * 保存に失敗しても、アップロードした画像は受け口に残っているので、次の保存で使い回す

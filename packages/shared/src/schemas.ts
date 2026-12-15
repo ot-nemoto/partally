@@ -166,6 +166,11 @@ export const updateSettingsRequestSchema = z.object({
 
 export type UpdateSettingsRequest = z.infer<typeof updateSettingsRequestSchema>;
 
+/** QR コードのカードの画像（#413）。画像のアップロード URL を発行したときの ID。null なら画像を外す */
+export const qrImageRequestSchema = z.object({ imageId: idSchema.nullable() });
+
+export type QrImageRequest = z.infer<typeof qrImageRequestSchema>;
+
 export const PRIZE_NAME_MAX_LENGTH = 50;
 /** 景品の説明（任意）の長さ */
 export const PRIZE_DESCRIPTION_MAX_LENGTH = 200;

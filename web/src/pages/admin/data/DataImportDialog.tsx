@@ -9,7 +9,7 @@ import { type CurrentGames, GamePreview, gameRemovers, importGame, importRounds,
 import { importPrize, PrizePreview } from "./prizes";
 import { importScheduleItem, SchedulePreview } from "./schedule";
 import { planScheduleImport, type ScheduleImportPlan } from "./scheduleColumns";
-import { SettingsPreview, saveSettings } from "./settings";
+import { importQrImage, SettingsPreview, saveSettings } from "./settings";
 
 type Mode = "add" | "replace";
 
@@ -315,6 +315,12 @@ export function DataImportDialog(props: {
         doing = t("設定の保存", "saving settings");
         setProgress(t("設定を保存中…", "Saving settings…"));
         await saveSettings({ settings: include.settings ? data.settings : undefined, scheduleDate: date });
+        // QR コードのカードの画像は設定と一緒に取り込む（以前のファイルには無いので、今の画像のまま。#413）
+        if (include.settings && data.qrImage !== undefined) {
+          done.push(t("設定", "settings"));
+          doing = t("QR コードのカードの画像の保存", "saving the QR card image");
+          await importQrImage(data.qrImage);
+        }
       }
       props.onDone();
     } catch (e) {
@@ -447,7 +453,7 @@ export function DataImportDialog(props: {
             checked={include.settings}
             onCheck={(v) => setInclude({ ...include, settings: v })}
             disabled={locked}
-            preview={<SettingsPreview settings={data.settings} />}
+            preview={<SettingsPreview settings={data.settings} qrImage={data.qrImage} />}
           >
             <p className="muted small">
               {t(

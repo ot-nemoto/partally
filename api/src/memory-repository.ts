@@ -534,6 +534,16 @@ export class MemoryRepository implements Repository {
     this.settings = { ...settings };
   }
 
+  private qrImageId: string | undefined;
+
+  async getQrImageId() {
+    return this.qrImageId;
+  }
+
+  async setQrImageId(imageId: string | undefined, _at: string) {
+    this.qrImageId = imageId;
+  }
+
   private scheduleLocked = false;
 
   async getScheduleLocked() {

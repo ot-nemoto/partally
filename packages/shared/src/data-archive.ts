@@ -1,4 +1,4 @@
-import { buildArchive, imageCollector, isRecord, issueText, readArchive } from "./archive.js";
+import { buildArchive, imageCollector, imagePathOf, isRecord, issueText, readArchive } from "./archive.js";
 import {
   GAME_ARCHIVE_MANIFEST,
   type GameArchiveItem,
@@ -25,7 +25,7 @@ import { type UpdateSettingsRequest, updateSettingsRequestSchema } from "./schem
 
 /**
  * 管理画面の Data タブで書き出す・取り込む ZIP。ゲーム・景品・スケジュール・設定のうち選んだものを 1 つにまとめる。
- * data.json（一覧）と images/（景品・ゲームの画像。通し番号）を入れる。景品・ゲーム・スケジュールの中身は、
+ * data.json（一覧）と images/（ゲーム・景品の画像と、QR コードのカードの画像。通し番号）を入れる。景品・ゲーム・スケジュールの中身は、
  * それぞれを別に書き出していたときのファイルと同じ形にし、それらのファイル（以前の ZIP・JSON）も読めるようにする。
  * API の index からは読み込まない（ZIP のライブラリを API に含めないため）。画面から `@partally/shared/data-archive` で読み込む
  */
@@ -46,11 +46,18 @@ export interface DataArchive {
   games?: GameArchiveItem[];
   schedule?: ScheduleFile;
   settings?: SettingsArchive;
+  /**
+   * QR コードのカードの画像（設定と一緒に移す。#413）。null なら画像を登録していない。
+   * 以前に書き出したファイルには無い（undefined。取り込んでも今の画像のまま）
+   */
+  qrImage?: Uint8Array | null;
 }
 
-/** 選んだものを 1 つの ZIP にする。画像はゲーム（問題・選択肢）・景品の順に通し番号で入れる */
+/** 選んだものを 1 つの ZIP にする。画像はゲーム（問題・選択肢）・景品・QR コードのカードの順に通し番号で入れる */
 export function buildDataArchive(data: DataArchive, exportedAt: string): Uint8Array {
-  const count = (data.prizes ?? []).filter((p) => p.image).length + gameImageCount(data.games ?? []);
+  const qrImage = data.settings ? data.qrImage : undefined;
+  const count =
+    (data.prizes ?? []).filter((p) => p.image).length + gameImageCount(data.games ?? []) + (qrImage ? 1 : 0);
   const { addImage, images } = imageCollector(count);
   const manifest = {
     format: DATA_ARCHIVE_FORMAT,
@@ -59,7 +66,15 @@ export function buildDataArchive(data: DataArchive, exportedAt: string): Uint8Ar
     ...(data.games ? { games: gameManifest(data.games, addImage) } : {}),
     ...(data.prizes ? { prizes: prizeManifest(data.prizes, addImage) } : {}),
     ...(data.schedule ? { schedule: scheduleManifest(data.schedule) } : {}),
-    ...(data.settings ? { settings: data.settings } : {}),
+    ...(data.settings
+      ? {
+          settings: {
+            ...data.settings,
+            // 登録していないことも書く（取り込むと画像を外す。書いていない以前のファイルと見分けるため）
+            ...(qrImage === undefined ? {} : { qrImage: addImage(qrImage ?? undefined) ?? null }),
+          },
+        }
+      : {}),
   };
   return buildArchive(DATA_ARCHIVE_MANIFEST, manifest, images);
 }
@@ -134,6 +149,17 @@ export function readDataArchive(bytes: Uint8Array): DataArchiveResult {
     const settings = settingsArchiveSchema.safeParse(manifest.settings);
     if (!settings.success) return fail(`設定: ${issueText(settings.error.issues)}`);
     data.settings = settings.data;
+    const raw = isRecord(manifest.settings) ? manifest.settings.qrImage : undefined;
+    if (raw === null) data.qrImage = null;
+    else {
+      const path = imagePathOf(raw);
+      if (path === false) return fail("設定: QR コードのカードの画像のパスが正しくありません。");
+      if (path !== undefined) {
+        const image = file(path);
+        if (!image) return fail(`設定: 画像 ${path} が ZIP の中にありません。`);
+        data.qrImage = image;
+      }
+    }
   }
   if (Object.keys(data).length === 0) return fail("ゲーム・景品・スケジュール・設定のどれも入っていません。");
   return { ok: true, data };

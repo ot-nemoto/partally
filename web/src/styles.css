@@ -917,34 +917,87 @@ dialog::backdrop {
   margin-bottom: 1rem;
 }
 
-.qr-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(5.5cm, 1fr));
-  gap: 0.5cm;
+/* 用紙（A4 縦）1 枚分。狭い画面では横にスクロールして見る */
+.qr-sheets {
+  overflow-x: auto;
 }
 
+/*
+ * 名刺サイズ（91×55mm）を 2 列×5 段。余白は左右 14mm・上下 11mm（10 面の名刺用紙に多い配置）。
+ * 高さは端数で次のページにはみ出さないよう、A4（297mm）より少し低くする
+ */
+.qr-sheet {
+  display: grid;
+  grid-template-columns: repeat(2, 91mm);
+  grid-auto-rows: 55mm;
+  align-content: start;
+  box-sizing: border-box;
+  width: 210mm;
+  height: 296mm;
+  padding: 11mm 14mm 0;
+}
+
+/* 隣のカードの線と重ねて、1 本の切り取り線にする */
 .qr-card {
-  padding: 0.4cm;
-  border: 1px dashed #999;
-  text-align: center;
+  display: flex;
+  overflow: hidden;
+  outline: 0.2mm solid #bbb;
+  outline-offset: -0.1mm;
   break-inside: avoid;
 }
 
+/* 切るときにずれても欠けないよう、端から離す。余白が幅の配分に加わらないよう、ちょうど半分に決める */
+.qr-card-image {
+  flex: none;
+  box-sizing: border-box;
+  width: 50%;
+  height: 55mm;
+  padding: 5mm 2mm 5mm 5mm;
+}
+
+.qr-card-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.qr-card-code {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 55mm;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
 .qr-card .qr {
-  width: 4cm;
-  height: 4cm;
+  width: 32mm;
+  height: 32mm;
 }
 
 .qr-card p {
-  margin: 0.1cm 0 0;
+  margin: 0;
 }
 
 .qr-label {
+  font-size: 3.6mm;
   font-weight: 700;
+  line-height: 1.4;
 }
 
 .qr-hint {
-  font-size: 0.7rem;
+  font-size: 2.2mm;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+/* QR の印刷だけ、用紙の余白をカードの側で決める（ほかの画面の印刷は変えない） */
+@page qr-cards {
+  size: A4 portrait;
+  margin: 0;
 }
 
 @media print {
@@ -953,11 +1006,17 @@ dialog::backdrop {
   }
 
   .print-page {
+    page: qr-cards;
+    min-height: 0;
     padding: 0;
   }
 
-  .qr-grid {
-    grid-template-columns: repeat(3, 1fr);
+  .qr-sheets {
+    overflow: visible;
+  }
+
+  .qr-sheet:not(:last-child) {
+    break-after: page;
   }
 }
 
@@ -2282,6 +2341,12 @@ table.game-number-answers td.game-voters {
   aspect-ratio: auto;
   border-radius: 0.25rem;
   object-fit: cover;
+}
+
+/* 取り込む QR コードのカードの画像は、切り抜かずに全体を見せる */
+.prize-image.small.import-qr-image {
+  width: 4rem;
+  object-fit: contain;
 }
 
 .prize-image.small.placeholder {

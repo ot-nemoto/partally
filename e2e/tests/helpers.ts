@@ -105,6 +105,56 @@ export function useDefaultSettings() {
   });
 }
 
+/** QR コードのカードの画像（#413）を、画面を通さずに登録する。null なら外す */
+export async function setQrImage(admin: AdminApi, image: Buffer | null) {
+  if (!image) return void (await admin.put("/admin/settings/qr-image", { imageId: null }));
+  const { imageId, upload } = await admin.post("/admin/settings/qr-image/image-upload");
+  const ctx = await request.newContext({ baseURL: BASE_URL });
+  try {
+    const sent = await ctx.post(upload.url, {
+      multipart: { ...upload.fields, file: { name: "image.jpg", mimeType: "image/jpeg", buffer: image } },
+    });
+    expect(sent.ok()).toBe(true);
+  } finally {
+    await ctx.dispose();
+  }
+  await admin.put("/admin/settings/qr-image", { imageId });
+}
+
+/**
+ * QR コードのカードの画像を使うテストの前提。テストのたびに画像なしから始めて画像なしに戻し（テストが失敗しても、
+ * テストの画像を環境に残さない）、終わったら、初めに登録してあった画像に戻す（データの入った環境の画像を消したままに
+ * しない）。spec の初めに 1 回呼ぶ
+ */
+export function useNoQrImage() {
+  let api: AdminApi;
+  let original: Buffer | null = null;
+  // 初めの画像を読み終えたか（読めずに止まったときは、登録してある画像に触らない）
+  let ready = false;
+  test.beforeAll(async () => {
+    api = await adminApi();
+    const { imageUrl } = await api.get("/admin/settings/qr-image");
+    if (imageUrl) {
+      const ctx = await request.newContext({ baseURL: BASE_URL });
+      const res = await ctx.get(imageUrl);
+      // 戻せない画像は消さない（ここで止める）
+      expect(res.ok(), "登録してある QR コードのカードの画像を読めない").toBe(true);
+      original = await res.body();
+      await ctx.dispose();
+    }
+    ready = true;
+  });
+  test.beforeEach(() => setQrImage(api, null));
+  test.afterEach(async () => {
+    if (ready) await setQrImage(api, null);
+  });
+  test.afterAll(async () => {
+    if (!api) return;
+    if (original) await setQrImage(api, original);
+    await api.dispose();
+  });
+}
+
 /**
  * 開始中のラウンドを止め、ラウンドに入っていない開催中のゲームも止める（後のテストがゲームを開始できるように）。
  * E2E は 1 つずつ順に流すので、残すと後のテストの開始が「別のゲームが開催中です」になる。前のテストや、検証用の環境で

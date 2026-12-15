@@ -78,6 +78,7 @@ export const keys = {
   settings: { PK: "SETTINGS", SK: "GLOBAL" },
   eventEnd: { PK: "EVENT", SK: "END" },
   scheduleLock: { PK: "SCHEDULE_LOCK", SK: "GLOBAL" },
+  qrImage: { PK: "QR_IMAGE", SK: "GLOBAL" },
   tokenLabelCounter: { PK: "COUNTER", SK: "TOKEN_LABEL" },
 };
 
@@ -1447,6 +1448,22 @@ export class DynamoRepository implements Repository {
 
   async putSettings(settings: Settings) {
     await this.client.send(new PutCommand({ TableName: this.tableName, Item: { ...keys.settings, ...settings } }));
+  }
+
+  async getQrImageId(): Promise<string | undefined> {
+    const { Item } = await this.client.send(
+      new GetCommand({ TableName: this.tableName, Key: keys.qrImage, ConsistentRead: true }),
+    );
+    return Item?.imageId;
+  }
+
+  async setQrImageId(imageId: string | undefined, at: string) {
+    await this.client.send(
+      new PutCommand({
+        TableName: this.tableName,
+        Item: { ...keys.qrImage, ...(imageId ? { imageId } : {}), updatedAt: at },
+      }),
+    );
   }
 
   async getScheduleLocked(): Promise<boolean> {

@@ -660,6 +660,13 @@ export interface Repository {
   getSettings(): Promise<Settings>;
   putSettings(settings: Settings): Promise<void>;
 
+  // ---- QR コードのカードの画像（#413） ----
+
+  /** 登録した画像の ID。登録していなければ undefined */
+  getQrImageId(): Promise<string | undefined>;
+  /** 画像を登録する・外す（undefined）。ほかの設定の保存と重ならないよう、設定とは別に持つ */
+  setQrImageId(imageId: string | undefined, at: string): Promise<void>;
+
   // ---- スケジュールのロック（#379） ----
 
   /** ロック中か（記録が無ければロックしていない） */

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { prizeImageKey } from "./photo-storage.js";
 import { ADMIN_PASSWORD, createClient, useApiTest } from "./test-support.js";
 
 describe("API", () => {
@@ -180,6 +181,51 @@ describe("API", () => {
       });
       const cleared = await admin("PUT", "/api/admin/settings", { ...settings, rankingFromTime: "" });
       expect(cleared.body.settings.rankingFromTime).toBe("");
+    });
+
+    it("QR コードのカードの画像を登録・差し替え・外すことができ、ほかの設定の保存では消えず、参加者には返さない（#413）", async () => {
+      const admin = await adminClient();
+      const upload = async () => {
+        const res = await admin("POST", "/api/admin/settings/qr-image/image-upload", {});
+        expect(res.status).toBe(200);
+        t.storage.put(res.body.upload.fields.key, new Uint8Array([1, 2, 3]), "");
+        return res.body.imageId as string;
+      };
+      const served = (imageId: string) => t.storage.get(prizeImageKey(imageId)) !== undefined;
+      const get = async () => (await admin("GET", "/api/admin/settings/qr-image")).body;
+      expect(await get()).toEqual({});
+
+      const first = await upload();
+      const saved = await admin("PUT", "/api/admin/settings/qr-image", { imageId: first });
+      expect(saved.body).toEqual({ imageId: first, imageUrl: `/prizes/${first}.jpg?signed` });
+      expect(served(first)).toBe(true);
+
+      // ほかの設定を保存しても残る。同じ画像で保存し直しても消えない
+      const { settings } = (await admin("GET", "/api/admin/settings")).body;
+      await admin("PUT", "/api/admin/settings", { ...settings, uploadPoints: 9 });
+      expect((await admin("PUT", "/api/admin/settings/qr-image", { imageId: first })).status).toBe(200);
+      expect((await get()).imageId).toBe(first);
+      expect(served(first)).toBe(true);
+
+      // 設定にも、参加者への応答にも入らない
+      expect(JSON.stringify((await admin("GET", "/api/admin/settings")).body)).not.toContain(first);
+      const participant = createClient(t.app);
+      const token = await t.issueToken();
+      await participant("POST", "/api/auth/register", { token, name: "参加者", pin: "1234" });
+      expect(JSON.stringify((await participant("GET", "/api/me")).body)).not.toContain(first);
+
+      // アップロードしていない画像は断り、今の画像は残る
+      const missing = await admin("PUT", "/api/admin/settings/qr-image", { imageId: "nothing" });
+      expect([missing.status, missing.body.error]).toEqual([400, "image_not_uploaded"]);
+      expect((await get()).imageId).toBe(first);
+
+      // 差し替えると前の画像を消し、外すと無くなる
+      const second = await upload();
+      await admin("PUT", "/api/admin/settings/qr-image", { imageId: second });
+      expect([served(first), served(second)]).toEqual([false, true]);
+      expect((await admin("PUT", "/api/admin/settings/qr-image", { imageId: null })).body).toEqual({});
+      expect(await get()).toEqual({});
+      expect(served(second)).toBe(false);
     });
   });
 });

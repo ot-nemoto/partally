@@ -3,12 +3,13 @@ import {
   FAVORITE_LIMIT_MAX,
   type ModerationMode,
   POINTS_MAX,
+  type QrImageResponse,
   type Settings,
   type SettingsResponse,
   TIE_BREAK_LABEL,
   TIE_BREAK_LABEL_EN,
 } from "@partally/shared";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../../api";
 import { confirmDialog } from "../../components/ConfirmDialog";
 import { NumberField } from "../../components/NumberField";
@@ -17,6 +18,8 @@ import { SortableList } from "../../components/SortableList";
 import { SwitchField } from "../../components/SwitchField";
 import { formatRecentTime } from "../../format";
 import { tr, useLang, useT } from "../../i18n";
+import { type ImageDraft, ImageField } from "./ImageField";
+import { ImageUploads, uploadQrImage } from "./prizeImage";
 
 type Text = [ja: string, en: string];
 
@@ -78,8 +81,30 @@ export function AdminSettings() {
   /** イベントを終了した時刻（読み込み中は undefined、終了していなければ null）。ホーム画面での発表の切り替えに使う */
   const [endedAt, setEndedAt] = useState<string | null>();
   const [eventError, setEventError] = useState<string>();
+  /** QR コードのカードの画像（読み込み中は undefined。#413）。設定とは別に保存するが、「保存」は 1 つにまとめる */
+  const [qrImage, setQrImage] = useState<ImageDraft>();
+  const [savedQrImage, setSavedQrImage] = useState<ImageDraft>();
+  const [processing, setProcessing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  /** 保存し直すときに、同じ画像をアップロードし直さない */
+  const [uploads] = useState(() => new ImageUploads(uploadQrImage));
+  // 新しく選んだ画像の表示用 URL は、画面を離れるときにまとめて解放する
+  const created = useRef<string[]>([]);
+  useEffect(
+    () => () => {
+      for (const url of created.current) URL.revokeObjectURL(url);
+    },
+    [],
+  );
 
   useEffect(() => {
+    api<QrImageResponse>("GET", "/admin/settings/qr-image")
+      .then((res) => {
+        const image = { imageId: res.imageId, url: res.imageUrl };
+        setQrImage(image);
+        setSavedQrImage(image);
+      })
+      .catch((e) => setError(errorMessage(e)));
     api<SettingsResponse>("GET", "/admin/settings")
       .then((res) => {
         setSettings(res.settings);
@@ -98,22 +123,34 @@ export function AdminSettings() {
 
   async function save(e: FormEvent) {
     e.preventDefault();
-    if (!settings) return;
+    if (!settings || saving) return;
     setError(undefined);
     setMessage(undefined);
+    setSaving(true);
     try {
       // ランキングの開始時刻は Ranking・Trend の画面で変えるので送らない（この画面を開いた後に変わっていても戻さない。#403）
       const { rankingFromTime: _rankingFromTime, ...changes } = settings;
       const res = await api<SettingsResponse>("PUT", "/admin/settings", changes);
       setSettings(res.settings);
       setSaved(res.settings);
+      if (qrImage && qrImage !== savedQrImage) {
+        await uploads.save(async () => {
+          const imageId = qrImage.blob ? await uploads.idOf(qrImage.blob) : (qrImage.imageId ?? null);
+          const image = await api<QrImageResponse>("PUT", "/admin/settings/qr-image", { imageId });
+          const next = { imageId: image.imageId, url: image.imageUrl };
+          setQrImage(next);
+          setSavedQrImage(next);
+        });
+      }
       setMessage(["保存しました。", "Saved."]);
     } catch (err) {
       setError(errorMessage(err));
+    } finally {
+      setSaving(false);
     }
   }
 
-  const changed = JSON.stringify(settings) !== JSON.stringify(saved);
+  const changed = JSON.stringify(settings) !== JSON.stringify(saved) || qrImage !== savedQrImage;
   // 数値欄が空のときは NaN が入る
   const incomplete = settings !== undefined && Object.values(settings).some((v) => Number.isNaN(v));
 
@@ -122,8 +159,13 @@ export function AdminSettings() {
       {/* 項目が多くても保存できるよう、保存ボタンはスクロールしても画面の上に残るタイトルの行に置く */}
       <PageTitle en="Setting" ja="設定" className="settings-bar">
         {settings && (
-          <button type="submit" form="settings-form" className="primary" disabled={!changed || incomplete}>
-            {t("保存", "Save")}
+          <button
+            type="submit"
+            form="settings-form"
+            className="primary"
+            disabled={!changed || incomplete || processing || saving}
+          >
+            {saving ? t("保存中…", "Saving…") : t("保存", "Save")}
           </button>
         )}
         {/* 保存の結果を読み上げるため、中身が空でも置いておく */}
@@ -318,6 +360,33 @@ export function AdminSettings() {
               )}
             </p>
           </div>
+
+          {qrImage && (
+            <div className="card settings">
+              <h2>{t("QR コードのカード", "QR code cards")}</h2>
+              <p className="muted small">
+                {t(
+                  "QR の印刷で、名刺サイズのカードの左半分に入れる画像（イベントのロゴなど）です。切り抜かずに全体が入ります。登録しなければ、QR コードだけのカードになります。",
+                  "An image (such as the event logo) for the left half of the business-card-sized QR cards. It’s fitted without cropping. Without an image, cards show only the QR code.",
+                )}
+              </p>
+              <ImageField
+                label={t("カードの画像", "Card image")}
+                variant="qr"
+                image={qrImage}
+                onChange={(next) => {
+                  // 差し替え・外した、新しく選んだ画像の表示用 URL はすぐ解放する
+                  if (qrImage.blob && qrImage.url) URL.revokeObjectURL(qrImage.url);
+                  // 登録していないまま選び直して外したときは、変えていないことにする
+                  setQrImage(!next.url && !savedQrImage?.url ? savedQrImage : next);
+                  setMessage(undefined);
+                }}
+                onPicked={(url) => created.current.push(url)}
+                onProcessing={setProcessing}
+                disabled={saving}
+              />
+            </div>
+          )}
         </form>
       )}
       <EventEndCard

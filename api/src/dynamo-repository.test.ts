@@ -89,6 +89,22 @@ describe("DynamoRepository", () => {
     });
   });
 
+  describe("QR コードのカードの画像（#413）", () => {
+    it("設定とは別の 1 つの項目に保存し、外すと ID を持たない", async () => {
+      ddb.on(PutCommand).resolves({});
+      await repo.setQrImageId("img1", "2026-01-01T18:00:00.000Z");
+      await repo.setQrImageId(undefined, "2026-01-01T19:00:00.000Z");
+      expect(ddb.commandCalls(PutCommand).map((call) => call.args[0].input.Item)).toEqual([
+        { PK: "QR_IMAGE", SK: "GLOBAL", imageId: "img1", updatedAt: "2026-01-01T18:00:00.000Z" },
+        { PK: "QR_IMAGE", SK: "GLOBAL", updatedAt: "2026-01-01T19:00:00.000Z" },
+      ]);
+      ddb.on(GetCommand).resolves({ Item: { PK: "QR_IMAGE", SK: "GLOBAL", imageId: "img1" } });
+      expect(await repo.getQrImageId()).toBe("img1");
+      ddb.on(GetCommand).resolves({});
+      expect(await repo.getQrImageId()).toBeUndefined();
+    });
+  });
+
   describe("スケジュールのロック（#379）", () => {
     it("ロックの状態を 1 つの項目に保存し、読むときは記録が無ければロックしていない", async () => {
       ddb.on(PutCommand).resolves({});
