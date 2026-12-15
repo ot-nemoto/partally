@@ -71,8 +71,8 @@ export function prizesForDisplay(prizes: PrizeDto[]): PrizeDto[] {
 }
 
 /** 順位（上から何番目の人か）ごとの景品。景品は登録した順 */
-export function prizesByPosition(prizes: PrizeDto[]): Map<number, PrizeDto[]> {
-  const map = new Map<number, PrizeDto[]>();
+export function prizesByPosition<T extends PrizeDto>(prizes: T[]): Map<number, T[]> {
+  const map = new Map<number, T[]>();
   for (const prize of prizes) {
     for (const position of prize.positions) map.set(position, [...(map.get(position) ?? []), prize]);
   }
