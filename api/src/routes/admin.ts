@@ -1,4 +1,10 @@
-import { issueTokensRequestSchema, updateSettingsRequestSchema, updateUserRequestSchema } from "@partally/shared";
+import {
+  issueTokensRequestSchema,
+  type QrImageResponse,
+  qrImageRequestSchema,
+  updateSettingsRequestSchema,
+  updateUserRequestSchema,
+} from "@partally/shared";
 import type { Hono } from "hono";
 import { toTokenDto, toUserDto } from "../dto.js";
 import { type Env, fail, parseBody } from "../http.js";
@@ -7,7 +13,7 @@ import { snapshotCounts } from "../scoring.js";
 import type { AppContext } from "./context.js";
 
 export function registerAdminRoutes(app: Hono<Env>, ctx: AppContext) {
-  const { repo, now, newToken, scoresOfAll, adminUser } = ctx;
+  const { repo, now, newToken, scoresOfAll, adminUser, imageUrlOf, removeImage, createImageUpload, attachImages } = ctx;
 
   app.post("/admin/tokens", async (c) => {
     const body = await parseBody(c, issueTokensRequestSchema);
@@ -124,5 +130,31 @@ export function registerAdminRoutes(app: Hono<Env>, ctx: AppContext) {
     const settings = { ...current, ...body.data };
     await repo.putSettings(settings);
     return c.json({ settings });
+  });
+
+  // QR コードのカードの片側に入れる画像（#413）。ほかの設定の保存と重なって消した画像が戻らないよう、設定とは別に持つ
+  const qrImage = (imageId: string | undefined): QrImageResponse => ({ imageId, imageUrl: imageUrlOf(imageId) });
+
+  app.get("/admin/settings/qr-image", async (c) => c.json(qrImage(await repo.getQrImageId())));
+
+  app.post("/admin/settings/qr-image/image-upload", createImageUpload);
+
+  app.put("/admin/settings/qr-image", async (c) => {
+    const body = await parseBody(c, qrImageRequestSchema);
+    if (!body.ok) return body.response;
+    const next = body.data.imageId ?? undefined;
+    const current = await repo.getQrImageId();
+    const images = await attachImages(c, next ? [next] : [], current ? [current] : []);
+    if (images.response) return images.response;
+    try {
+      await repo.setQrImageId(next, now().toISOString());
+    } catch (e) {
+      // 保存できなかったら、新しく移した画像を消す
+      if (next && next !== current) await removeImage(next);
+      throw e;
+    }
+    // 差し替えた・外した画像は、保存できてから消す
+    if (current && current !== next) await removeImage(current);
+    return c.json(qrImage(next));
   });
 }

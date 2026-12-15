@@ -10,7 +10,7 @@ import { dateStamp, download } from "./data/files";
 import { exportGames } from "./data/games";
 import { exportPrizes } from "./data/prizes";
 import { exportSchedule } from "./data/schedule";
-import { exportSettings } from "./data/settings";
+import { exportQrImage, exportSettings } from "./data/settings";
 
 /** ZIP のライブラリは使うときだけ読み込む（管理画面のほかのページを重くしない） */
 const loadArchive = () => import("@partally/shared/data-archive");
@@ -91,6 +91,7 @@ export function AdminData() {
         games: chosen.includes("games") ? await exportGames() : undefined,
         schedule: chosen.includes("schedule") ? await exportSchedule() : undefined,
         settings: chosen.includes("settings") ? await exportSettings() : undefined,
+        qrImage: chosen.includes("settings") ? await exportQrImage() : undefined,
       };
       const now = new Date();
       const zip = buildDataArchive(data, now.toISOString());

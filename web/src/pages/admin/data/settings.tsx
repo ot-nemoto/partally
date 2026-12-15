@@ -1,13 +1,36 @@
-import { type Settings, type SettingsResponse, TIE_BREAK_LABEL, TIE_BREAK_LABEL_EN } from "@partally/shared";
-import type { SettingsArchive } from "@partally/shared/data-archive";
+import {
+  PRIZE_IMAGE_MAX_EDGE,
+  type QrImageResponse,
+  type Settings,
+  type SettingsResponse,
+  TIE_BREAK_LABEL,
+  TIE_BREAK_LABEL_EN,
+} from "@partally/shared";
+import type { DataArchive, SettingsArchive } from "@partally/shared/data-archive";
+import { useEffect, useState } from "react";
 import { api } from "../../../api";
-import { useLang, useT } from "../../../i18n";
+import { tr, useLang, useT } from "../../../i18n";
+import { processImage } from "../../../photos/process";
+import { uploadQrImage } from "../prizeImage";
+import { fetchImage, imageFile } from "./files";
 
 /** 今の設定を書き出す形にする（イベントの日付はスケジュールの側で扱う） */
 export async function exportSettings(): Promise<SettingsArchive> {
   const { settings } = await api<SettingsResponse>("GET", "/admin/settings");
   const { scheduleDate: _date, ...rest } = settings;
   return rest;
+}
+
+/** QR コードのカードの画像を書き出す（設定と一緒に移す。登録していなければ null。#413） */
+export async function exportQrImage(): Promise<Uint8Array | null> {
+  const { imageUrl } = await api<QrImageResponse>("GET", "/admin/settings/qr-image");
+  return imageUrl ? await fetchImage(imageUrl, tr("QR コードのカード", "QR code cards")) : null;
+}
+
+/** QR コードのカードの画像を取り込む。null なら今の画像を外す */
+export async function importQrImage(image: Uint8Array | null): Promise<void> {
+  const imageId = image ? await uploadQrImage(await processImage(imageFile(image), PRIZE_IMAGE_MAX_EDGE)) : null;
+  await api<QrImageResponse>("PUT", "/admin/settings/qr-image", { imageId });
 }
 
 /**
@@ -25,8 +48,17 @@ export async function saveSettings(changes: { settings?: SettingsArchive; schedu
 }
 
 /** 取り込む設定の中身（Setting 画面の見出しの順） */
-export function SettingsPreview(props: { settings: SettingsArchive }) {
+export function SettingsPreview(props: { settings: SettingsArchive; qrImage: DataArchive["qrImage"] }) {
   const s = props.settings;
+  const { qrImage } = props;
+  // 画像のプレビュー用 URL。作った effect の片付けで解放する
+  const [qrImageUrl, setQrImageUrl] = useState<string>();
+  useEffect(() => {
+    if (!qrImage) return;
+    const url = URL.createObjectURL(imageFile(qrImage));
+    setQrImageUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [qrImage]);
   const t = useT();
   const lang = useLang();
   const show = (v: boolean | undefined) => (v ? t("見せる", "shown") : t("見せない", "hidden"));
@@ -91,6 +123,25 @@ export function SettingsPreview(props: { settings: SettingsArchive }) {
             <td>{value}</td>
           </tr>
         ))}
+        <tr>
+          <th scope="row" className="nowrap">
+            {t("QR コードのカードの画像", "QR card image")}
+          </th>
+          <td>
+            {/* 以前のファイルには項目が無いので、今の画像のまま（#413） */}
+            {qrImage === undefined ? (
+              t("ファイルに無い（今のまま）", "Not in the file (unchanged)")
+            ) : qrImage === null ? (
+              t("なし（今の画像があれば外す）", "None (removes the current image, if any)")
+            ) : (
+              <img
+                className="prize-image small import-qr-image"
+                src={qrImageUrl}
+                alt={t("取り込む画像", "Image to import")}
+              />
+            )}
+          </td>
+        </tr>
       </tbody>
     </table>
   );

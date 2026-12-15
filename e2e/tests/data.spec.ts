@@ -13,10 +13,12 @@ import {
   adminPage,
   deleteScheduleItems,
   jpeg,
+  setQrImage,
   stopOpenGamesAndRounds,
   unique,
   updateSettings,
   useDefaultSettings,
+  useNoQrImage,
 } from "./helpers";
 
 /**
@@ -28,6 +30,7 @@ import {
  * このテストで作ったものだけを抜き出した ZIP を作り直して取り込む
  */
 useDefaultSettings();
+useNoQrImage();
 
 let admin: AdminApi;
 test.beforeAll(async () => {
@@ -145,6 +148,9 @@ test("P1 ZIP に書き出したゲーム（ラウンドを含む）・景品（�
   await prizeDialog.getByRole("button", { name: "保存" }).click();
   await expect(prizeDialog).toHaveCount(0, { timeout: 20_000 });
 
+  // QR コードのカードの画像（設定と一緒に移る。#413）
+  await setQrImage(admin, await jpeg(adm, "#8e44ad"));
+
   // 書き出す（すべての種類を選んだまま）
   await adm.goto("/admin/data");
   const exportButton = adm.getByRole("button", { name: "エクスポート", exact: true });
@@ -188,6 +194,9 @@ test("P1 ZIP に書き出したゲーム（ラウンドを含む）・景品（�
   const parsedSchedule = parseSchedule({ ...manifest.schedule, items });
   if (!parsedGames.ok || !parsedPrizes.ok || !parsedSchedule.ok) throw new Error("書き出した ZIP を読めない");
   expect(parsedPrizes.prizes[0]!.image?.byteLength).toBeGreaterThan(0);
+  const { qrImage: qrImagePath, ...archivedSettings } = manifest.settings;
+  const qrImage = contents.file(qrImagePath as string);
+  expect(qrImage?.byteLength).toBeGreaterThan(0);
   const ours = test.info().outputPath("ours.zip");
   writeFileSync(
     ours,
@@ -196,7 +205,8 @@ test("P1 ZIP に書き出したゲーム（ラウンドを含む）・景品（�
         games: parsedGames.games,
         prizes: parsedPrizes.prizes,
         schedule: { date: parsedSchedule.date, items: parsedSchedule.items },
-        settings: manifest.settings as never,
+        settings: archivedSettings as never,
+        qrImage,
       },
       new Date().toISOString(),
     ),
@@ -204,6 +214,7 @@ test("P1 ZIP に書き出したゲーム（ラウンドを含む）・景品（�
 
   // 設定と日付を戻してから取り込む（設定は選んだときだけ取り込む。日付も選ぶ）
   await admin.put("/admin/settings", DEFAULT_SETTINGS);
+  await setQrImage(admin, null);
   await chooseFile(adm, { name: "ours.zip", mimeType: "application/zip", buffer: readFileSync(ours) });
   const dialog = adm.locator("dialog[open]");
   await expect(dialog.getByText("ゲーム（2 件）", { exact: true })).toBeVisible();
@@ -221,6 +232,9 @@ test("P1 ZIP に書き出したゲーム（ラウンドを含む）・景品（�
   await expect(dialog.getByRole("row", { name: /^ランキングの開始時刻/ })).toContainText(
     "21:30（日付はイベントの日付）",
   );
+  await expect(
+    dialog.getByRole("row", { name: /^QR コードのカードの画像/ }).getByRole("img", { name: "取り込む画像" }),
+  ).toBeVisible();
   await dialog.getByRole("checkbox", { name: new RegExp(`^イベントの日付も取り込む（${date}`) }).check();
   await dialog.getByRole("button", { name: "取り込む" }).click();
   await acceptConfirm(adm);
@@ -258,6 +272,7 @@ test("P1 ZIP に書き出したゲーム（ラウンドを含む）・景品（�
   expect([settings.uploadPoints, settings.rankingVisible, settings.scheduleDate]).toEqual([7, true, date]);
   expect([settings.homeRankVisible, settings.homePrizeVisible]).toEqual([true, false]);
   expect(settings.rankingFromTime).toBe("21:30");
+  expect((await admin.get("/admin/settings/qr-image")).imageId).toBeTruthy();
 });
 
 test("P2 不正な ZIP は何も取り込まずに理由が出て、以前の形式（景品・ゲームの ZIP、スケジュールの JSON）は取り込める", async ({

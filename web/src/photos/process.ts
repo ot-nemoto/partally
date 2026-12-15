@@ -58,6 +58,9 @@ async function toJpeg(bitmap: ImageBitmap, maxEdge: number, quality: number): Pr
   canvas.height = height;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error(tr("Canvas を使えません", "Canvas is not available"));
+  // JPEG は透明にできず、そのまま描くと透明な所が黒くなるので、先に白で塗る（ロゴの透過 PNG など。#413）
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, width, height);
   ctx.drawImage(bitmap, 0, 0, width, height);
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
   if (!blob) throw new Error(tr("JPEG への変換に失敗しました", "Converting to JPEG failed"));

@@ -551,6 +551,8 @@ sequenceDiagram
 | POST | `/api/admin/event/end` | イベントを終了する（今の時刻と、全員の写真・お気に入りの数を残す）。既に終了しているか、開催中のゲーム・ラウンドがあれば 409 |
 | POST | `/api/admin/event/reopen` | イベントの終了を取り消す（終了した後の分も数える）。`homeRankVisible`・`homePrizeVisible` をオフに戻す |
 | GET / PUT | `/api/admin/settings` | 設定（公開方法・ポイント・お気に入り）の取得・更新。PUT は全項目を送る（後から追加した `showPoints`・`showGamePoints`・`favoriteGivenPoints`・参加者への公開の項目（`prizesVisible` を含む）・`tieBreakOrder` は省略可で、省略時は今の値を残す。`tieBreakOrder` は 5 項目を 1 回ずつ並べたものでなければ 400） |
+| GET / PUT | `/api/admin/settings/qr-image` | QR コードのカードの画像（#413）の取得 `{imageId?, imageUrl?}`（署名付き URL）・登録 `{imageId}`（`null` で外す。受け口に無い画像は 400 `image_not_uploaded`）。画像の扱いは景品と同じ（保存時に `prizes/` へ移し、差し替え・外した画像は消す）。ほかの設定の保存と重なって消した画像の ID が戻らないよう、設定とは別の 1 つの項目（`PK=QR_IMAGE`, `SK=GLOBAL`）に `imageId?` と `updatedAt` を持つ |
+| POST | `/api/admin/settings/qr-image/image-upload` | QR コードのカードの画像のアップロード URL を発行する（景品の `image-upload` と同じ形） |
 
 ### 6.3 紐づけ解除の挙動
 
@@ -585,7 +587,7 @@ sequenceDiagram
 |---|---|---|
 | `/admin/login` | ログイン | パスワード入力（タイトル「partally admin」は、ログイン前の参加者の画面と同じく管理画面の見出しの書体で中央に出す）。続けて間違えて断られている間（`login_locked`）は、あと何分かと、解除の方法（時間をおく・別の回線から試す・GitHub Actions の「Unlock admin login」）を出す |
 | `/admin/tokens` | QR 管理 | トークン発行、紐づけ状況、印刷用ページ、参加リンク（`/q/<token>`）のコピー（管理画面だけに出す。コピーできない環境では欄に出して選べるようにする） |
-| `/admin/tokens/print` | QR 印刷 | QR と通し番号を並べたページ。ブラウザの印刷機能で PDF 化 |
+| `/admin/tokens/print` | QR 印刷 | 名刺サイズ（91×55mm）のカード（左半分に設定で登録した画像、右半分に QR と通し番号）を A4 に 10 枚ずつ並べたページ。ブラウザの印刷機能で PDF 化。用紙の余白は、このページだけの名前付きの `@page`（`qr-cards`）で 0 にし、カードの側で空ける（#413） |
 | `/admin/users` | ユーザ管理 | 一覧（表示名・ポイント・暗証番号の状態。アップロード数・公開数・選ばれた数・選んだ数・ゲームの点数は「表示」で列ごとに出せ、初めは隠す）、名前／二つ名の編集、紐づけ解除、暗証番号のロック解除・消去 |
 | `/admin/ranking` | ランキング（Ranking） | 順位・表示名・ポイントと横棒、「推移を再生」のアニメーション、各行の景品。順位の付け方と見せ方は [機能仕様書 7](spec.md#7-ランキング推移) |
 | `/admin/trend` | ポイントの推移（Trend） | 累計ポイントの推移の折れ線（全員を灰色、選んだ 10 人までを色付き）。表の行にカーソルを合わせた人の線を強調する |
@@ -594,19 +596,19 @@ sequenceDiagram
 | `/admin/games` | ゲーム（Game）のゲームの表示 | ゲームの作成（形式をアイコン付きのパネルから選ぶ）、参加者の画面のプレビュー（スマホの大きさの枠に、お知らせとゲームの画面を参加者の画面と同じ部品で出す。答えは試せるが保存しない。点数・正解・合言葉は出さない）・編集・削除（名前・説明と、クイズ・ドボンは選択肢、多数決は選択肢と多数派・少数派の点数、数値予想は順位の範囲と正解の数、投票は順位の範囲と投票した人の点数、合言葉は合言葉と別の正解と答えられる回数と正解した順の範囲、抽選は等の範囲、結果入力は枠の名前・点数・並び）、開催・中断する・終了・終了の取り消し、クイズの選択肢ごとの回答数と回答者の一覧、ドボンの人ごとの選んだもの・結果・点数と選択肢ごとの人数（外れは「外れ」）、多数決の選択肢ごとの多数派・少数派・点数・人数と選んだ人、数値予想の回答者の一覧（正解の数があれば近い順に順位・差・点数）、投票の集計（票の多い順に順位・票数・点数・投票した人）、合言葉の正解した人の一覧（正解した順に名前・入れた言葉・時刻・点数）、抽選の参加者と当選者の一覧（終了後は順番どおり）、結果入力の枠ごとに人を選ぶ（名前・二つ名・通し番号で絞り込み、チェックで複数選択、全員を選ぶ・選択を外す）。ゲームは番号（第 N ゲーム）の新しい順に並べ、状態（開催中・下書き・終了）ごとに表示・非表示を選べる（このブラウザに覚える）。初めはラウンドに入っていないゲームだけを出し、「ラウンドに入っているゲームも出す」で全部を出す（このブラウザに覚える）。以前の `/admin/quizzes` はここへ移す。操作は [機能仕様書 6](spec.md#6-ゲーム) |
 | `/admin/prizes` | 景品（Prize） | 景品の登録・編集（画像・名前・説明・幹事メモ・数量・渡す順位を「1, 3, 5-10」のように指定）・削除（割り当てが残っている景品だけに絞り込める。#411）と、順位ごとの景品の一覧 |
 | `/admin/schedule` | スケジュール（Schedule） | 縦の時間軸のタイムラインで項目を作る・動かす（上下で時刻、左右で列）・長さを変える・編集する・削除する（列ごとにまとめても消せる）、イベントの日付。列ごとに参加者に見せるかの切り替え、参加者の画面のプレビュー（時刻を選んで「いま」を見る）。左端の管理者用の「ラウンド」の列（#388。項目が無くても出し、参加者には出さない）にラウンドの項目を置くと、ブロックにラウンドの名前・状態（進み具合・残り時間）を出し、押すとラウンドの操作のダイアログ（ラウンドの画面のカードと同じ部品 `RoundControls` と確認の文言 `useRoundActions`。ロック中も開ける）を開く（#381）。操作は [機能仕様書 9](spec.md#9-スケジュール) |
-| `/admin/settings` | 設定 | 検閲モード（事前承認／即時公開）、ポイント、お気に入りの受付・上限、同じポイントのときの順位（各項目の左の ⋮⋮ をドラッグするか ↑↓ で並べ替え。ドラッグ中は Esc で取り消し）、参加者への公開（ランキング・推移・景品・スケジュール・ゲームの結果）、イベントの終了（終了する・取り消す。設定の保存とは別にすぐ反映）と、ホームでの順位・景品の発表（終了している間だけ切り替えられる。「保存」で反映） |
+| `/admin/settings` | 設定 | 検閲モード（事前承認／即時公開）、ポイント、お気に入りの受付・上限、同じポイントのときの順位（各項目の左の ⋮⋮ をドラッグするか ↑↓ で並べ替え。ドラッグ中は Esc で取り消し）、参加者への公開（ランキング・推移・景品・スケジュール・ゲームの結果）、QR コードのカードの画像（#413）、イベントの終了（終了する・取り消す。設定の保存とは別にすぐ反映）と、ホームでの順位・景品の発表（終了している間だけ切り替えられる。「保存」で反映） |
 | `/admin/data` | データの移行（Data） | ゲーム・景品・スケジュール・設定のうち選んだものを 1 つの ZIP にエクスポート・インポート（下記）。操作は [機能仕様書 11](spec.md#11-データの移行) |
 
 **データの移行（エクスポート・インポート）**: API は増やさず、画面（`/admin/data`）でファイルを作る・読む。取り込みは、今の作成と同じ API で 1 件ずつ行う。
 
-- ZIP（`@partally/shared/data-archive`）は `data.json` と `images/NN.jpg`（ゲームの問題・選択肢、景品の順に通し番号）を入れる。`data.json` は `{format: "partally-data", version: 1, exportedAt, games?, prizes?, schedule?, settings?}` で、選んだ種類だけを入れる。
+- ZIP（`@partally/shared/data-archive`）は `data.json` と `images/NN.jpg`（ゲームの問題・選択肢、景品、QR コードのカードの順に通し番号）を入れる。`data.json` は `{format: "partally-data", version: 1, exportedAt, games?, prizes?, schedule?, settings?}` で、選んだ種類だけを入れる。
 
 | 種類 | `data.json` の中身 | 取り込み |
 |---|---|---|
 | `games` | `[{format, name, description, image?, choices: [{text, points, image?}], slots: [{name, points}], ranks, correctNumber?, overIsOut?, voterPoints, majorityPoints, minorityPoints, keyword?, keywordAliases?, keywordMaxAttempts?, round?: {name, position, index, mode?, timeLimitMinutes?}}]`（作成順。`round` は入っていたラウンドの名前・ラウンドの並び・中の順と、1 問ずつ出すなら `mode: "sequential"`、制限時間を決めていれば `timeLimitMinutes`（#380。作成の決まりに合わなければ無しとして読む）。状態・答え・抽選の順番・枠に選んだ人は入れない） | 下書きとして追加か置き換え（`POST /api/admin/games`。ラウンドに入っていたゲームは、作った後に `POST /api/admin/rounds` でラウンドを作り直す。置き換えは、ラウンドまで作り直してから、押した時点の今のラウンド → ゲームを `DELETE /api/admin/rounds`・`DELETE /api/admin/games` で消す。終了したゲームのポイントも消える。開催中のゲーム・ラウンドがあれば取り込まない） |
 | `prizes` | `[{name, description?, adminNote?, quantity, positions, image?}]`（作成順。`image` は ZIP の中のパス） | 追加か置き換え（`POST`・`DELETE /api/admin/prizes`） |
 | `schedule` | `{date?, items: [{title, detail, startMinute, durationMinutes, column?, hidden?, color?}]}`（`hidden` は見せない項目だけ `true`、`color` は色を選んだ項目だけ）（開始時刻の早い順）。ラウンドの列の項目（`roundItems`）は書き出さず、`roundId` はファイルにあっても読まない（ラウンドの ID は環境ごとに違い、ゲームの取り込みでも新しい ID で作り直すため。#381・#388） | 追加か置き換え（`POST`・`DELETE /api/admin/schedule`）。項目は今の列の右に、ファイルの列の並びのまま（列の小さい順に）作る。日付は選んだときだけ設定に入れる |
-| `settings` | 設定（`scheduleDate` を除く） | 今の設定に重ねて `PUT /api/admin/settings`（イベントの日付は今のまま） |
+| `settings` | 設定（`scheduleDate` を除く）と `qrImage`（QR コードのカードの画像の ZIP の中のパス。登録していなければ `null`、この項目を持つ前のファイルには無い。#413） | 今の設定に重ねて `PUT /api/admin/settings`（イベントの日付は今のまま）。`qrImage` があれば `PUT /api/admin/settings/qr-image`（`null` なら外す。無ければ今のまま） |
 
 - 以前の形式（景品の ZIP `prizes.json`（`partally-prizes`）、ゲームの ZIP `games.json`（`partally-games`）、スケジュールの JSON（`partally-schedule`））も読む。それぞれの中身は `data.json` の同じ種類と同じ形。
 - ZIP のライブラリ fflate は、Data の画面で使うときだけ読み込む。ZIP の読み書き（大きさの確かめ、一覧の JSON の探し方）は `packages/shared/src/archive.ts`、種類ごとの書き方・確かめ方は `prize-archive.ts`・`game-archive.ts`・`schedule-file.ts` にある。
