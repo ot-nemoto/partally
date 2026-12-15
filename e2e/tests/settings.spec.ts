@@ -1,5 +1,5 @@
 import { ordinal, type RankingResponse } from "@partally/shared";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
   type AdminApi,
   acceptConfirm,
@@ -1144,7 +1144,6 @@ test.describe("景品", () => {
     await admin.post("/admin/prizes", { name: shared, description, adminNote, quantity: 2, positions: [91, 92] });
 
     const { page: adm } = await adminPage(browser);
-    await adm.goto("/admin/prizes");
     const dialog = adm.locator("dialog[open]");
     const card = (name: string) =>
       adm.locator("article.prize-card").filter({ has: adm.getByRole("heading", { name, exact: true }) });
@@ -1156,16 +1155,20 @@ test.describe("景品", () => {
         .getByRole("listitem")
         .filter({ hasText: name });
 
+    // develop の一覧（DynamoDB の GSI）は作った直後に古い内容を返すことがあるので、そろうまで開き直す
+    await expect(async () => {
+      await adm.goto("/admin/prizes");
+      for (const name of [shared, other]) await expect(entry(91, name)).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 20_000 });
+
     // 割り当てたどの順位にも、書いたとおりの改行で出る。無い景品には出ない
+    const shownText = (target: Locator) =>
+      // biome-ignore lint/performance/useDomNodeTextContent: 改行は CSS で決まるので、画面に出た文字を見る（toHaveText は改行と空白を区別しない）
+      target.innerText();
     for (const position of [91, 92]) {
-      await expect(entry(position, shared).locator(".prize-description")).toHaveText(description, {
-        useInnerText: true,
-      });
-      await expect(entry(position, shared).locator(".prize-admin-note")).toHaveText(`幹事メモ\n${adminNote}`, {
-        useInnerText: true,
-      });
+      expect(await shownText(entry(position, shared).locator(".prize-description"))).toBe(description);
+      expect(await shownText(entry(position, shared).locator(".prize-admin-note"))).toBe(`幹事メモ\n${adminNote}`);
     }
-    await expect(entry(91, other)).toBeVisible();
     await expect(entry(91, other).locator(".prize-description, .prize-admin-note")).toHaveCount(0);
 
     // 絞り込みで一覧に出ていない景品も、表から編集できる。同じ順位に複数あっても、押した景品が開く
