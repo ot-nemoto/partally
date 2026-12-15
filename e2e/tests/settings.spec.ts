@@ -1059,7 +1059,6 @@ test.describe("景品", () => {
     await admin.post("/admin/prizes", { name: full, quantity: 1, positions: [2] });
 
     const { page: adm } = await adminPage(browser);
-    await adm.goto("/admin/prizes");
     const card = (name: string) =>
       adm.locator("article.prize-card").filter({ has: adm.getByRole("heading", { name, exact: true }) });
     const filter = adm.getByRole("button", { name: /^未割り当てあり/ });
@@ -1072,8 +1071,11 @@ test.describe("景品", () => {
       await expect(dialog).toHaveCount(0, { timeout: 20_000 });
     };
 
-    // 初めは全部出る
-    for (const name of [none, some, full]) await expect(card(name)).toBeVisible();
+    // 初めは全部出る。develop の一覧（DynamoDB の GSI）は作った直後に古い内容を返すことがあるので、そろうまで開き直す
+    await expect(async () => {
+      await adm.goto("/admin/prizes");
+      for (const name of [none, some, full]) await expect(card(name)).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 20_000 });
     await expect(filter).toHaveAttribute("aria-pressed", "false");
     const before = await count();
     const totalsBefore = (await totals.textContent())!;
