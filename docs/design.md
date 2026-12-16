@@ -6,7 +6,7 @@
 - 利用端末: 参加者はスマートフォン（ブラウザ）、管理者は PC またはスマートフォン
 - 方針: サーバレス・低コスト・フロントエンドは静的コンテンツ
 
-本書は、ユーザ管理・写真共有・ポイントとお気に入り・ゲーム（クイズ・ドボン・多数決・数値予想・投票・合言葉・抽選・結果入力）・ランキング・景品の仕組み（構成・データモデル・認証・API・画面）を扱う。機能の決まり事は [機能仕様書](spec.md)、使い方は [README](../README.md) と [幹事向けガイド](organizer-guide.md)、開発の進め方は [開発ガイド](development.md)、デプロイは [初期設定・デプロイ手順](setup.md) を参照。
+本書は、ユーザ管理・写真共有・ポイントとお気に入り・ゲーム（クイズ・ドボン・多数決・数値予想・投票・合言葉・抽選・代表チャレンジ・結果入力）・ランキング・景品の仕組み（構成・データモデル・認証・API・画面）を扱う。機能の決まり事は [機能仕様書](spec.md)、使い方は [README](../README.md) と [幹事向けガイド](organizer-guide.md)、開発の進め方は [開発ガイド](development.md)、デプロイは [初期設定・デプロイ手順](setup.md) を参照。
 
 ---
 
@@ -225,7 +225,7 @@ SSM Parameter Store の標準パラメータは無料。Lambda のコールド�
 | 属性 | 型 | 説明 |
 |---|---|---|
 | `gameId` | string | ULID |
-| `format` | `quiz` \| `dobon` \| `majority` \| `number` \| `vote` \| `keyword` \| `lottery` \| `result` | 形式。クイズ（参加者が選択肢から選ぶ）／ドボン（参加者が選択肢をいくつでも選び、外れ（0 点の選択肢）を 1 つも選んでいなければ点数の合計、1 つでも選べば 0 点）／多数決（参加者が選択肢から 1 つ選び、票の最も多い・少ない選択肢を選んだ人に多数派・少数派の点数）／数値予想（参加者が数を予想し、正解に近い順の順位で点数が決まる）／投票（参加者が全員の中から 1 人に投票し、得票の順位で点数が決まる）／合言葉（参加者が合言葉を入れ、正解した順で点数が決まる）／抽選（参加者が参加し、終了したときに無作為に決めた順番で点数が決まる）／結果入力（幹事が枠ごとに人を選ぶ）。作るときに決め、後から変えない（無いアイテムは `result` として読む） |
+| `format` | `quiz` \| `dobon` \| `majority` \| `number` \| `vote` \| `keyword` \| `lottery` \| `challenge` \| `result` | 形式。代表チャレンジ（幹事が選んだ 1 人の口頭の答えを幹事が判定し、正解なら回答者、不正解なら観客に点数）／クイズ（参加者が選択肢から選ぶ）／ドボン（参加者が選択肢をいくつでも選び、外れ（0 点の選択肢）を 1 つも選んでいなければ点数の合計、1 つでも選べば 0 点）／多数決（参加者が選択肢から 1 つ選び、票の最も多い・少ない選択肢を選んだ人に多数派・少数派の点数）／数値予想（参加者が数を予想し、正解に近い順の順位で点数が決まる）／投票（参加者が全員の中から 1 人に投票し、得票の順位で点数が決まる）／合言葉（参加者が合言葉を入れ、正解した順で点数が決まる）／抽選（参加者が参加し、終了したときに無作為に決めた順番で点数が決まる）／結果入力（幹事が枠ごとに人を選ぶ）。作るときに決め、後から変えない（無いアイテムは `result` として読む） |
 | `name` | string | 名前（NFKC 正規化・前後空白除去、1〜50 文字） |
 | `description` | string | 説明（クイズ・ドボン・多数決・数値予想なら問題文。前後の空白だけ除く、0〜500 文字、改行可。無いアイテムは空として読む） |
 | `imageId` | string? | 問題（ゲーム本体）の画像。景品と同じ置き場（`prizes/<imageId>.jpg`）に置く。無ければ画像なし |
@@ -237,10 +237,13 @@ SSM Parameter Store の標準パラメータは無料。Lambda のコールド�
 | `overIsOut` | boolean? | 数値予想で、正解を超えた答えをアウト（順位なし・0 点）にするとき `true`。しないなら項目を持たない（API の `GameDto` では常に真偽値） |
 | `voterPoints` | number | 投票で、投票した人に入る点数（0〜100。0 なら入らない）。ほかの形式では 0（無いアイテムは 0 として読む） |
 | `majorityPoints`・`minorityPoints` | number | 多数決で、票の最も多い選択肢（多数派）・最も少ない選択肢（少数派）を選んだ人に入る点数（それぞれ 0〜100。0 なら入らない）。ほかの形式では 0（無いアイテムは 0 として読む） |
+| `responderPoints`・`audiencePoints` | number | 代表チャレンジで、正解のとき回答者に・不正解のとき観客の全員に入る点数（それぞれ 0〜100。0 なら入らない）。ほかの形式では 0（無いアイテムは 0 として読む。#427） |
 | `keyword` | string? | 合言葉（前後の空白を除いて 1〜50 文字）。合言葉の形式だけ。省けるが、無いと開始できない。開催中・終了後は外せない（409）。参加者には返さない |
 | `keywordAliases` | list? | 合言葉の別の正解（1 つ 1〜50 文字、10 個まで。合言葉と同じ言葉や重なる言葉は 400）。合言葉の形式だけで、合言葉が無いと付けられない。無いか空なら無し（空にすると項目ごと消す）。参加者には返さない（#362） |
 | `keywordMaxAttempts` | number? | 合言葉で、1 人が答えられる回数（1〜100。正解を送った回も数える）。合言葉の形式だけ。無ければ何度でも。開催中・終了後も直せる（#360） |
 | `drawOrder` | list? | 抽選で、終了したときに無作為に決めた参加者の順番（userId の配列。紐づけを解除した人は除く。Fisher–Yates、乱数は `crypto.randomInt`）。終了の直前の参加を取りこぼさないよう、参加者（GSI・結果整合）を 1 秒空けて 2 回読んで合わせ、終了の時刻は 2 回目の読み取りの直前に決める（待っている間の参加も数える）。終了を取り消すと消え、開始し直してもう一度終了すると引き直す |
+| `responderId` | string? | 代表チャレンジで、幹事が承認した回答者。ある間は参加を締め切り、参加者に問題を見せる。承認の取り消しと、下書きに戻したときに消える |
+| `verdict` | `correct` \| `wrong`? | 代表チャレンジの判定。終了と同じ書き込みで付け（`responderId` が読んだときのままのときだけ）、終了を取り消すと消える |
 | `openedAt` | string? | 最後に開催した時刻 |
 | `confirmedAt` | string? | 終了した時刻。終了を取り消すと消える |
 | `createdAt` / `updatedAt` | string | `updatedAt` は名前・説明・選択肢・枠・人・状態を変えるたびに進む。更新の版の確かめに使う |
@@ -248,6 +251,8 @@ SSM Parameter Store の標準パラメータは無料。Lambda のコールド�
 1 つのゲームを 1 アイテムにまとめる（参加者は 80 名程度なので、選んだ人の一覧を持っても 400KB の上限に届かない。人を選び直すたびに書き込みが増えないようにする）。
 
 **ゲームの答え（結果入力以外）**: 1 人 1 ゲームにつき 1 件。属性は `gameId`・`userId`・`answeredAt` と、クイズ・多数決なら `choiceId`、ドボンなら `choiceIds`（選んだ選択肢の ID の配列。1 つ以上、選択肢の順にそろえて保存する）、数値予想なら `value`（0〜100 の整数）、投票なら `targetUserId`（選んだ人）、合言葉なら `text`（正解した言葉。正解したときだけ保存し、正解した後は上書きしない。自分の答えを強い整合性で読み、読んだときから変わっていないときだけ条件付きで保存するので、同時に送られても先の正解の時刻を守る）と `missCount`（不正解を送った回数。言葉は残さず、今ある答え（合言葉を直す前の正解など）はそのままで回数だけ足す。不正解だけの人は `text` の無い答えとして保存する。回数を決めていないゲームでも数える。読んだときから `answeredAt` と `missCount` が変わっていないときだけ条件付きで保存し、変わっていたら読み直して数え直すので、同時に送られても取りこぼさない。#360）、抽選なら `entry: true`（参加した）。答え直すと上書きする。
+
+**代表チャレンジの参加**（#427）: 答えと同じアイテムに `role`（`responder` / `audience` / `none`）で持つ。取り消しはアイテムを消さずに `none` にする。変えるたびに `answeredAt` を付け直し、希望者はその順に並べる。全員が一斉に押すので、ゲームを含むトランザクションにはしない。保存した後にゲームを強い整合性で読み直し、その間に回答者が決まっていたら前の参加に戻して 409 にする（締め切った後の参加を残さないため）。回答者は `responderId` だけで決めるので、承認と同時に本人が取り消しても回答者のまま。
 
 **開催中の印**: 属性は `gameIds`（開催中のゲーム。ラウンドなら出す順。1 問ずつ出すラウンドは今出している 1 問。空は問題と問題の間で、前の版で問題だけを中断した状態。新しくはできないが、次の問題へと中断はできる。#417）と、1 問なら `gameId`、ラウンドなら `roundId`（前の版の印は `gameId` だけで、1 問として読む）。開催時に「存在しないこと」を条件にゲーム（ラウンドなら中の全問とラウンド）の状態の変更と同じトランザクションで作り、開催中から変える（終了・中断）ときに同じく消すことで、開催中を「1 問」か「1 ラウンド」の 1 つに限る。
 
@@ -282,6 +287,7 @@ SSM Parameter Store の標準パラメータは無料。Lambda のコールド�
   投票: 終了した時刻までの票を選ばれた人ごとに数え、票の多い順の順位（同じ票数なら同じ順位）が入る ranks の points（0 票・範囲外は 0）。投票した人には voterPoints
   合言葉: 終了した時刻までの答えのうち、今の keyword か keywordAliases のどれかに合う（matchesKeyword。normalizeKeyword で比べる）ものを answeredAt の順に並べた番号が入る ranks の points
   抽選: drawOrder の何番目かが入る ranks の points
+  代表チャレンジ: verdict が correct なら responderId の人に responderPoints、wrong なら role が responder か audience の人（responderId の人を除く）に audiencePoints
   ドボン: choiceIds に 0 点の選択肢が無ければ、選んだ選択肢の points の合計。あれば 0（dobonResult）
   多数決: 終了した時刻までの choiceId を選択肢ごとに数え（0 票の選択肢も含める）、票がいちばん多い選択肢を選んだ人に majorityPoints、いちばん少ない選択肢を選んだ人に minorityPoints。同じ票数はどれも同じ側。全部が同じ票数なら誰にも入らない（tallyMajority）
   結果入力: その人が入っている枠の points
@@ -478,7 +484,7 @@ sequenceDiagram
 | POST | `/api/auth/logout` | 今の参加者を端末から外す。ほかに覚えている参加者がいれば、その人に切り替えて `{user}` を返す。いなければ Cookie を消す |
 | GET | `/api/accounts` | この端末で覚えている参加者の一覧（`current`・`accounts[{userId, name, epithet}]`）。紐づけを解除された人などは外して覚え直す |
 | POST | `/api/accounts/switch` | `{userId}` の参加者に切り替える（この端末で覚えている人だけ。暗証番号は聞かない）。覚えていなければ 404 |
-| GET | `/api/me` | 自分の情報（表示名・アップロード数・ポイント・お気に入りの数・ゲームの点数と、点数が入ったもの `gameAwards`（ゲーム名・枠の名前かクイズで選んだ答えかドボンの「当たり N 個」「ドボン」か多数決の「多数派（犬派）」「少数派（鳥派）」か数値予想の「N 位（予想 X）」か投票の「N 位（M 票）」「投票」か合言葉の「N 番目に正解」か抽選の「1 等に当選」・点数））とポイントのルール。CloudFront Cookie の再発行。今の参加者が使えなくなっていれば、この端末で覚えているほかの参加者に切り替えて返す（いなければ 401） |
+| GET | `/api/me` | 自分の情報（表示名・アップロード数・ポイント・お気に入りの数・ゲームの点数と、点数が入ったもの `gameAwards`（ゲーム名・枠の名前かクイズで選んだ答えかドボンの「当たり N 個」「ドボン」か多数決の「多数派（犬派）」「少数派（鳥派）」か数値予想の「N 位（予想 X）」か投票の「N 位（M 票）」「投票」か合言葉の「N 番目に正解」か抽選の「1 等に当選」か代表チャレンジの「回答者（正解）」「観客（回答者が不正解）」・点数））とポイントのルール。CloudFront Cookie の再発行。今の参加者が使えなくなっていれば、この端末で覚えているほかの参加者に切り替えて返す（いなければ 401） |
 | GET | `/api/game/current` | 開催中のゲーム。`games` は開催中の全問（ラウンドなら出す順）、`game` はその 1 問目（前の版の画面用）、`round` は開催中のラウンドの `{roundId, name}`（1 問ずつ出すラウンドでは付けない）、`endsAt` は開催中のラウンドに制限時間があれば終了の時刻（1 問ずつ出すラウンドにも付ける。#380）。1 問ずつ出すラウンドでは今の問題が終わる時刻（#421）。呼ばれたときに制限時間を過ぎていれば、ラウンドを終了して空を返す（1 問ずつ出すラウンドで次の問題があれば、切り替えて次の問題を返す）。それぞれ（形式・名前・説明・画像の署名付き URL と、クイズなら選択肢（画像の URL も）と自分の答え `myChoiceId`、ドボンなら選択肢と自分の答え `myChoiceIds`、数値予想なら自分の答え `myValue`、投票なら自分が選んだ人 `myTargetUserId`、合言葉なら自分が正解したか `myKeywordCorrect` と、回数を決めていればあと何回答えられるか `myKeywordAttemptsLeft`（0 で正解していなければ使い切り）、抽選なら自分が参加したか `myEntry`）。画像の URL は景品と同じく 1 時間ごとの区切りの期限で、同じ期限の URL はサーバの中で使い回す（5 秒ごとに呼ばれても署名を作り直さない）。無ければ `null`。何をしたら何点か（選択肢・枠・順位の範囲の点数、投票した人の点数）と、数値予想の正解の数・合言葉・誰がどの枠に入ったか・投票の票数は返さない。画面の表示中は 5 秒ごとと、別のアプリから戻ったときに呼ぶ（画面が見えていない間は呼ばない）。開催・終了が自動で反映される |
 | GET | `/api/ranking` | ランキング（推移なし）。設定 `rankingVisible` がオフなら 404。紐づけを解除した人とランキング・景品の対象外（`excluded`）の人は除き、順位を付け直す。名前を伏せるときは全員の名前・称号・表示名を `???` にし、ユーザ ID を順番の番号（`r1`…）に置き換え、推移の始まり（登録した時刻）も全員そろえる。ポイントを伏せるときは、最大値を 100 とした割合（小数第 1 位まで）だけを返す。応答に `hideNames`・`hidePoints` を含む |
 | GET | `/api/trend` | ランキングと累計ポイントの推移。`trendVisible` がオフなら 404。伏せ方は `/api/ranking` と同じ（`trendHideNames`・`trendHidePoints` に従う） |
@@ -486,7 +492,7 @@ sequenceDiagram
 | GET | `/api/schedule` | スケジュール（開始時刻の早い順）とイベントの日付。見せない列（`hidden` の項目が 1 つでもある列。管理画面の表示と同じ）の項目は除き、残った列を詰める（`visibleSchedule`）。`scheduleVisible` がオフなら 404 |
 | GET | `/api/me/standing` | イベントを終了した後に、ホームで見せる自分の順位 `rank` と、その順位の景品 `prizes`（`homeRankVisible`・`homePrizeVisible` がオンの項目だけ）。順位は景品と同じく、紐づけを解除した人と対象外の人を除いて上から数える（対象外の人には `rank` が無く、`prizes` は空）。終了していないか、どちらもオフなら 404 |
 | GET | `/api/game-results` | 終了したラウンドの結果 `rounds`（終了した順。ラウンドごとに `roundId`・`name`・`confirmedAt` と、中の終了したゲームの結果 `games`（ラウンドに入れた順））。ラウンドに入っていないゲームと、開催中のラウンドは返さない（#382）。ゲームごとに、正解 `correct`（クイズは点数がいちばん高い選択肢、ドボンは当たり（点数が 1 以上の選択肢）、多数決は「多数派: 犬派 / 少数派: 鳥派」（全部が同じ票数なら「引き分け」）、数値予想は正解の数、合言葉は合言葉）、自分が答えたか `answered`・自分の答え `myAnswer`・クイズの正誤 `myCorrect`・自分の結果 `myResult`（順位・当選・入った枠）、入った人 `winners`（結果入力は枠ごと、数値予想・投票・合言葉・抽選は点数が入った順位ごと）。点数は返さない。イベントの終了の後に終了したゲームは `uncounted`。見せない設定のときは `rounds` が空 |
-| PUT | `/api/game/{gameId}/answer` | ゲームに答える。クイズ・多数決は `{choiceId}`、ドボンは `{choiceIds}`（1 つ以上、重複なし、ゲームの選択肢にあるもの。上限は選択肢の数）、数値予想は `{value}`（0〜100 の整数）、投票は `{targetUserId}`、合言葉は `{text}`（応答に正解か `correct` を含める。不正解は言葉を保存せず不正解の回数だけ足し、正解した後は上書きしない。答えられる回数を使い切った後は、正しい言葉でも 409 `already_answered`）、抽選は `{entry: true}`。合言葉以外は 1 人 1 回だけで、既に答えていれば 409 `already_answered`（先の答えのまま）。開催中でなければ 409 `game_closed`（開催中のラウンドの制限時間を過ぎていても 409 `game_closed`。そのときラウンドを終了する・次の問題に切り替える。#380）、形式に合わない答え・結果入力のゲーム・自分や登録されていない人や紐づけを解除した人への投票は 400 |
+| PUT | `/api/game/{gameId}/answer` | ゲームに答える。クイズ・多数決は `{choiceId}`、ドボンは `{choiceIds}`（1 つ以上、重複なし、ゲームの選択肢にあるもの。上限は選択肢の数）、数値予想は `{value}`（0〜100 の整数）、投票は `{targetUserId}`、合言葉は `{text}`（応答に正解か `correct` を含める。不正解は言葉を保存せず不正解の回数だけ足し、正解した後は上書きしない。答えられる回数を使い切った後は、正しい言葉でも 409 `already_answered`）、抽選は `{entry: true}`、代表チャレンジは `{role}`（`responder` / `audience` / `none`（取り消し）。回答者が決まるまで何度でも変えられ、決まった後は 409 `game_closed`）。合言葉と代表チャレンジ以外は 1 人 1 回だけで、既に答えていれば 409 `already_answered`（先の答えのまま）。開催中でなければ 409 `game_closed`（開催中のラウンドの制限時間を過ぎていても 409 `game_closed`。そのときラウンドを終了する・次の問題に切り替える。#380）、形式に合わない答え・結果入力のゲーム・自分や登録されていない人や紐づけを解除した人への投票は 400 |
 | GET | `/api/game/{gameId}/candidates` | 投票で選べる人 `{userId, displayName}` の一覧（自分と紐づけを解除した人を除き、名前の順）。ゲームの画面を開いたとき・アプリに戻ったときに呼ぶ（5 秒ごとの確認には含めない）。投票でなければ 400、開催中でなければ 409 `game_closed` |
 | POST | `/api/photos/upload-url` | アップロード用署名付き POST を発行。`{userId}` を付けると、この端末で覚えている別の参加者として発行する（覚えていなければ 403）。確認待ちが 30 枚以上なら 429 `too_many_pending`、10 分ごとの区切りの中で 30 回を超えると 429 `upload_rate_limited`（あと何分かと `Retry-After`。断ったものは数えない） |
 | GET | `/api/photos` | 公開済み写真一覧（アップロード者の表示名・お気に入り数・自分が選んでいるか付き） |
@@ -514,18 +520,21 @@ sequenceDiagram
 | POST | `/api/admin/photos/{photoId}/approve` | 承認 |
 | POST | `/api/admin/photos/{photoId}/reject` | 却下 |
 | DELETE | `/api/admin/photos/{photoId}` | 削除 |
-| GET | `/api/admin/games` | ゲームの一覧（作成順、結果入力以外は回答数（合言葉は正解した人数、抽選は参加した人数）、抽選は終了後の順番 `drawOrder`、クイズ・ドボン・多数決は選択肢ごとの回答数も付く。ドボンは選んだ選択肢ごとに数える）。回答数 `answerCount` と選択肢ごとの人数は、ポイントの計算と同じ数え方（終了より後に届いた答え・今の合言葉と別の正解のどれにも合わない答え・終了した抽選で抽選に入らなかった人を数えない）。保存されている答えの数は `storedAnswerCount` |
-| GET | `/api/admin/games/{gameId}/answers` | 結果入力以外のゲームと、答えた人の一覧（選んだ選択肢（ドボンは `choiceIds`）か、答えた数か、選んだ人とその表示名か、正解した言葉か、抽選への参加） |
+| GET | `/api/admin/games` | ゲームの一覧（作成順、結果入力以外は回答数（合言葉は正解した人数、抽選・代表チャレンジは参加した人数）、抽選は終了後の順番 `drawOrder`、クイズ・ドボン・多数決は選択肢ごとの回答数も付く。ドボンは選んだ選択肢ごとに数える）。回答数 `answerCount` と選択肢ごとの人数は、ポイントの計算と同じ数え方（終了より後に届いた答え・今の合言葉と別の正解のどれにも合わない答え・終了した抽選で抽選に入らなかった人を数えない）。保存されている答えの数は `storedAnswerCount` |
+| GET | `/api/admin/games/{gameId}/answers` | 結果入力以外のゲームと、答えた人の一覧（選んだ選択肢（ドボンは `choiceIds`）か、答えた数か、選んだ人とその表示名か、正解した言葉か、抽選への参加か、代表チャレンジの参加のしかた `role`） |
 | POST | `/api/admin/games/image-upload` | ゲームの画像（問題・選択肢）を 1 枚、受け口へアップロードする署名付き POST と `imageId` を発行（景品と同じ受け口・置き場） |
-| POST | `/api/admin/games` | ゲームを作る `{format, name, description?, imageId?, choices?: [{text, points, imageId?}], slots?: [{name, points, userIds}], ranks?: [{from, to, points}], correctNumber?, overIsOut?, voterPoints?, majorityPoints?, minorityPoints?, keyword?, keywordAliases?, keywordMaxAttempts?}`（下書き）。`imageId` は受け口にアップロード済みであること（無い・ほかで使った画像は 400 `image_not_uploaded`、同じ画像を 2 か所は 400）。保存時に配信する領域へ移す。クイズ・ドボン・多数決は選択肢 0〜10 個で枠なし（2 個に満たないと開始できない）、結果入力は選択肢なし（枠は空でもよい）、数値予想・投票・合言葉は選択肢・枠なし（`ranks` は数値予想・投票・合言葉だけ、`correctNumber`・`overIsOut` は数値予想だけ、`voterPoints` は投票だけ、`majorityPoints`・`minorityPoints` は多数決だけ、`keyword`・`keywordAliases`（10 個まで。合言葉が要る）・`keywordMaxAttempts`（1〜100）は合言葉だけで省ける。範囲の逆転・重なりは 400）。同じ人が 2 つの枠に入る・登録されていない人や紐づけを解除した人を新しく選ぶと 400 |
-| PUT | `/api/admin/games/{gameId}` | 名前・説明・選択肢・枠・選んだ人・順位の範囲・正解の数・投票した人の点数・多数派と少数派の点数・合言葉・別の正解・答えられる回数を直す（作るときと同じ形。既存の選択肢・枠は `choiceId`・`slotId` を付けて送る）。開催中・終了済みでも直せる。差し替えた・外した画像は消す（保存できなかったときは、新しく移した画像を消す）。形式を変えると 400。クイズ・ドボン・多数決の選択肢の増減は、答えが無い下書きの間だけ（それ以外は 409）。終了した結果入力から枠を、終了した数値予想から正解の数か順位の範囲を、終了した投票・合言葉・抽選から順位の範囲を全部外すと 409。画面が持っている `updatedAt` を `baseUpdatedAt` で送ると、ほかで直されていたとき（保存済みと違うとき）は上書きせず 409 |
+| POST | `/api/admin/games` | ゲームを作る `{format, name, description?, imageId?, choices?: [{text, points, imageId?}], slots?: [{name, points, userIds}], ranks?: [{from, to, points}], correctNumber?, overIsOut?, voterPoints?, majorityPoints?, minorityPoints?, responderPoints?, audiencePoints?, keyword?, keywordAliases?, keywordMaxAttempts?}`（下書き）。`imageId` は受け口にアップロード済みであること（無い・ほかで使った画像は 400 `image_not_uploaded`、同じ画像を 2 か所は 400）。保存時に配信する領域へ移す。クイズ・ドボン・多数決は選択肢 0〜10 個で枠なし（2 個に満たないと開始できない）、結果入力は選択肢なし（枠は空でもよい）、数値予想・投票・合言葉は選択肢・枠なし（`ranks` は数値予想・投票・合言葉だけ、`correctNumber`・`overIsOut` は数値予想だけ、`voterPoints` は投票だけ、`majorityPoints`・`minorityPoints` は多数決だけ、`keyword`・`keywordAliases`（10 個まで。合言葉が要る）・`keywordMaxAttempts`（1〜100）は合言葉だけで省ける。範囲の逆転・重なりは 400）。同じ人が 2 つの枠に入る・登録されていない人や紐づけを解除した人を新しく選ぶと 400 |
+| PUT | `/api/admin/games/{gameId}` | 名前・説明・選択肢・枠・選んだ人・順位の範囲・正解の数・投票した人の点数・多数派と少数派の点数・回答者と観客の点数・合言葉・別の正解・答えられる回数を直す（作るときと同じ形。既存の選択肢・枠は `choiceId`・`slotId` を付けて送る）。開催中・終了済みでも直せる。差し替えた・外した画像は消す（保存できなかったときは、新しく移した画像を消す）。形式を変えると 400。クイズ・ドボン・多数決の選択肢の増減は、答えが無い下書きの間だけ（それ以外は 409）。終了した結果入力から枠を、終了した数値予想から正解の数か順位の範囲を、終了した投票・合言葉・抽選から順位の範囲を全部外すと 409。画面が持っている `updatedAt` を `baseUpdatedAt` で送ると、ほかで直されていたとき（保存済みと違うとき）は上書きせず 409 |
 | POST | `/api/admin/games/{gameId}/open` | 開催。下書きでない・別のゲームかラウンドが開催中・ラウンドに入っているゲーム・開始の条件（`gameStartProblem`: クイズ・ドボン・多数決は選択肢 2 個以上、合言葉は合言葉）を満たさないなら 409（開始・中断・終了・取り消しのどれも、ラウンドに入っているゲームは 409） |
 | POST | `/api/admin/games/{gameId}/stop` | 中断して下書きに戻す（結果入力以外の答えは残る）。開催中でなければ 409 |
-| POST | `/api/admin/games/{gameId}/confirm` | 終了（その時刻でポイントが入る）。開催中からだけ。下書き・終了済み・結果入力で枠が 1 つも無い・数値予想で正解の数か順位の範囲が無い・投票・合言葉・抽選で順位の範囲が無いときは 409。抽選は、終了するときに参加した人の順番を決めて保存する |
+| POST | `/api/admin/games/{gameId}/confirm` | 終了（その時刻でポイントが入る）。開催中からだけ。下書き・終了済み・結果入力で枠が 1 つも無い・数値予想で正解の数か順位の範囲が無い・投票・合言葉・抽選で順位の範囲が無いときは 409。抽選は、終了するときに参加した人の順番を決めて保存する。代表チャレンジは常に 409（`judge` で終了する） |
+| POST | `/api/admin/games/{gameId}/responder` | 代表チャレンジの回答者を承認する `{userId}`。開催中でない・もう決まっている・その人が今は希望していない・紐づけを解除した人なら 409、ほかの形式は 400 |
+| DELETE | `/api/admin/games/{gameId}/responder` | 代表チャレンジの承認を取り消し、募集に戻す。開催中でない・回答者が決まっていなければ 409 |
+| POST | `/api/admin/games/{gameId}/judge` | 代表チャレンジを判定する `{verdict}`（`correct` / `wrong`）。開催中なら判定して終了し、終了済みなら判定だけを直す（終了した時刻は変えない）。回答者が決まっていない・下書きなら 409 |
 | POST | `/api/admin/games/{gameId}/unconfirm` | 終了を取り消して下書きに戻す（ポイントも消える）。終了していなければ 409 |
 | DELETE | `/api/admin/games/{gameId}` | 削除（答え・画像も消え、終了済みなら入ったポイントも消える）。開催中は 409 |
 | GET | `/api/admin/rounds` | ラウンドの一覧（並びの順）。制限時間があれば `timeLimitMinutes`、開始中なら終了の時刻 `endsAt` も（1 問ずつ出すラウンドでは、今の問題が終わる時刻。#421）。読む前に、制限時間を過ぎた開始中のラウンドを終了する・次の問題に切り替える |
-| POST | `/api/admin/rounds` | ラウンドを作る `{name, gameIds, mode?, timeLimitMinutes?}`（後ろに足す。`mode` は `all`（既定）か `sequential`。`timeLimitMinutes` は 1〜180 の整数か `null`（無し）。範囲の外は 400）。無いゲームは 400、ほかのラウンドに入っている・下書きでないゲームは 409 |
+| POST | `/api/admin/rounds` | ラウンドを作る `{name, gameIds, mode?, timeLimitMinutes?}`（後ろに足す。`mode` は `all`（既定）か `sequential`。`timeLimitMinutes` は 1〜180 の整数か `null`（無し）。範囲の外は 400）。無いゲームは 400、ほかのラウンドに入っている・下書きでないゲームと、代表チャレンジは 409 |
 | PUT | `/api/admin/rounds/{roundId}` | 名前とゲーム（出し入れ・並べ替え）と出し方 `mode` と制限時間 `timeLimitMinutes` を直す（`mode`・`timeLimitMinutes` を省くと今のまま。`timeLimitMinutes: null` で無し）。ゲームと出し方を変えるのは下書きのときだけ（違えば 409。名前と制限時間は直せる）。開始中に制限時間を直すとき、開始から（1 問ずつ出すラウンドは今の問題を出してから）もう過ぎている時間なら 409 |
 | PUT | `/api/admin/rounds/order` | ラウンドの並び `{roundIds}`（全ラウンドを 1 回ずつ。違えば 400） |
 | DELETE | `/api/admin/rounds/{roundId}` | ラウンドを消す（中のゲームは残る）。開始中は 409 |
@@ -605,7 +614,7 @@ sequenceDiagram
 
 | 種類 | `data.json` の中身 | 取り込み |
 |---|---|---|
-| `games` | `[{format, name, description, image?, choices: [{text, points, image?}], slots: [{name, points}], ranks, correctNumber?, overIsOut?, voterPoints, majorityPoints, minorityPoints, keyword?, keywordAliases?, keywordMaxAttempts?, round?: {name, position, index, mode?, timeLimitMinutes?}}]`（作成順。`round` は入っていたラウンドの名前・ラウンドの並び・中の順と、1 問ずつ出すなら `mode: "sequential"`、制限時間を決めていれば `timeLimitMinutes`（#380。作成の決まりに合わなければ無しとして読む）。状態・答え・抽選の順番・枠に選んだ人は入れない） | 下書きとして追加か置き換え（`POST /api/admin/games`。ラウンドに入っていたゲームは、作った後に `POST /api/admin/rounds` でラウンドを作り直す。置き換えは、ラウンドまで作り直してから、押した時点の今のラウンド → ゲームを `DELETE /api/admin/rounds`・`DELETE /api/admin/games` で消す。終了したゲームのポイントも消える。開催中のゲーム・ラウンドがあれば取り込まない） |
+| `games` | `[{format, name, description, image?, choices: [{text, points, image?}], slots: [{name, points}], ranks, correctNumber?, overIsOut?, voterPoints, majorityPoints, minorityPoints, responderPoints, audiencePoints, keyword?, keywordAliases?, keywordMaxAttempts?, round?: {name, position, index, mode?, timeLimitMinutes?}}]`（作成順。`round` は入っていたラウンドの名前・ラウンドの並び・中の順と、1 問ずつ出すなら `mode: "sequential"`、制限時間を決めていれば `timeLimitMinutes`（#380。作成の決まりに合わなければ無しとして読む）。状態・答え・抽選の順番・枠に選んだ人は入れない） | 下書きとして追加か置き換え（`POST /api/admin/games`。ラウンドに入っていたゲームは、作った後に `POST /api/admin/rounds` でラウンドを作り直す。置き換えは、ラウンドまで作り直してから、押した時点の今のラウンド → ゲームを `DELETE /api/admin/rounds`・`DELETE /api/admin/games` で消す。終了したゲームのポイントも消える。開催中のゲーム・ラウンドがあれば取り込まない） |
 | `prizes` | `[{name, description?, adminNote?, quantity, positions, image?}]`（作成順。`image` は ZIP の中のパス） | 追加か置き換え（`POST`・`DELETE /api/admin/prizes`） |
 | `schedule` | `{date?, items: [{title, detail, startMinute, durationMinutes, column?, hidden?, color?}], roundItems?: [{startMinute, durationMinutes, detail, color?, round: {name, position}}]}`（`hidden` は見せない項目だけ `true`、`color` は色を選んだ項目だけ）（開始時刻の早い順）。`roundItems` はラウンドの列の項目で、ラウンドを名前と並び（`games` の `round.position` と同じ数え方）で表す（#418。この一覧を持つ前のファイルには無い。`items` が空でも、`roundItems` があれば読む）。`roundId` は書き出さず、ファイルにあっても読まない（ラウンドの ID は環境ごとに違い、ゲームの取り込みでも新しい ID で作り直すため。#381・#388） | 追加か置き換え（`POST`・`DELETE /api/admin/schedule`）。項目は今の列の右に、ファイルの列の並びのまま（列の小さい順に）作る。`roundItems` のつなぎ方・取り込まないものは `web/src/pages/admin/data/scheduleRounds.ts` の `planRoundItems()` で決め、最後に `roundId` を付けて作る（置き換えなら、今のラウンドの項目を先に消す。一覧の索引は結果整合で、消した項目と重なるとして 409 になることがあるので、間を空けて送り直す。#418）。日付は選んだときだけ設定に入れる |
 | `settings` | 設定（`scheduleDate` を除く）と `qrImage`（QR コードのカードの画像の ZIP の中のパス。登録していなければ `null`、この項目を持つ前のファイルには無い。#413） | 今の設定に重ねて `PUT /api/admin/settings`（イベントの日付は今のまま）。`qrImage` があれば `PUT /api/admin/settings/qr-image`（`null` なら外す。無ければ今のまま） |
