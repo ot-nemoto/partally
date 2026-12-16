@@ -284,7 +284,7 @@ export function DataImportDialog(props: {
     let doing = "";
     /** 置き換えで、今のものを消している途中か（止まったときに、残っている分があると知らせる） */
     let removingNow = false;
-    /** 置き換えで、今のラウンドの項目を消した後か（作り終える前に止まると、今のものも無くなっているので知らせる） */
+    /** 置き換えで、今のラウンドの項目を 1 件でも消したか（作り終える前に止まると、今のものも無くなっているので知らせる） */
     let roundItemsRemoved = false;
     let skipped = 0;
     /** 作り直したラウンド */
@@ -394,15 +394,17 @@ export function DataImportDialog(props: {
           skipped = planned.length - linked.length;
           await removeCurrent(
             ["ラウンドの項目", "Round items"],
-            removedRoundItems.map((item) => () => api("DELETE", `/admin/schedule/${item.itemId}`)),
+            removedRoundItems.map((item) => async () => {
+              await api("DELETE", `/admin/schedule/${item.itemId}`);
+              roundItemsRemoved = true;
+            }),
           );
-          roundItemsRemoved = removedRoundItems.length > 0;
           if (linked.length > 0) {
             await step(
               ["ラウンドの項目", "Round items", "Round item"],
               linked,
               (p) => p.item.round.name,
-              (p) => importRoundItem(p, roundItemsRemoved),
+              (p) => importRoundItem(p, removedRoundItems.length > 0),
             );
           }
           roundItemsRemoved = false;
@@ -424,13 +426,13 @@ export function DataImportDialog(props: {
     } catch (e) {
       const before =
         done.length > 0 ? t(`（${done.join("・")}は取り込み済み）`, ` (already imported: ${done.join(", ")})`) : "";
-      const left = removingNow
-        ? t("今のもののうち、まだ消していない分は残っています。", "Current items not yet deleted are still there. ")
-        : roundItemsRemoved
-          ? t(
-              "今のラウンドの項目は消した後なので、入っていない分はスケジュールの画面で置き直してください。",
-              "The current round items were already deleted, so add the missing ones on the Schedule page. ",
-            )
+      const left = roundItemsRemoved
+        ? t(
+            "今のラウンドの項目は消し始めていて、取り込むラウンドの項目はまだ入っていないものがあります。スケジュールの画面で確かめ、足りないものを置き直してください。",
+            "Some current round items were already deleted, and some imported ones haven’t been added yet. Check the Schedule page and add the missing ones. ",
+          )
+        : removingNow
+          ? t("今のもののうち、まだ消していない分は残っています。", "Current items not yet deleted are still there. ")
           : "";
       const reason = e instanceof ScheduleBlockedError ? e.message : errorMessage(e);
       setError(
@@ -543,6 +545,19 @@ export function DataImportDialog(props: {
                     )}
               </p>
             )}
+            {/* 今のラウンドの項目は、つながる先が消えても残り、同じ時間のものを取り込めなくする */}
+            {withGames &&
+              gameMode === "replace" &&
+              scheduleMode === "add" &&
+              fileRoundItemCount > 0 &&
+              scheduleRoundItems.length > 0 && (
+                <p className="error small">
+                  {t(
+                    "ゲームを置き換えると今のラウンドが消えますが、今のラウンドの項目は残り、同じ時間の項目は取り込まれません。ラウンドの項目も入れ替えるときは、ここでも「置き換える」を選んでください。",
+                    "Replacing games deletes the current rounds, but the current round items stay, and imported ones at the same time are skipped. To swap the round items too, choose to replace here as well.",
+                  )}
+                </p>
+              )}
             {/* 取り込みの途中で止まったときは、下に止まった理由として出るので、重ねて出さない */}
             {lockedSchedule && !error && (
               <p className="error small">

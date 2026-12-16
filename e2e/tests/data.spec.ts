@@ -482,6 +482,95 @@ test("P1 スケジュールだけの取り込みで、ラウンドの項目は�
   await adm.unrouteAll({ behavior: "wait" });
 });
 
+test("P2 今のラウンドの項目を消している途中で止まると、消し始めていることが出る。ゲームだけを置き換えようとすると、今のラウンドの項目が残ることを知らせる（#418）", async ({
+  browser,
+}) => {
+  const roundName = unique("E2E 途中のラウンド");
+  titles.push(roundName);
+  const { round } = await admin.post("/admin/rounds", { name: roundName, gameIds: [] });
+  const start = await freeSlots(2);
+  for (const slot of [0, 1]) {
+    await admin.post("/admin/schedule", {
+      title: roundName,
+      detail: `今 ${slot}`,
+      startMinute: start + slot * 10,
+      durationMinutes: 10,
+      roundId: round.roundId,
+    });
+  }
+  const roundItems: ScheduleFileRoundItem[] = [
+    { startMinute: start, durationMinutes: 10, detail: "新しい", round: { name: roundName, position: 0 } },
+  ];
+  const { page: adm } = await adminPage(browser);
+  // 環境のスケジュールを消さないよう、このテストで作った項目だけを見せ、2 件目の削除をサーバのエラーにする
+  await adm.route("**/api/admin/schedule", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const ours = (i: Item) => titles.includes(i.title);
+    await route.fulfill({
+      response,
+      json: { ...body, items: body.items.filter(ours), roundItems: body.roundItems.filter(ours) },
+    });
+  });
+  let deletes = 0;
+  await adm.route("**/api/admin/schedule/*", async (route) => {
+    if (route.request().method() === "DELETE" && ++deletes === 2) {
+      await route.fulfill({ status: 500, json: { error: "internal", message: "internal" } });
+    } else await route.continue();
+  });
+  await adm.goto("/admin/data");
+  await expect(adm.getByRole("button", { name: "ファイルを選ぶ" })).toBeEnabled();
+  const dialog = adm.locator("dialog[open]");
+
+  // ゲームだけを置き換えにすると知らせが出て、スケジュールも置き換えにすると消える
+  const withGame = buildDataArchive(
+    {
+      games: [
+        {
+          format: "quiz",
+          name: unique("E2E 途中のクイズ"),
+          description: "",
+          choices: [],
+          slots: [],
+          ranks: [],
+          voterPoints: 0,
+          majorityPoints: 0,
+          minorityPoints: 0,
+          round: { name: roundName, position: 0, index: 0 },
+        },
+      ],
+      schedule: { items: [], roundItems },
+    },
+    new Date().toISOString(),
+  );
+  // 今のゲームが無い環境では取り込み方を選べないので、1 つ作っておく
+  await admin.post("/admin/games", { format: "quiz", name: unique("E2E 途中の今のクイズ"), choices: [] });
+  await chooseFile(adm, { name: "with-game.zip", mimeType: "application/zip", buffer: Buffer.from(withGame) });
+  const note = dialog.getByText("今のラウンドの項目は残り、同じ時間の項目は取り込まれません");
+  await expect(dialog.getByText("ラウンドの項目は、一緒に取り込むゲームのラウンドにつなぎます。")).toBeVisible();
+  await expect(note).toHaveCount(0);
+  await dialog.getByLabel("消して、取り込んだゲームに置き換える").check();
+  await expect(note).toBeVisible();
+  await dialog.getByLabel("消して、取り込んだ項目に置き換える").check();
+  await expect(note).toHaveCount(0);
+  await dialog.getByRole("button", { name: "キャンセル" }).click();
+
+  // スケジュールだけを置き換える。今の項目の 1 件目を消し、2 件目で止まる
+  await chooseFile(adm, {
+    name: "schedule.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(buildScheduleFile({ items: [], roundItems }, new Date().toISOString())),
+  });
+  await dialog.getByLabel("消して、取り込んだ項目に置き換える").check();
+  await dialog.getByRole("button", { name: "取り込む" }).click();
+  await acceptConfirm(adm);
+  const error = dialog.getByText(/今のラウンドの項目の削除で止まりました/);
+  await expect(error).toContainText("今のラウンドの項目は消し始めていて");
+  await expect(error).toContainText("スケジュールの画面で確かめ");
+  await expect(error).not.toContainText("まだ消していない分は残っています");
+  expect((await roundItemsNamed(roundName)).map((i) => i.detail)).toEqual(["今 1"]);
+});
+
 test("P2 不正な ZIP は何も取り込まずに理由が出て、以前の形式（景品・ゲームの ZIP、スケジュールの JSON）は取り込める", async ({
   browser,
 }) => {

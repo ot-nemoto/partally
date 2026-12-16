@@ -28,7 +28,7 @@ const isRoundItem = (item: { roundId?: string }) => item.roundId !== undefined;
 
 /**
  * 管理画面の一覧。ふつうの列の項目（items）と、ラウンドの列の項目（roundItems。列は 0、参加者に見せない）に分ける。
- * 書き出し・取り込み・列の操作は items だけを使う（#388）
+ * 列の操作は items だけを使う（#388）
  */
 function adminScheduleLists(listed: ScheduleItemRecord[]) {
   return {
