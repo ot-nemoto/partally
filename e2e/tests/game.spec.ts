@@ -679,7 +679,15 @@ test.describe("ラウンド", () => {
     await admin.post(`/admin/rounds/${round.roundId}/open`);
     await admin.post(`/admin/rounds/${round.roundId}/next`, { currentGameId: lottery.gameId });
     await admin.post(`/admin/rounds/${round.roundId}/confirm`);
+    // 終了した直後はゲームの一覧が古いことがあるので、抽選がまだ開催中に見える状態で確かめる
+    await adm.route("**/api/admin/games", async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      for (const g of body.games) if (g.gameId === lottery.gameId) g.status = "open";
+      await route.fulfill({ response, json: body });
+    });
     await adm.reload();
+    await expect(header.locator(".status")).toHaveText("終了");
     await rCard.getByRole("button", { name: "終了を取り消す" }).click();
     await expect(confirm).toContainText("引き直しになります（発表した後は取り消さないでください）");
     await acceptConfirm(adm);
