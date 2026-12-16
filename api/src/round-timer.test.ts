@@ -19,6 +19,7 @@ describe("制限時間のあるラウンドの見張り（#443）", () => {
     started.length = 0;
     failStart = false;
     vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Math.ceil(Date.now() / 1000) * 1000);
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -87,6 +88,30 @@ describe("制限時間のあるラウンドの見張り（#443）", () => {
     expect(await Promise.all(games.map(async (g) => (await t.repo.getGame(g.gameId))?.confirmedAt))).toEqual(ends);
     expect(await t.repo.getRound(roundId)).toMatchObject({ status: "confirmed", confirmedAt: ends[2] });
     expect(await t.repo.getOpenState()).toBeUndefined();
+  });
+
+  it("待つ時刻は秒に切り上げて渡す（Step Functions がミリ秒を切り捨てて、早く起きないように）", async () => {
+    advance(250);
+    await open();
+    expect(await check(started[0]!)).toMatchObject({ waitUntil: iso(3 * MIN + 750) });
+  });
+
+  it("確かめる間に時間になっただけなら、1 分待たずにすぐ確かめ直して進める", async () => {
+    const { games, roundId } = await open();
+    advance(3 * MIN - 5);
+    const getRound = t.repo.getRound.bind(t.repo);
+    let reads = 0;
+    vi.spyOn(t.repo, "getRound").mockImplementation(async (id) => {
+      // 進めるかを確かめた後の読み取りの間に、制限時間になる
+      if (id === roundId && ++reads === 2) advance(10);
+      return getRound(id);
+    });
+    const result = await check(started[0]!);
+    expect(await statusesOf(games)).toEqual(["open", "draft", "draft"]);
+    expect(result.done === false && Date.parse(result.waitUntil) - Date.now()).toBeLessThanOrEqual(2_000);
+    advance(2_000);
+    await check(started[0]!);
+    expect(await statusesOf(games)).toEqual(["confirmed", "open", "draft"]);
   });
 
   it("まとめて出すラウンドは、時間になったら全問を終了して止まる", async () => {
