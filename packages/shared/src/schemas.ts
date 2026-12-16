@@ -710,8 +710,15 @@ export const nextQuestionRequestSchema = z.object({ currentGameId: idSchema.null
 export type NextQuestionRequest = z.infer<typeof nextQuestionRequestSchema>;
 
 /**
- * ラウンドの中断。1 問ずつ出すラウンドでは、currentGameId（画面が見ている問題。問題と問題の間なら null）が今の問題と違えば断る
+ * ラウンドを下書きに戻す。1 問ずつ出すラウンドでは、currentGameId（画面が見ている問題。問題と問題の間なら null）が今の問題と違えば断る
  * （古い画面から、終了した問題のポイントを知らないまま消さないように。#420）。本文や currentGameId を省くと確かめない
  */
 export const stopRoundRequestSchema = z.object({ currentGameId: idSchema.nullable().optional() }).optional();
 export type StopRoundRequest = NonNullable<z.infer<typeof stopRoundRequestSchema>>;
+
+/**
+ * ラウンドを途中で終える（「ここで終了」。#450）。1 問ずつ出すラウンドでは、currentGameId（画面が見ている問題。問題と問題の間なら null）が
+ * 今の問題と違えば断る（ほかの端末で出したばかりの問題を終えないため）。まとめて出すラウンドでは見ない
+ */
+export const finishRoundRequestSchema = z.object({ currentGameId: idSchema.nullable() });
+export type FinishRoundRequest = z.infer<typeof finishRoundRequestSchema>;

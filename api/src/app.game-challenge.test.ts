@@ -297,7 +297,7 @@ describe("API", () => {
       expect((await approve(admin, gameId, d.userId)).status).toBe(200);
     });
 
-    it("承認と判定をしないと終了できない。中断・終了の取り消しで、参加は残り回答者と判定は消える", async () => {
+    it("承認と判定をしないと終了できない。下書きに戻す・終了の取り消しで、参加は残り回答者と判定は消える", async () => {
       const { admin, gameId, a, c } = await recruiting();
       const post = (action: string) => admin("POST", `/api/admin/games/${gameId}/${action}`);
       expect((await judge(admin, gameId, "correct")).status).toBe(409);
@@ -453,7 +453,32 @@ describe("API", () => {
         expect(await Promise.all([a, b, c].map(gamePoints))).toEqual([0, 0, 0]);
       });
 
-      it("中断すると、終了した問題と判定しただけの問題の回答者・判定が消え、開始し直すと選び直しになる", async () => {
+      it("判定していない代表チャレンジを出しているときの「ここで終了」で、その問題はポイント無しで下書きに戻り、前の問題のポイントは残る（#450）", async () => {
+        const admin = await t.adminClient();
+        const [a, b] = [await participant("一郎"), await participant("二郎")];
+        const first = (await createChallenge(admin)).gameId;
+        const second = (await createChallenge(admin, { name: "第 2 問" })).gameId;
+        const { roundId } = (await createRound(admin, [first, second])).body.round;
+        const finish = (currentGameId: string) => rounds(admin, `${roundId}/finish`, { currentGameId });
+        await rounds(admin, `${roundId}/open`);
+        await join(a, first, "responder");
+        await join(b, first, "audience");
+        // 残せる結果がまだ無いので終えられない
+        expect((await finish(first)).status).toBe(409);
+        await approve(admin, first, a.userId);
+        await judge(admin, first, "wrong");
+        await rounds(admin, `${roundId}/next`, { currentGameId: first });
+        await join(a, second, "responder");
+        await approve(admin, second, a.userId);
+
+        expect((await finish(second)).body.round.status).toBe("confirmed");
+        expect(await gamePoints(b)).toBe(3);
+        const game = await t.repo.getGame(second);
+        expect([game?.status, game?.responderId]).toEqual(["draft", undefined]);
+        expect(await t.repo.getOpenState()).toBeUndefined();
+      });
+
+      it("下書きに戻すと、終了した問題と判定しただけの問題の回答者・判定が消え、開始し直すと選び直しになる", async () => {
         const admin = await t.adminClient();
         const [a, b] = [await participant("一郎"), await participant("二郎")];
         const first = (await createChallenge(admin)).gameId;

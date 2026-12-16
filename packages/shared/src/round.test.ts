@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { allowsChallengeInRound } from "./game-rules.js";
-import { formatTimeLimit, readTimeLimitSeconds, roundEndsAt, roundProgress } from "./round.js";
+import { formatTimeLimit, readTimeLimitSeconds, roundEndsAt, roundFinish, roundProgress } from "./round.js";
 
 const g = (gameId: string, status: "draft" | "open" | "confirmed") => ({ gameId, status });
 
@@ -24,6 +24,21 @@ describe("roundProgress", () => {
 
   it("全問を終了すると、出している問題も次も無い", () => {
     expect(roundProgress([g("a", "confirmed"), g("b", "confirmed")])).toEqual({ done: 2, total: 2 });
+  });
+});
+
+describe("roundFinish", () => {
+  it("終了した・今の答えで終了する・終了できず下書きに戻す・まだ出していない問題に分ける（#450）", () => {
+    const quiz = { format: "quiz" as const, slots: [], ranks: [] };
+    const games = [
+      { ...g("a", "confirmed"), ...quiz },
+      { ...g("b", "open"), ...quiz },
+      { ...g("c", "open"), format: "challenge" as const, slots: [], ranks: [] },
+      { ...g("d", "draft"), ...quiz },
+    ];
+    const { done, ends, drops, skipped } = roundFinish(games);
+    const ids = [done, ends, drops, skipped].map((list) => list.map((x) => x.gameId));
+    expect(ids).toEqual([["a"], ["b"], ["c"], ["d"]]);
   });
 });
 

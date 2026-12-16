@@ -61,7 +61,7 @@ export function createRoundExpiry({ repo, now, rand, settle }: RoundExpiryDeps) 
     const wait = lotteries.length > 0 && now().getTime() - Date.parse(endsAt) < LOTTERY_SETTLE_WINDOW_MS;
     if (wait) {
       await settle();
-      // 待つ間に幹事が中断して開始し直す・次の問題へ進む・制限時間を直すなどしていたら、古い時刻で終えない
+      // 待つ間に幹事が下書きに戻して開始し直す・次の問題へ進む・制限時間を直すなどしていたら、古い時刻で終えない
       const fresh = await repo.getRound(round.roundId);
       if (!fresh || roundEndsAt(fresh) !== endsAt) return undefined;
     }

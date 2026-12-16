@@ -19,7 +19,7 @@ import { Modal } from "../../../components/Modal";
 import { NumberField } from "../../../components/NumberField";
 import { tr, useLang, useT } from "../../../i18n";
 import { FORMAT_ICON } from "./formats";
-import { RoundChallenge, RoundControls, roundView, useRoundActions } from "./roundActions";
+import { RoundChallenge, RoundControls, RoundStopButtons, roundView, useRoundActions } from "./roundActions";
 
 /**
  * 制限時間の「秒」の欄に入れられる数。90 と入れたら 1 分 30 秒とみなす。範囲は分と合わせて確かめ、外れたら理由を出す。
@@ -75,7 +75,7 @@ export function RoundsSection(props: {
   const lang = useLang();
   const [editing, setEditing] = useState<RoundDto>();
   const actions = useRoundActions({ onSaved: props.onSaved, onChanged: props.onChanged });
-  const { busy, run, pause, undo } = actions;
+  const { busy, run, undo } = actions;
   const remove = async (r: RoundDto) => {
     if (
       !(await confirmDialog(
@@ -128,7 +128,7 @@ export function RoundsSection(props: {
       )}
       {visible.map((r, i) => {
         const view = roundView(r, games, lang);
-        const { games: inRound, sequential } = view;
+        const { games: inRound } = view;
         return (
           <article key={r.roundId} className={`card round-card game-${r.status}`}>
             <RoundControls round={r} view={view} actions={actions} hasOpen={props.hasOpen} onTimeUp={props.onChanged} />
@@ -149,8 +149,8 @@ export function RoundsSection(props: {
                         <span className="muted small">
                           {t(`（${gameFormatLabel(g.format, lang)}）`, ` (${gameFormatLabel(g.format, lang)})`)}
                         </span>
-                        {/* 1 問ずつ出すときは、どの問題を出している・終了したかを並びに出す */}
-                        {sequential && r.status === "open" && g.status !== "draft" && (
+                        {/* 1 問ずつ出すときと途中で終えたときは、どの問題を出している・終了したかを並びに出す */}
+                        {view.showGameStatus && g.status !== "draft" && (
                           <span className={`status status-${g.status} small`}>
                             {g.status === "open" ? t("出題中", "Live") : t("終了", "Ended")}
                           </span>
@@ -182,9 +182,7 @@ export function RoundsSection(props: {
             )}
             <div className="actions game-actions">
               {r.status === "open" ? (
-                <button type="button" className="game-actions-left" onClick={() => pause(r, view)} disabled={busy}>
-                  {t("中断", "Pause")}
-                </button>
+                <RoundStopButtons round={r} view={view} actions={actions} />
               ) : (
                 <button type="button" className="danger game-actions-left" onClick={() => remove(r)} disabled={busy}>
                   {t("削除", "Delete")}

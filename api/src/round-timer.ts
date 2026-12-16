@@ -5,7 +5,7 @@ import type { createRoundExpiry } from "./round-expiry.js";
 /**
  * 制限時間のあるラウンドの見張り（#443）。誰も画面を開いていなくても、時間で進める。
  * 「確認 → 返された時刻まで待つ → 確認」を、Step Functions（infra/lib/partally-stack.ts の RoundTimer）が繰り返す。
- * 毎回ラウンドの今の状態を読むので、手で次の問題へ進めても待ち直し、中断・終了していれば止まる
+ * 毎回ラウンドの今の状態を読むので、手で次の問題へ進めても待ち直し、終了したり下書きに戻したりしていれば止まる
  */
 export interface RoundTimerInput {
   roundId: string;

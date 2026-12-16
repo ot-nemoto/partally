@@ -445,7 +445,7 @@ test.describe("管理画面のタイムライン", () => {
     await expect.poll(async () => (await mustGetItem(name)).startMinute).toBe(8 * 60);
   });
 
-  test("P1 ラウンドの列を押してラウンドを選ぶと、ラウンドの項目ができ、ブロックにラウンドの状態が出て、ロック中でもブロックから開始・次の問題へ・中断・終了・終了の取り消しができる。参加者には出ない（#381・#388）", async ({
+  test("P1 ラウンドの列を押してラウンドを選ぶと、ラウンドの項目ができ、ブロックにラウンドの状態が出て、ロック中でもブロックから開始・次の問題へ・下書きに戻す・終了・終了の取り消しができる。参加者には出ない（#381・#388）", async ({
     browser,
   }) => {
     const quiz = async (name: string) =>
@@ -530,16 +530,16 @@ test.describe("管理画面のタイムライン", () => {
         ?.status;
     expect(await statusOf(q1.gameId)).toBe("open");
 
-    // 次の問題へ → 中断（ラウンドと全問が下書きに戻る。#417）→ 開始し直して最後まで → 終了
+    // 次の問題へ → 下書きに戻す（ラウンドと全問が下書きに戻る。#417）→ 開始し直して最後まで → 終了
     await ops.getByRole("button", { name: "次の問題へ" }).click();
     await expect(adm.locator("dialog.confirm-dialog[open]")).toContainText(
       `次の問題「${q2.name}」を参加者に出します。`,
     );
     await acceptConfirm(adm);
     await expect(ops.locator("header")).toContainText("2 問中 2 問目を出しています");
-    await ops.getByRole("button", { name: "中断" }).click();
+    await ops.getByRole("button", { name: "下書きに戻す" }).click();
     await expect(adm.locator("dialog.confirm-dialog[open]")).toContainText(
-      `「${roundName}」を中断して、全問を下書きに戻します。答えは残ります。終了した 1 問で入ったポイントは消えます。`,
+      `「${roundName}」の全問を下書きに戻します。答えは残ります。終了した 1 問で入ったポイントは消えます。`,
     );
     await acceptConfirm(adm);
     await expect(ops.locator("header .status")).toHaveText("下書き");

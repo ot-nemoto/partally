@@ -187,8 +187,8 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
     if (
       !(await confirmDialog(
         tr(
-          `「${g.name}」を中断して下書きに戻します。${g.format === "challenge" ? "参加は残りますが、回答者は選び直しになります。" : hasGameAnswers(g) ? "答えは残ります。" : ""}よろしいですか？`,
-          `Pause “${g.name}” and return it to draft?${g.format === "challenge" ? " Entries are kept, but you’ll choose the responder again." : hasGameAnswers(g) ? " Answers are kept." : ""}`,
+          `「${g.name}」を下書きに戻します。${g.format === "challenge" ? "参加は残りますが、回答者は選び直しになります。" : hasGameAnswers(g) ? "答えは残ります。" : ""}よろしいですか？`,
+          `Return “${g.name}” to draft?${g.format === "challenge" ? " Entries are kept, but you’ll choose the responder again." : hasGameAnswers(g) ? " Answers are kept." : ""}`,
         ),
       ))
     )
@@ -531,7 +531,7 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
               </ul>
             )}
             <div className="actions game-actions">
-              {/* 削除（開催中は中断）はほかのボタンから離して左端に置く（押し間違えないように） */}
+              {/* 削除（開催中は下書きに戻す）はほかのボタンから離して左端に置く（押し間違えないように） */}
               {/* 開始中のラウンドのゲーム（1 問ずつ出すときは下書き・終了のものもある）は消せない */}
               {g.status !== "open" && !(g.roundId && openRoundIds.has(g.roundId)) && (
                 <button type="button" className="danger game-actions-left" onClick={() => remove(g)} disabled={busy}>
@@ -540,7 +540,7 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
               )}
               {!g.roundId && g.status === "open" && (
                 <button type="button" className="game-actions-left" onClick={() => stopGame(g)} disabled={busy}>
-                  {t("中断", "Pause")}
+                  {t("下書きに戻す", "Back to draft")}
                 </button>
               )}
               {!g.roundId && g.status === "confirmed" && (
@@ -563,8 +563,8 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
             {g.status === "draft" && hasOpen && (
               <p className="muted small">
                 {t(
-                  "開催中のゲームを終了するか中断すると、開始できます。",
-                  "End or pause the live game to start this one.",
+                  "開催中のゲームを終了するか下書きに戻すと、開始できます。",
+                  "End the live game or return it to draft to start this one.",
                 )}
                 {liveRound
                   ? t("（開催中のラウンドは「ラウンド」にあります）", " (the live round is under “Rounds”)")
