@@ -98,7 +98,7 @@ export function ScheduleRoundDialog(props: {
                 {view.games.map((g) => (
                   <li key={g.gameId}>
                     {g.name}
-                    {view.showGameStatus && g.status !== "draft" && (
+                    {view.markOf(g) && (
                       <span className={`status status-${g.status} small`}>
                         {g.status === "open" ? t("出題中", "Live") : t("終了", "Ended")}
                       </span>

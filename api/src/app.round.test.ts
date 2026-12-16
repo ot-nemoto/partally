@@ -360,6 +360,14 @@ describe("API", () => {
         expect((await step(admin, id, "unconfirm")).body.round.status).toBe("draft");
         expect(await statuses(admin)).toMatchObject({ F1: "draft", F2: "draft", F3: "draft" });
         expect((await a.request("GET", "/api/me")).body.user.gamePoints).toBe(0);
+
+        // 問題と問題の間（今の問題が無い）からも、null を送って終えられる
+        await step(admin, id, "open");
+        await next(admin, id, q1.gameId);
+        await toBetween(id, q2.gameId);
+        expect((await finish(null)).body.round.status).toBe("confirmed");
+        expect(await statuses(admin)).toMatchObject({ F1: "confirmed", F2: "draft", F3: "draft" });
+        expect(await t.repo.getOpenState()).toBeUndefined();
       });
 
       it("抽選を出しているときの「ここで終了」でも、順番が決まってポイントが入る（#450）", async () => {
@@ -918,7 +926,7 @@ describe("API", () => {
           spy.mockRestore();
         });
 
-        it("時間を過ぎた答えは断って次の問題に切り替える。時間を過ぎてから「次の問題へ」「下書きに戻す」を押しても、自動の 1 問分だけ進んで知らせる", async () => {
+        it("時間を過ぎた答えは断って次の問題に切り替える。時間を過ぎてから「次の問題へ」「ここで終了」「下書きに戻す」を押しても、自動の 1 問分だけ進んで知らせる", async () => {
           await withClock(async (advance) => {
             const admin = await t.adminClient();
             const a = await participant("遅い 人");
@@ -927,6 +935,7 @@ describe("API", () => {
               await quiz(admin, "Y2"),
               await quiz(admin, "Y3"),
               await quiz(admin, "Y4"),
+              await quiz(admin, "Y5"),
             ];
             const { id } = await sequentialRound(admin, games);
             advance(MIN);
@@ -944,13 +953,19 @@ describe("API", () => {
             expect(await statuses(admin)).toMatchObject({ Y2: "confirmed", Y3: "open", Y4: "draft" });
 
             advance(MIN);
-            const stop = await admin("POST", `/api/admin/rounds/${id}/stop`, { currentGameId: games[2].gameId });
+            const finish = await admin("POST", `/api/admin/rounds/${id}/finish`, { currentGameId: games[2].gameId });
+            expect(finish.status).toBe(409);
+            expect(finish.body.message).toContain("次の問題に切り替わりました");
+            expect(await statuses(admin)).toMatchObject({ Y3: "confirmed", Y4: "open", Y5: "draft" });
+
+            advance(MIN);
+            const stop = await admin("POST", `/api/admin/rounds/${id}/stop`, { currentGameId: games[3].gameId });
             expect(stop.status).toBe(409);
             expect(stop.body.message).toContain("次の問題に切り替わりました");
-            expect(await statuses(admin)).toMatchObject({ Y3: "confirmed", Y4: "open" });
+            expect(await statuses(admin)).toMatchObject({ Y4: "confirmed", Y5: "open" });
             // 時間の前の下書きに戻す・開始し直しは今までどおりで、開始し直すと 1 問目から数え直す
             expect(
-              (await admin("POST", `/api/admin/rounds/${id}/stop`, { currentGameId: games[3].gameId })).status,
+              (await admin("POST", `/api/admin/rounds/${id}/stop`, { currentGameId: games[4].gameId })).status,
             ).toBe(200);
             advance(5 * MIN);
             expect((await admin("POST", `/api/admin/rounds/${id}/open`)).body.round.endsAt).toBe(iso(MIN));

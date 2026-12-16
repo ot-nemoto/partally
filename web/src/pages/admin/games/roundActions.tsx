@@ -54,8 +54,8 @@ export interface RoundView {
   finish: ReturnType<typeof roundFinish<GameDto>>;
   /** 「ここで終了」を出す（「終了」を押せないときで、ポイントが入る問題があるとき） */
   showFinish: boolean;
-  /** 中のゲームの並びに、出題中・終了を出す（1 問ずつ出している間と、途中で終えたラウンド） */
-  showGameStatus: boolean;
+  /** 中のゲームの並びに付ける印（出題中・終了）。1 問ずつ出している間と、途中で終えたラウンドで出す */
+  markOf: (game: GameDto) => "open" | "confirmed" | undefined;
   /** 見出しの横に出す、問題の数か進み具合 */
   progressText: string;
 }
@@ -120,7 +120,12 @@ export function roundView(r: RoundDto, allGames: GameDto[], lang: Lang): RoundVi
     finish,
     showFinish:
       r.status === "open" && !(showEnd && problems.length === 0) && finish.done.length + finish.ends.length > 0,
-    showGameStatus: (sequential && r.status === "open") || unplayed > 0,
+    markOf: (g) => {
+      if (g.status === "draft") return undefined;
+      if (sequential && r.status === "open") return g.status;
+      // 終了した直後は、ゲームの一覧が古く「開催中」のままのことがあるので、終了した問題にだけ付ける
+      return unplayed > 0 && g.status === "confirmed" ? g.status : undefined;
+    },
     progressText: unplayed
       ? ja
         ? `${games.length} 問中 ${games.length - unplayed} 問で終了`

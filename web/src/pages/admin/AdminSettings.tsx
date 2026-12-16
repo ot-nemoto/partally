@@ -463,7 +463,7 @@ function EventEndCard({
           <p className="muted small">
             {t(
               "押した時刻より後の写真の公開・お気に入り・ゲームの終了は、ポイントに数えません（ランキング・推移・景品の順位も止まります）。写真のアップロードやお気に入り、ゲームの回答の受付は続きます。参加者の画面には「イベントは終了しました」と出ます。開催中のゲーム（ラウンドを含む）があるときは、先に終了するか下書きに戻してください。",
-              "Photos published, favorites chosen and games ended after you press this don’t count toward points (the ranking, trend and prize positions stop too). Uploads, favorites and game answers are still accepted. Participants see “The event has ended”. If a game (or round) is running, end or stop it first.",
+              "Photos published, favorites chosen and games ended after you press this don’t count toward points (the ranking, trend and prize positions stop too). Uploads, favorites and game answers are still accepted. Participants see “The event has ended”. If a game (or round) is running, end it or return it to draft first.",
             )}
           </p>
           <button type="button" className="danger" onClick={() => change("end")} disabled={busy}>

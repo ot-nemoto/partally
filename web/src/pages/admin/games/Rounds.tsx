@@ -150,7 +150,7 @@ export function RoundsSection(props: {
                           {t(`（${gameFormatLabel(g.format, lang)}）`, ` (${gameFormatLabel(g.format, lang)})`)}
                         </span>
                         {/* 1 問ずつ出すときと途中で終えたときは、どの問題を出している・終了したかを並びに出す */}
-                        {view.showGameStatus && g.status !== "draft" && (
+                        {view.markOf(g) && (
                           <span className={`status status-${g.status} small`}>
                             {g.status === "open" ? t("出題中", "Live") : t("終了", "Ended")}
                           </span>

@@ -669,9 +669,23 @@ test.describe("ラウンド", () => {
     await expect(confirm).toContainText("終わった 1 問: ポイントはそのまま残ります");
     await expect(confirm).toContainText(`出している「${q2.name}」: 今の答えで終了し、ポイントが入ります`);
     await expect(confirm).toContainText("まだ出していない 1 問: 出さずに終わります");
+    // ゲームの一覧の読み直しが遅れている間も、終了したラウンドに「出題中」は出ない
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await adm.route("**/api/admin/games", async (route) => {
+      await held;
+      await route.continue();
+    });
     await acceptConfirm(adm);
     await expect(header.locator(".status")).toHaveText("終了");
     await expect(header).toContainText("3 問中 2 問で終了");
+    await expect(rCard.locator("li").nth(0)).toContainText("終了");
+    await expect(rCard).not.toContainText("出題中");
+    release();
+    await expect(rCard.locator("li").nth(1)).toContainText("終了");
+    await adm.unroute("**/api/admin/games");
     await expect(rCard.getByRole("button", { name: "ここで終了" })).toHaveCount(0);
     expect([
       (await getGame(q1.gameId)).status,
