@@ -758,6 +758,36 @@ describe("API", () => {
           });
         });
 
+        it.each([
+          ["sequential", "印を読む前"],
+          ["sequential", "印を読んだ後"],
+          ["all", "印を読む前"],
+          ["all", "印を読んだ後"],
+        ] as const)(
+          "答えを受け付ける途中（%s・%s）でラウンドが終わっていたら、答えは断って保存しない",
+          async (mode, when) => {
+            await withClock(async (advance) => {
+              const admin = await t.adminClient();
+              const a = await participant("終わり 人");
+              const q = await quiz(admin, "E1");
+              const body = { name: "終わる", mode, gameIds: [q.gameId], timeLimitMinutes: 1 };
+              const { roundId } = (await admin("POST", "/api/admin/rounds", body)).body.round;
+              await admin("POST", `/api/admin/rounds/${roundId}/open`);
+              const [staleGame, staleState] = [await t.repo.getGame(q.gameId), await t.repo.getOpenState()];
+              advance(MIN);
+              await a.request("GET", "/api/game/current");
+              expect((await t.repo.getRound(roundId))?.status).toBe("confirmed");
+              vi.spyOn(t.repo, "getGame").mockResolvedValueOnce(staleGame);
+              if (when === "印を読んだ後") vi.spyOn(t.repo, "getOpenState").mockResolvedValueOnce(staleState);
+              const late = await a.request("PUT", `/api/game/${q.gameId}/answer`, { choiceId: q.choices[0].choiceId });
+              vi.restoreAllMocks();
+              expect(late.status).toBe(409);
+              expect(late.body.error).toBe("game_closed");
+              expect(await t.repo.getGameAnswer(a.userId, q.gameId)).toBeUndefined();
+            });
+          },
+        );
+
         it("問題を出した時刻を持たない、前の版で開始したラウンドの問題にも答えられる", async () => {
           const admin = await t.adminClient();
           const a = await participant("前の版 人");
