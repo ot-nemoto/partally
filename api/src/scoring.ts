@@ -194,6 +194,20 @@ export const GAME_SCORING: Record<GameFormat, GameScoring> = {
         return range ? [{ userId, slotName: `${formatRankRange(range, "等")}に当選`, points: range.points }] : [];
       }),
   },
+  // 正解なら回答者に、不正解なら観客の全員に点数。選ばれなかった回答者の希望者も観客に数える（取り消した人は数えない。#427）
+  challenge: {
+    readsAllAnswers: "never",
+    countsOf: () => (answer) => answer.role === "responder" || answer.role === "audience",
+    awards: (game, answers) => {
+      if (game.responderId === undefined || game.verdict === undefined) return [];
+      if (game.verdict === "correct") {
+        return [{ userId: game.responderId, slotName: "回答者（正解）", points: game.responderPoints }];
+      }
+      return answers
+        .filter((a) => a.userId !== game.responderId)
+        .map((a) => ({ userId: a.userId, slotName: "観客（回答者が不正解）", points: game.audiencePoints }));
+    },
+  },
 };
 
 /**

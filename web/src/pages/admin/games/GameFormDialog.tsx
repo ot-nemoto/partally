@@ -143,6 +143,9 @@ export function GameFormDialog(props: {
   // 多数決は、多数派 10 点・少数派 0 点で始める
   const [majorityPoints, setMajorityPoints] = useState(game?.majorityPoints ?? 10);
   const [minorityPoints, setMinorityPoints] = useState(game?.minorityPoints ?? 0);
+  // 代表チャレンジは、回答者 10 点・観客 3 点で始める（観客は人数が多いので少なめ）
+  const [responderPoints, setResponderPoints] = useState(game?.responderPoints ?? 10);
+  const [audiencePoints, setAudiencePoints] = useState(game?.audiencePoints ?? 3);
   const [keyword, setKeyword] = useState(game?.keyword ?? "");
   // 別の正解は 1 行に 1 つ
   const [keywordAliases, setKeywordAliases] = useState((game?.keywordAliases ?? []).join("\n"));
@@ -169,6 +172,7 @@ export function GameFormDialog(props: {
   /** 多数決は選択肢に点数を持たせず、多数派・少数派の点数を決める */
   const majorityGame = format === "majority";
   const numberGame = format === "number";
+  const challengeGame = format === "challenge";
   const voteGame = format === "vote";
   const keywordGame = format === "keyword";
   /** 順位の範囲で点数を決める形式（数値予想・投票・合言葉・抽選） */
@@ -238,6 +242,8 @@ export function GameFormDialog(props: {
       voterPoints: voteGame ? voterPoints : undefined,
       majorityPoints: majorityGame ? majorityPoints : undefined,
       minorityPoints: majorityGame ? minorityPoints : undefined,
+      responderPoints: challengeGame ? responderPoints : undefined,
+      audiencePoints: challengeGame ? audiencePoints : undefined,
       // 空なら、まだ決めていない（合言葉が無いと開始できない）。開始した後は外せないので、空白だけでもそのまま送り、
       // 「外せません」ではなく「文字を入れてください」で断られるようにする
       keyword: keywordGame && (keywordRequired || keyword.trim() !== "") ? keyword : undefined,
@@ -270,7 +276,9 @@ export function GameFormDialog(props: {
     ? (voteGame && Number.isNaN(voterPoints)) || (keywordGame && keywordMaxAttempts === 0)
     : majorityGame
       ? Number.isNaN(majorityPoints) || Number.isNaN(minorityPoints)
-      : rows.some((r) => Number.isNaN(r.points));
+      : challengeGame
+        ? Number.isNaN(responderPoints) || Number.isNaN(audiencePoints)
+        : rows.some((r) => Number.isNaN(r.points));
   const rankError = ranked ? rankProblem(ranks, unit) : undefined;
   const title = game ? t("ゲームの編集", "Edit game") : t("ゲームを作る", "New game");
   const label = quiz ? t("選択肢", "Choice") : t("枠", "Slot");
@@ -324,7 +332,12 @@ export function GameFormDialog(props: {
             placeholder={text.description}
           />
           <span className="muted small">
-            {t("参加者のゲームの画面に出ます。", "Shown on the participants’ game screen.")}
+            {challengeGame
+              ? t(
+                  "回答者が決まると、参加者のゲームの画面に出ます。",
+                  "Shown on the participants’ game screen once the responder is chosen.",
+                )
+              : t("参加者のゲームの画面に出ます。", "Shown on the participants’ game screen.")}
           </span>
         </label>
         <ImageField
@@ -494,7 +507,29 @@ export function GameFormDialog(props: {
             />
           </>
         )}
-        {!ranked && (
+        {challengeGame && (
+          <>
+            <NumberField
+              label={t(
+                "正解のとき、回答者に入る点数（0 なら入らない）",
+                "Points for the responder if correct (0 for none)",
+              )}
+              value={responderPoints}
+              max={POINTS_MAX}
+              onChange={setResponderPoints}
+            />
+            <NumberField
+              label={t(
+                "不正解のとき、観客の全員に入る点数（0 なら入らない）",
+                "Points for everyone in the audience if wrong (0 for none)",
+              )}
+              value={audiencePoints}
+              max={POINTS_MAX}
+              onChange={setAudiencePoints}
+            />
+          </>
+        )}
+        {!ranked && !challengeGame && (
           <fieldset className="game-form-slots">
             <legend>{majorityGame ? t(`${label}`, `${label}s`) : t(`${label}と点数`, `${label}s and points`)}</legend>
             {dobonGame && (
@@ -657,7 +692,9 @@ export function GameFormDialog(props: {
                 ? t("投票した人の点数が空欄です。", "The points for voters are empty.")
                 : majorityGame
                   ? t("多数派・少数派の点数が空欄です。", "The majority or minority points are empty.")
-                  : t(`点数が空欄の${label}があります。`, `A ${label.toLowerCase()} has no points.`)}
+                  : challengeGame
+                    ? t("回答者・観客の点数が空欄です。", "The responder or audience points are empty.")
+                    : t(`点数が空欄の${label}があります。`, `A ${label.toLowerCase()} has no points.`)}
           </p>
         )}
         {rankError && <p className="error">{rankError}</p>}

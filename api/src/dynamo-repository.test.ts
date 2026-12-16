@@ -908,6 +908,8 @@ describe("DynamoRepository", () => {
       voterPoints: 0,
       majorityPoints: 0,
       minorityPoints: 0,
+      responderPoints: 0,
+      audiencePoints: 0,
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-01T00:01:00.000Z",
     };
@@ -921,6 +923,8 @@ describe("DynamoRepository", () => {
       voterPoints: 0,
       majorityPoints: 0,
       minorityPoints: 0,
+      responderPoints: 0,
+      audiencePoints: 0,
     };
 
     it("版を渡すと、保存済みの updatedAt が同じときだけ更新する。違えば InvalidStateError、無ければ NotFoundError", async () => {
@@ -1047,7 +1051,7 @@ describe("DynamoRepository", () => {
       // 開催中を通らない変更は、ゲームのアイテムだけ
       await repo.changeGameStatus("G1", "confirmed", "draft", "t2");
       expect(ddb.commandCalls(UpdateCommand)[0]!.args[0].input).toMatchObject({
-        UpdateExpression: "SET #status = :to, updatedAt = :at REMOVE confirmedAt, drawOrder",
+        UpdateExpression: "SET #status = :to, updatedAt = :at REMOVE confirmedAt, drawOrder, verdict, responderId",
         ExpressionAttributeValues: { ":to": "draft", ":from": "confirmed" },
       });
       expect(ddb.commandCalls(TransactWriteCommand)).toHaveLength(1);
@@ -1058,6 +1062,48 @@ describe("DynamoRepository", () => {
         UpdateExpression: "SET #status = :to, updatedAt = :at, confirmedAt = :at, drawOrder = :drawOrder",
         ExpressionAttributeValues: { ":drawOrder": ["u2", "u1"] },
       });
+    });
+
+    it("代表チャレンジは、回答者が読んだときのままなら判定を付けて確定する。承認・取り消し・判定の修正も条件付き（#427）", async () => {
+      ddb.on(TransactWriteCommand).resolves({});
+      const item = { ...gameItem("open"), format: "challenge", responderId: "u1", verdict: "wrong" };
+      ddb.on(UpdateCommand).resolves({ Attributes: item });
+      ddb.on(GetCommand).resolves({ Item: item });
+      await repo.changeGameStatus("G1", "open", "confirmed", "t1", undefined, { verdict: "wrong", responderId: "u1" });
+      const [, change] = ddb.commandCalls(TransactWriteCommand)[0]!.args[0].input.TransactItems!;
+      expect(change!.Update).toMatchObject({
+        UpdateExpression: "SET #status = :to, updatedAt = :at, confirmedAt = :at, verdict = :verdict",
+        ConditionExpression: "#status = :from AND responderId = :responderId",
+        ExpressionAttributeValues: { ":verdict": "wrong", ":responderId": "u1" },
+      });
+
+      const updated = await repo.setResponder("G1", undefined, "u1", "t2");
+      expect(updated).toMatchObject({ format: "challenge", responderId: "u1", verdict: "wrong" });
+      await repo.setResponder("G1", "u1", undefined, "t3");
+      await repo.setVerdict("G1", "correct", "t4");
+      const inputs = ddb.commandCalls(UpdateCommand).map((c) => c.args[0].input);
+      expect(inputs).toMatchObject([
+        {
+          UpdateExpression: "SET updatedAt = :at, responderId = :responder",
+          ConditionExpression: "#status = :open AND attribute_not_exists(responderId)",
+          ExpressionAttributeValues: { ":at": "t2", ":open": "open", ":responder": "u1" },
+        },
+        {
+          UpdateExpression: "SET updatedAt = :at REMOVE responderId",
+          ConditionExpression: "#status = :open AND responderId = :from",
+          ExpressionAttributeValues: { ":at": "t3", ":open": "open", ":from": "u1" },
+        },
+        {
+          UpdateExpression: "SET updatedAt = :at, verdict = :verdict",
+          ConditionExpression: "#status = :confirmed AND attribute_exists(verdict)",
+          ExpressionAttributeValues: { ":at": "t4", ":verdict": "correct", ":confirmed": "confirmed" },
+        },
+      ]);
+
+      ddb.on(UpdateCommand).rejects(new ConditionalCheckFailedException({ message: "failed", $metadata: {} }));
+      await expect(repo.setResponder("G1", undefined, "u2", "t5")).rejects.toBeInstanceOf(InvalidStateError);
+      ddb.on(GetCommand).resolves({});
+      await expect(repo.setVerdict("G1", "wrong", "t6")).rejects.toBeInstanceOf(NotFoundError);
     });
 
     it("開催中の印は、ラウンドならラウンドと全問、1 問なら gameId だけ（前の版の印）でも読める", async () => {

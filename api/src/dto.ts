@@ -138,6 +138,10 @@ export function toGameDto(
     voterPoints: game.voterPoints,
     majorityPoints: game.majorityPoints,
     minorityPoints: game.minorityPoints,
+    responderPoints: game.responderPoints,
+    audiencePoints: game.audiencePoints,
+    responderId: game.responderId,
+    verdict: game.verdict,
     keyword: game.keyword,
     keywordAliases: game.keywordAliases ?? [],
     keywordMaxAttempts: game.keywordMaxAttempts,
@@ -155,16 +159,24 @@ export function toGameDto(
 export function toCurrentGameDto(
   game: GameRecord,
   answer:
-    | Pick<GameAnswerRecord, "choiceId" | "choiceIds" | "value" | "targetUserId" | "text" | "entry" | "missCount">
+    | Pick<
+        GameAnswerRecord,
+        "choiceId" | "choiceIds" | "value" | "targetUserId" | "text" | "entry" | "role" | "missCount"
+      >
     | undefined,
   imageUrlOf: ImageUrlOf,
+  /** 代表チャレンジの回答者（承認した後だけ） */
+  responder?: CurrentGameDto["responder"],
 ): CurrentGameDto {
+  // 代表チャレンジは、回答者が決まるまで問題文と画像を返さない（答えを知っている人だけが立候補しないように。#427）
+  const hidden = game.format === "challenge" && responder === undefined;
+  const role = answer?.role === "none" ? undefined : answer?.role;
   return {
     gameId: game.gameId,
     format: game.format,
     name: game.name,
-    description: game.description,
-    imageUrl: imageUrlOf(game.imageId),
+    description: hidden ? "" : game.description,
+    imageUrl: hidden ? undefined : imageUrlOf(game.imageId),
     choices: game.choices.map(({ choiceId, text, imageId }) => ({ choiceId, text, imageUrl: imageUrlOf(imageId) })),
     myChoiceId: answer?.choiceId,
     myChoiceIds: answer?.choiceIds,
@@ -176,6 +188,10 @@ export function toCurrentGameDto(
     myKeywordAttemptsLeft:
       game.format === "keyword" ? keywordAttemptsLeft(game.keywordMaxAttempts, answer?.missCount) : undefined,
     myEntry: game.format === "lottery" ? answer?.entry === true : undefined,
+    // 回答者が決まったら、選ばれなかった希望者は観客になる
+    ...(game.format === "challenge"
+      ? { myRole: responder ? (responder.me ? "responder" : role && "audience") : role, responder }
+      : {}),
   };
 }
 

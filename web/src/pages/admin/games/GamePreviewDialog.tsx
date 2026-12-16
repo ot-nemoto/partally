@@ -19,8 +19,9 @@ function toPreviewGame(game: GameDto): CurrentGameDto {
     gameId: game.gameId,
     format: game.format,
     name: game.name,
-    description: game.description,
-    imageUrl: game.imageUrl,
+    // 代表チャレンジの問題は、回答者が決まるまで見せない
+    description: game.format === "challenge" ? "" : game.description,
+    imageUrl: game.format === "challenge" ? undefined : game.imageUrl,
     choices: game.choices.map(({ choiceId, text, imageUrl }) => ({ choiceId, text, imageUrl })),
     myKeywordCorrect: game.format === "keyword" ? false : undefined,
     myKeywordAttemptsLeft: game.format === "keyword" ? keywordAttemptsLeft(game.keywordMaxAttempts, 0) : undefined,
@@ -73,7 +74,9 @@ export function GamePreviewDialog(props: { game: GameDto; members: UserDto[]; on
               ? { ...current, myTargetUserId: body.targetUserId }
               : "entry" in body
                 ? { ...current, myEntry: true }
-                : keywordAnswered(current, correct === true);
+                : "role" in body
+                  ? { ...current, myRole: body.role === "none" ? undefined : body.role }
+                  : keywordAnswered(current, correct === true);
     setCurrent(next);
     return { game: next, correct };
   }
@@ -108,6 +111,24 @@ export function GamePreviewDialog(props: { game: GameDto; members: UserDto[]; on
           </div>
         </div>
         <div className="buttons">
+          {game.format === "challenge" && !current.responder && (
+            <button
+              type="button"
+              onClick={() =>
+                setCurrent((prev) => ({
+                  ...prev,
+                  description: game.description,
+                  imageUrl: game.imageUrl,
+                  responder: {
+                    displayName: candidates[0]?.displayName ?? t("山田", "Alex"),
+                    me: prev.myRole === "responder",
+                  },
+                }))
+              }
+            >
+              {t("回答者が決まった後を見る", "See after the responder is chosen")}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {

@@ -26,7 +26,10 @@ export function GameAnswersDialog(props: { game: GameDto; onClose: () => void })
   const confirmedAt = data?.game.status === "confirmed" ? data.game.confirmedAt : undefined;
   const isLate = (a: { answeredAt: string }) => confirmedAt !== undefined && a.answeredAt > confirmedAt;
   // 合言葉の不正解だけの人（言葉の無い答え。不正解の回数を数えるためのもの）は、答えとして並べない
-  const answers = data?.answers.filter((a) => data.game.format !== "keyword" || a.text !== undefined);
+  // 代表チャレンジの参加を取り消した人も並べない
+  const answers = data?.answers.filter(
+    (a) => (data.game.format !== "keyword" || a.text !== undefined) && a.role !== "none",
+  );
   const counted = answers?.filter((a) => !isLate(a));
   const late = answers?.filter(isLate) ?? [];
   const [error, setError] = useState<string>();
@@ -60,6 +63,7 @@ export function GameAnswersDialog(props: { game: GameDto; onClose: () => void })
         {data?.game.format === "vote" && counted && <VoteAnswers game={data.game} answers={counted} />}
         {data?.game.format === "keyword" && counted && <KeywordAnswers game={data.game} answers={counted} />}
         {data?.game.format === "lottery" && counted && <LotteryAnswers game={data.game} answers={counted} />}
+        {data?.game.format === "challenge" && counted && <ChallengeAnswers game={data.game} answers={counted} />}
         {data?.game.format === "dobon" && counted && <DobonAnswers game={data.game} answers={counted} />}
         {data?.game.choices.map((ch, i, all) => {
           const names = (counted ?? []).filter((a) => a.choiceId === ch.choiceId || a.choiceIds?.includes(ch.choiceId));
@@ -303,6 +307,32 @@ function LotteryAnswers(props: { game: GameDto; answers: GameAnswersResponse["an
           )}
         </p>
       )}
+    </>
+  );
+}
+
+/** 代表チャレンジで、回答者（決まるまでは希望者を押した順に）と観客 */
+function ChallengeAnswers(props: { game: GameDto; answers: GameAnswersResponse["answers"] }) {
+  const t = useT();
+  const { responderId } = props.game;
+  const isResponder = (a: { userId: string; role?: string }) =>
+    responderId === undefined ? a.role === "responder" : a.userId === responderId;
+  const names = (list: GameAnswersResponse["answers"]) =>
+    list.map((a) => a.displayName ?? t("（不明なユーザ）", "(unknown user)")).join(t("、", ", ")) || t("なし", "None");
+  return (
+    <>
+      <section className="quiz-result">
+        <h3>
+          {responderId === undefined
+            ? t("回答者の希望者（押した順）", "Volunteers to respond (in order)")
+            : t("回答者", "Responder")}
+        </h3>
+        <p className="small">{names(props.answers.filter(isResponder))}</p>
+      </section>
+      <section className="quiz-result">
+        <h3>{t("観客", "Audience")}</h3>
+        <p className="small">{names(props.answers.filter((a) => !isResponder(a)))}</p>
+      </section>
     </>
   );
 }

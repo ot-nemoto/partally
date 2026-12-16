@@ -254,7 +254,7 @@ function RoundDialog(props: {
   const inOthers = new Set(props.rounds.filter((r) => r.roundId !== props.round?.roundId).flatMap((r) => r.gameIds));
   // 入れられるのは、下書きで、ほかのラウンドに入っていないゲーム（作った順）
   const addable = props.games.filter(
-    (g) => g.status === "draft" && !inOthers.has(g.gameId) && !gameIds.includes(g.gameId),
+    (g) => g.status === "draft" && g.format !== "challenge" && !inOthers.has(g.gameId) && !gameIds.includes(g.gameId),
   );
 
   const move = (index: number, delta: number) =>
@@ -394,7 +394,7 @@ function RoundDialog(props: {
             <h3 className="small">
               {t(
                 "追加できるゲーム（下書きで、ほかのラウンドに入っていないもの）",
-                "Games you can add (drafts not in another round)",
+                "Games you can add (drafts not in another round; Challenge games can’t be added)",
               )}
             </h3>
             {addable.length === 0 ? (

@@ -27,6 +27,7 @@ export const GAME_FORMAT_RULES: Record<GameFormat, GameFormatRule> = {
   lottery: { answerField: "entry", rankUnit: "等" },
   dobon: { answerField: "choiceIds" },
   majority: { answerField: "choiceId" },
+  challenge: { answerField: "role" },
 };
 
 /** 順位（位・番目・等）の範囲と点数（from〜to に points）。数値予想・投票・合言葉・抽選で使う */
@@ -289,7 +290,8 @@ export function gameStartProblem(
 
 /**
  * ゲームを確定できない理由（入るポイントが決まらない）。確定できるなら undefined。
- * 枠の無い結果入力、正解の数か点数の範囲が無い数値予想、点数の範囲が無い投票・合言葉・抽選は確定できない
+ * 枠の無い結果入力、正解の数か点数の範囲が無い数値予想、点数の範囲が無い投票・合言葉・抽選、
+ * 回答者か判定の無い代表チャレンジは確定できない
  */
 export function gameConfirmProblem(
   game: {
@@ -297,6 +299,8 @@ export function gameConfirmProblem(
     slots: unknown[];
     ranks: unknown[];
     correctNumber?: number;
+    responderId?: string;
+    verdict?: unknown;
   },
   lang: "ja" | "en" = "ja",
 ): string | undefined {
@@ -309,6 +313,11 @@ export function gameConfirmProblem(
   }
   if (hasGameRanks(game) && game.ranks.length === 0) {
     return en ? "Add a points range before ending" : "点数の範囲を追加してから終了してください";
+  }
+  if (game.format === "challenge" && (game.responderId === undefined || game.verdict === undefined)) {
+    return en
+      ? "Approve a responder, then press “Correct” or “Wrong” to end"
+      : "回答者を承認してから、「正解」か「不正解」を押して終了してください";
   }
   return undefined;
 }

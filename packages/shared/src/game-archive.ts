@@ -13,7 +13,7 @@ import type { GameFormat } from "./types.js";
 
 /**
  * ゲームのエクスポート・インポートに使う ZIP。games.json（ゲームの一覧）と images/ の画像（問題・選択肢）を入れる。
- * 入れるのは作り直すのに要るものだけで、状態・答え・抽選の順番・結果入力の枠に選んだ人（参加者はイベントごとに違う）は入れない。
+ * 入れるのは作り直すのに要るものだけで、状態・答え・抽選の順番・代表チャレンジの回答者と判定・結果入力の枠に選んだ人（参加者はイベントごとに違う）は入れない。
  * API の index からは読み込まない（ZIP のライブラリを API に含めないため）。画面から `@partally/shared/game-archive` で読み込む
  */
 
@@ -48,6 +48,9 @@ export interface GameArchiveItem {
   /** 多数決の多数派・少数派の点数（前の版のファイルには無い。無ければ 0） */
   majorityPoints: number;
   minorityPoints: number;
+  /** 代表チャレンジの回答者・観客の点数（前の版のファイルには無い。無ければ 0） */
+  responderPoints: number;
+  audiencePoints: number;
   keyword?: string;
   /** 合言葉の別の正解（前の版のファイルには無い。無ければ無し） */
   keywordAliases?: string[];
@@ -160,6 +163,8 @@ export function parseGames(list: unknown[], file: (path: string) => Uint8Array |
       voterPoints: raw.voterPoints ?? undefined,
       majorityPoints: raw.majorityPoints ?? undefined,
       minorityPoints: raw.minorityPoints ?? undefined,
+      responderPoints: raw.responderPoints ?? undefined,
+      audiencePoints: raw.audiencePoints ?? undefined,
       keyword: raw.keyword ?? undefined,
       keywordAliases: raw.keywordAliases ?? undefined,
       keywordMaxAttempts: raw.keywordMaxAttempts ?? undefined,
@@ -195,6 +200,8 @@ export function parseGames(list: unknown[], file: (path: string) => Uint8Array |
       voterPoints: parsed.data.voterPoints ?? 0,
       majorityPoints: parsed.data.majorityPoints ?? 0,
       minorityPoints: parsed.data.minorityPoints ?? 0,
+      responderPoints: parsed.data.responderPoints ?? 0,
+      audiencePoints: parsed.data.audiencePoints ?? 0,
       ...(parsed.data.keyword !== undefined ? { keyword: parsed.data.keyword } : {}),
       ...(parsed.data.keywordAliases?.length ? { keywordAliases: parsed.data.keywordAliases } : {}),
       ...(parsed.data.keywordMaxAttempts !== undefined ? { keywordMaxAttempts: parsed.data.keywordMaxAttempts } : {}),

@@ -1,4 +1,5 @@
 import {
+  type ChallengeRole,
   type CurrentGameDto,
   GAME_KEYWORD_MAX_LENGTH,
   GAME_NUMBER_MAX,
@@ -19,12 +20,14 @@ export type GameAnswerBody =
   | { value: number }
   | { targetUserId: string }
   | { text: string }
-  | { entry: true };
+  | { entry: true }
+  | { role: ChallengeRole };
 
 /**
  * 開催中のゲームの画面の中身（参加者の画面と、管理画面のプレビューで共通）。
  * クイズは選択肢から選び、ドボンは選択肢をいくつでも選び、数値予想は数を入れ、投票は参加者から 1 人を選んで「決定」で送る（送った後は答え直せない）。
  * 合言葉は言葉を入れて送り（正解するまで送り直せる）、抽選は参加する。答えたら「対応済み」のスタンプを出す。結果入力は名前と説明だけ。
+ * 代表チャレンジは、押した時点で回答者の希望者か観客として参加し、回答者が決まると名前と問題を出す。
  * 答えは onAnswer に渡す（参加者の画面は API に送り、プレビューは送らない）
  */
 export function GameView(props: {
@@ -198,6 +201,13 @@ export function GameView(props: {
           )}
           {error && <p className="error">{error}</p>}
         </section>
+      ) : game.format === "challenge" ? (
+        <ChallengeSection
+          game={game}
+          sending={sending !== undefined}
+          error={error}
+          onJoin={(role) => onAnswer({ role }, role)}
+        />
       ) : game.format === "keyword" ? (
         <KeywordSection
           game={game}
@@ -245,6 +255,80 @@ export function GameView(props: {
         </form>
       ) : null}
     </>
+  );
+}
+
+/**
+ * 代表チャレンジ（#427）。回答者が決まるまでは、押した時点で参加が確定し、取り消しと切り替えができる。
+ * 決まった後は、回答者の名前と自分の立場を出す（答えは口頭なので、入れるものは無い）
+ */
+function ChallengeSection(props: {
+  game: CurrentGameDto;
+  sending: boolean;
+  error?: string;
+  onJoin: (role: ChallengeRole) => void;
+}) {
+  const { myRole, responder } = props.game;
+  const t = useT();
+  if (responder) {
+    return (
+      <section className="card game-challenge-view" aria-live="polite">
+        <p className="muted small">{t("回答者", "Responder")}</p>
+        <p className="game-challenge-responder">
+          {responder.me ? t("あなたです！", "It’s you!") : t(`${responder.displayName} さん`, responder.displayName)}
+        </p>
+        <p className="small">
+          {responder.me
+            ? t("声に出して答えてください。", "Answer out loud.")
+            : myRole
+              ? t("あなたは観客です。", "You’re in the audience.")
+              : t("参加は締め切られました。", "Entry is closed.")}
+        </p>
+      </section>
+    );
+  }
+  const option = (role: "responder" | "audience", label: string) => (
+    <button
+      type="button"
+      className={myRole === role ? "quiz-choice selected" : "quiz-choice"}
+      aria-pressed={myRole === role}
+      disabled={props.sending}
+      onClick={() => myRole !== role && props.onJoin(role)}
+    >
+      <span className="quiz-choice-text">
+        <span className="quiz-check" aria-hidden="true">
+          {myRole === role ? "✓" : ""}
+        </span>
+        <span>{label}</span>
+      </span>
+    </button>
+  );
+  return (
+    <section className="card game-challenge-view">
+      <p className="small">
+        {t(
+          "押すとすぐに参加します。回答者は希望者の中から幹事が 1 人選び、選ばれなかった人は観客になります。問題は、回答者が決まると出ます。",
+          "Tapping joins right away. The organizer picks one responder from the volunteers; the rest join the audience. The question appears once the responder is chosen.",
+        )}
+      </p>
+      <div className="quiz-choices">
+        {option("responder", t("回答者として参加", "Join as the responder"))}
+        {option("audience", t("観客として参加", "Join the audience"))}
+      </div>
+      <p className="small" role="status">
+        {myRole === "responder"
+          ? t("回答者に立候補しています。幹事の承認を待っています…", "You’ve volunteered. Waiting for the organizer…")
+          : myRole === "audience"
+            ? t("観客として参加しています。", "You’re in the audience.")
+            : ""}
+      </p>
+      {myRole && (
+        <button type="button" className="link" disabled={props.sending} onClick={() => props.onJoin("none")}>
+          {t("参加を取り消す", "Leave")}
+        </button>
+      )}
+      {props.error && <p className="error">{props.error}</p>}
+    </section>
   );
 }
 

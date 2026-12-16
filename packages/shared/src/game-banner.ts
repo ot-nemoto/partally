@@ -18,6 +18,7 @@ const BANNER_TITLE: Record<CurrentGameDto["format"], string> = {
   vote: "投票受付中",
   keyword: "合言葉を受付中",
   lottery: "抽選の参加受付中",
+  challenge: "代表チャレンジ開催中",
   result: "ゲーム開催中",
 };
 
@@ -34,6 +35,10 @@ function bannerNote(game: CurrentGameDto): string {
       return game.myKeywordCorrect ? "正解しました" : isKeywordExhausted(game) ? "はずれ" : "タップして合言葉を入れる";
     case "lottery":
       return game.myEntry ? "参加済み" : "タップして参加する";
+    case "challenge":
+      if (game.responder)
+        return game.responder.me ? "あなたが回答者です" : `回答者は ${game.responder.displayName} さん`;
+      return game.myRole ? "参加済み" : "タップして参加する";
     case "vote":
       return game.myTargetUserId ? "投票済み" : "タップして投票する";
     default:
@@ -49,6 +54,7 @@ const BANNER_TITLE_EN: Record<CurrentGameDto["format"], string> = {
   vote: "Voting is open",
   keyword: "Keyword entry is open",
   lottery: "Lottery entry is open",
+  challenge: "A challenge is on",
   result: "A game is on",
 };
 
@@ -69,6 +75,10 @@ function bannerNoteEn(game: CurrentGameDto): string {
           : "Tap to enter the keyword";
     case "lottery":
       return game.myEntry ? "Entered" : "Tap to enter";
+    case "challenge":
+      if (game.responder)
+        return game.responder.me ? "You’re the responder" : `Responder: ${game.responder.displayName}`;
+      return game.myRole ? "Joined" : "Tap to join";
     case "vote":
       return game.myTargetUserId ? "Voted" : "Tap to vote";
     default:
@@ -97,6 +107,8 @@ export function isGameAnswered(game: CurrentGameDto): boolean | undefined {
       return game.myKeywordCorrect === true || isKeywordExhausted(game);
     case "lottery":
       return game.myEntry === true;
+    case "challenge":
+      return game.responder !== undefined || game.myRole !== undefined;
     default:
       return undefined;
   }
