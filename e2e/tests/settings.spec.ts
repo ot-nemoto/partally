@@ -1081,9 +1081,10 @@ test.describe("ポイントの設定", () => {
       await adm.waitForLoadState("networkidle");
       await expect(header.getByRole("button", { name: "ログアウト" })).toBeVisible();
       await expect(header.getByRole("button", { name: /更新|Refresh/ })).toHaveCount(0);
-      await add();
+      // 足す前に確かめる（Game は開いた少し後にもう一度読むので、足した後では出ることがある）
       const added = adm.locator("main, section").first().getByText(name);
       await expect(added).toHaveCount(0);
+      await add();
       await adm.reload();
       await expect(adm).toHaveURL(new RegExp(`${path}$`));
       await expect(added.first()).toBeVisible();
@@ -1526,7 +1527,7 @@ test.describe("景品", () => {
   });
 });
 
-test("P2 管理画面の Trend は、初めは上位 10 人に色が付き、表で選び替えられ、10 人を超えては選べない", async ({
+test("P2 管理画面の Trend は、初めは上位 10 人に色が付き、表で選び替えられ、10 人を超えては選べない。読み込み直しても選んだ人のまま（#437）", async ({
   browser,
 }) => {
   // 11 人以上いないと、選べなくなることを確かめられない
@@ -1551,6 +1552,13 @@ test("P2 管理画面の Trend は、初めは上位 10 人に色が付き、表
   await boxes.nth(10).check();
   await expect(legend).toHaveCount(10);
   await expect(boxes.nth(0)).toBeDisabled();
+
+  // 読み込み直しても、上位 10 人には戻らない
+  const chosen = await legend.allTextContents();
+  await adm.reload();
+  await expect(boxes.nth(10)).toBeChecked();
+  await expect(boxes.nth(0)).not.toBeChecked();
+  expect(await legend.allTextContents()).toEqual(chosen);
 });
 
 test("P2 管理画面の Trend のグラフにカーソルを合わせると、その時点の名前と点数が出て、離すと消える（#433）", async ({

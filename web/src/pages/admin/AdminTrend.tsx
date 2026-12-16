@@ -5,6 +5,19 @@ import { RankingFrom, RankingFromNote } from "../../components/RankingFrom";
 import { useRanking, useRankingFrom } from "../../hooks/useRanking";
 import { people, useT } from "../../i18n";
 
+/** 選んだ人を覚えておく sessionStorage のキー（そのタブを閉じるまで。読み込み直しても選び直さずに済む。#437） */
+const SLOTS_KEY = "partally:trend-slots";
+
+/** 覚えている人と色の番号。無い・読めないときは undefined（上位の人から始める） */
+function savedSlots(): Map<string, number> | undefined {
+  try {
+    const saved = sessionStorage.getItem(SLOTS_KEY);
+    return saved ? new Map(JSON.parse(saved) as [string, number][]) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * 累計ポイントの推移。全員を灰色の線で描き、表で選んだ人（最大 10 人）を色付きで強調する。
  * 表の行や凡例にカーソルを合わせた人は、線を太くするか（灰色の人なら）濃い色で重ねる
@@ -15,8 +28,16 @@ export function AdminTrend() {
   const rankingFrom = useRankingFrom();
   const { data, error: rankingError } = useRanking(rankingFrom.from, rankingFrom.loaded);
   const error = rankingFrom.error ?? rankingError;
-  /** グラフに出す人と色の番号（0〜9）。更新しても色は人に付いたまま変えない */
-  const [slots, setSlots] = useState<Map<string, number>>();
+  /** グラフに出す人と色の番号（0〜9）。読み直しても色は人に付いたまま変えない */
+  const [slots, setSlots] = useState(savedSlots);
+  useEffect(() => {
+    if (!slots) return;
+    try {
+      sessionStorage.setItem(SLOTS_KEY, JSON.stringify([...slots]));
+    } catch {
+      // 保存できない設定のブラウザでは、読み込み直すと上位の人に戻る
+    }
+  }, [slots]);
   /**
    * 強調する人。マウスを合わせている人を優先し、なければキーボードでチェックボックスに移った人。
    * タッチでは触れた直後に pointerleave が来て一瞬で消えるので、マウスだけを見る
