@@ -2,7 +2,12 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { buildDataArchive, DATA_ARCHIVE_MANIFEST } from "@partally/shared/data-archive";
 import { buildGameArchive, type ManifestGame, parseGames } from "@partally/shared/game-archive";
 import { buildPrizeArchive, type ManifestPrize, parsePrizes } from "@partally/shared/prize-archive";
-import { buildScheduleFile, parseSchedule, type ScheduleFileItem } from "@partally/shared/schedule-file";
+import {
+  buildScheduleFile,
+  parseSchedule,
+  type ScheduleFileItem,
+  type ScheduleFileRoundItem,
+} from "@partally/shared/schedule-file";
 import { expect, type Page, test } from "@playwright/test";
 import { DEFAULT_SETTINGS } from "../../api/src/repository.js";
 import { readArchive } from "../../packages/shared/src/archive.js";
@@ -13,6 +18,7 @@ import {
   adminPage,
   deleteScheduleItems,
   jpeg,
+  participant,
   setQrImage,
   stopOpenGamesAndRounds,
   unique,
@@ -60,6 +66,13 @@ type Game = { gameId: string; name: string; status: string; format: string; corr
 type Round = { roundId: string; name: string; mode: string; gameIds: string[] };
 type Prize = { prizeId: string; name: string; description?: string; imageId?: string; positions: number[] };
 type Item = { itemId: string; title: string; hidden: boolean; columnName?: string };
+type RoundItem = Item & {
+  startMinute: number;
+  durationMinutes: number;
+  detail: string;
+  color?: string;
+  roundId: string;
+};
 
 const gamesNamed = async (name: string): Promise<Game[]> =>
   ((await admin.get("/admin/games")).games as Game[]).filter((g) => g.name === name);
@@ -273,6 +286,200 @@ test("P1 ZIP に書き出したゲーム（ラウンドを含む）・景品（�
   expect([settings.homeRankVisible, settings.homePrizeVisible]).toEqual([true, false]);
   expect(settings.rankingFromTime).toBe("21:30");
   expect((await admin.get("/admin/settings/qr-image")).imageId).toBeTruthy();
+});
+
+/** 今のラウンドの項目（名前がどれかのもの。開始時刻の早い順） */
+const roundItemsNamed = async (...names: string[]): Promise<RoundItem[]> =>
+  ((await admin.get("/admin/schedule")).roundItems as RoundItem[]).filter((i) => names.includes(i.title));
+/** 今のラウンドの項目と重ならない、count 個の続いた 10 分の枠の始まり（ラウンドの項目どうしは重ねられないため） */
+async function freeSlots(count: number): Promise<number> {
+  const { roundItems } = (await admin.get("/admin/schedule")) as { roundItems: RoundItem[] };
+  const length = count * 10;
+  for (let start = 0; start + length <= 24 * 60; start += 10) {
+    if (roundItems.every((i) => i.startMinute + i.durationMinutes <= start || start + length <= i.startMinute))
+      return start;
+  }
+  throw new Error("ラウンドの項目を置ける時間が空いていない");
+}
+const hhmm = (minute: number) => `${Math.floor(minute / 60)}:${String(minute % 60).padStart(2, "0")}`;
+
+test("P1 スケジュールのラウンドの項目を、ゲームと一緒に書き出して取り込むと、同じ時刻・長さ・詳細・色で、作り直したラウンドにつながる。参加者には出ない（#418）", async ({
+  browser,
+}) => {
+  const quizName = unique("E2E 予定のクイズ");
+  const roundName = unique("E2E 予定のラウンド");
+  const lostName = unique("E2E 予定の消したラウンド");
+  titles.push(roundName, lostName);
+  const { game } = await admin.post("/admin/games", {
+    format: "quiz",
+    name: quizName,
+    choices: [
+      { text: "はい", points: 10 },
+      { text: "いいえ", points: 0 },
+    ],
+  });
+  const { round } = await admin.post("/admin/rounds", { name: roundName, gameIds: [game.gameId] });
+  const { round: lost } = await admin.post("/admin/rounds", { name: lostName, gameIds: [] });
+  const start = await freeSlots(3);
+  const times = { startMinute: start, durationMinutes: 15, detail: "司会: 田中", color: "blue" };
+  await admin.post("/admin/schedule", { title: roundName, ...times, roundId: round.roundId });
+  // 消したラウンドにつながったままの項目は、書き出さない
+  await admin.post("/admin/schedule", {
+    title: lostName,
+    detail: "",
+    startMinute: start + 20,
+    durationMinutes: 10,
+    roundId: lost.roundId,
+  });
+  await admin.del(`/admin/rounds/${lost.roundId}`);
+
+  const { page: adm } = await adminPage(browser);
+  await adm.goto("/admin/data");
+  await adm.getByRole("checkbox", { name: /^景品/ }).uncheck();
+  await adm.getByRole("checkbox", { name: /^設定/ }).uncheck();
+  const download = adm.waitForEvent("download", { timeout: 60_000 });
+  await adm.getByRole("button", { name: "エクスポート", exact: true }).click();
+  const contents = readArchive(new Uint8Array(readFileSync((await (await download).path())!)), DATA_ARCHIVE_MANIFEST);
+  if (!contents.ok) throw new Error(contents.error);
+  const manifest = contents.manifest as {
+    games: ManifestGame[];
+    schedule: { items: ScheduleFileItem[]; roundItems: ScheduleFileRoundItem[] };
+  };
+  const roundItems = manifest.schedule.roundItems.filter((i) => i.round.name === roundName);
+  expect(roundItems).toHaveLength(1);
+  expect(roundItems[0]).toMatchObject(times);
+  expect(JSON.stringify(manifest.schedule)).not.toContain(round.roundId);
+  expect(manifest.schedule.roundItems.filter((i) => i.round.name === lostName)).toEqual([]);
+
+  // このテストで作ったものだけの ZIP にして、元の項目を消してから取り込む
+  const games = parseGames(
+    manifest.games.filter((g) => g.name === quizName),
+    contents.file,
+  );
+  if (!games.ok) throw new Error(games.error);
+  await deleteScheduleItems(admin, [roundName, lostName]);
+  const zip = buildDataArchive({ games: games.games, schedule: { items: [], roundItems } }, new Date().toISOString());
+  await chooseFile(adm, { name: "rounds.zip", mimeType: "application/zip", buffer: Buffer.from(zip) });
+  const dialog = adm.locator("dialog[open]");
+  await expect(dialog.getByText("スケジュール（0 件・ラウンドの項目 1 件）", { exact: true })).toBeVisible();
+  const row = dialog.getByRole("row", { name: new RegExp(`${hhmm(start)}.*${roundName}`) });
+  await expect(row).toContainText("司会: 田中");
+  await dialog.getByRole("button", { name: "取り込む" }).click();
+  await expect(adm.getByText("取り込みました。", { exact: true })).toBeVisible({ timeout: 60_000 });
+
+  const [imported, ...rest] = await roundItemsNamed(roundName);
+  expect(rest).toEqual([]);
+  expect(imported).toMatchObject(times);
+  // 元のラウンドではなく、作り直したラウンドにつながる。そのラウンドを開始できる
+  expect(imported!.roundId).not.toBe(round.roundId);
+  const rounds = (await admin.get("/admin/rounds")).rounds as Round[];
+  expect(rounds.find((r) => r.roundId === imported!.roundId)?.name).toBe(roundName);
+  expect((await admin.post(`/admin/rounds/${imported!.roundId}/open`)).round.status).toBe("open");
+  await admin.post(`/admin/rounds/${imported!.roundId}/stop`);
+  // 参加者のスケジュールには入らない
+  const a = await participant(browser, admin, "予定 見る人");
+  expect(await (await a.page.request.get("/api/schedule")).text()).not.toContain(roundName);
+});
+
+test("P1 スケジュールだけの取り込みで、ラウンドの項目は同じ名前の今のラウンドにつながり、つながらない・時間が重なるものは始める前に理由が出て、ほかの項目だけ取り込まれる。置き換えでは今のラウンドの項目と入れ替わる（#418）", async ({
+  browser,
+}) => {
+  const roundName = unique("E2E 今のラウンド");
+  const missing = unique("E2E 無いラウンド");
+  const plain = unique("E2E ふつうの項目");
+  titles.push(roundName, missing, plain);
+  const { round } = await admin.post("/admin/rounds", { name: roundName, gameIds: [] });
+  const start = await freeSlots(4);
+  await admin.post("/admin/schedule", {
+    title: roundName,
+    detail: "今の項目",
+    startMinute: start,
+    durationMinutes: 10,
+    roundId: round.roundId,
+  });
+  const at = (slot: number, name: string, detail: string): ScheduleFileRoundItem => ({
+    startMinute: start + slot * 10,
+    durationMinutes: 10,
+    detail,
+    round: { name, position: 999 },
+  });
+  const file = {
+    name: "schedule.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(
+      buildScheduleFile(
+        {
+          items: [{ title: plain, detail: "", startMinute: 5 * 60, durationMinutes: 10 }],
+          roundItems: [at(0, roundName, "重なる"), at(1, roundName, "入る"), at(2, missing, "")],
+        },
+        new Date().toISOString(),
+      ),
+    ),
+  };
+  const { page: adm } = await adminPage(browser);
+  // 置き換えが環境のスケジュールを消さないよう、画面には、このテストで作った項目だけを見せる
+  await adm.route("**/api/admin/schedule", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    const body = await response.json();
+    const ours = (i: Item) => titles.includes(i.title);
+    await route.fulfill({
+      response,
+      json: { ...body, items: body.items.filter(ours), roundItems: body.roundItems.filter(ours) },
+    });
+  });
+  await adm.goto("/admin/data");
+  await expect(adm.getByRole("button", { name: "ファイルを選ぶ" })).toBeEnabled();
+  await chooseFile(adm, file);
+  const dialog = adm.locator("dialog[open]");
+  const rows = dialog.locator("tbody tr").filter({ hasText: "ラウンド" });
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toContainText("取り込みません: ほかのラウンドの項目と時間が重なっています");
+  await expect(rows.nth(1)).not.toContainText("取り込みません");
+  await expect(rows.nth(2)).toContainText("取り込みません: 今のラウンドに、同じ名前のものがありません");
+  await dialog.getByRole("button", { name: "取り込む" }).click();
+  await expect(adm.getByRole("dialog", { name: "確認" })).toContainText("ラウンドの項目 2 件は取り込みません");
+  await acceptConfirm(adm);
+  await expect(adm.getByText("取り込みました（ラウンドの項目 2 件は取り込んでいません）。")).toBeVisible({
+    timeout: 60_000,
+  });
+  expect(await itemsTitled(plain)).toHaveLength(1);
+  expect((await roundItemsNamed(roundName, missing)).map((i) => [i.detail, i.roundId])).toEqual([
+    ["今の項目", round.roundId],
+    ["入る", round.roundId],
+  ]);
+
+  // 置き換えでは、今のラウンドの項目（2 件）を消してから作るので、重なっていたものも入る
+  await chooseFile(adm, file);
+  await dialog.getByLabel(/消して、取り込んだ項目に置き換える/).check();
+  await expect(rows.nth(0)).not.toContainText("取り込みません");
+  await dialog.getByRole("button", { name: "取り込む" }).click();
+  const confirm = adm.getByRole("dialog", { name: "確認" });
+  await expect(confirm).toContainText("スケジュールの項目 1 件・スケジュールのラウンドの項目 2 件を削除し");
+  await acceptConfirm(adm);
+  await expect(adm.getByText("取り込みました（ラウンドの項目 1 件は取り込んでいません）。")).toBeVisible({
+    timeout: 60_000,
+  });
+  expect(await itemsTitled(plain)).toHaveLength(1);
+  expect((await roundItemsNamed(roundName, missing)).map((i) => i.detail)).toEqual(["重なる", "入る"]);
+
+  // ラウンドの項目の一覧が無い以前のファイルでは、置き換えでも今のラウンドの項目は変わらない
+  await chooseFile(adm, {
+    ...file,
+    buffer: Buffer.from(
+      buildScheduleFile(
+        { items: [{ title: plain, detail: "以前", startMinute: 5 * 60, durationMinutes: 10 }] },
+        new Date().toISOString(),
+      ),
+    ),
+  });
+  await dialog.getByLabel(/消して、取り込んだ項目に置き換える/).check();
+  await dialog.getByRole("button", { name: "取り込む" }).click();
+  await expect(confirm).not.toContainText("ラウンドの項目");
+  await acceptConfirm(adm);
+  await expect(adm.getByText("取り込みました。", { exact: true })).toBeVisible({ timeout: 60_000 });
+  expect((await roundItemsNamed(roundName)).map((i) => i.detail)).toEqual(["重なる", "入る"]);
+  await adm.unrouteAll({ behavior: "wait" });
 });
 
 test("P2 不正な ZIP は何も取り込まずに理由が出て、以前の形式（景品・ゲームの ZIP、スケジュールの JSON）は取り込める", async ({

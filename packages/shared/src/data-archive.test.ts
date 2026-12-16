@@ -116,6 +116,17 @@ describe("まとめた ZIP（Data タブ）", () => {
     );
   });
 
+  it("スケジュールのラウンドの項目も書き出して読む。一覧が無い以前の ZIP では、無いまま（#418）", () => {
+    const roundItems = [
+      { startMinute: 1140, durationMinutes: 30, detail: "", round: { name: "第 1 部", position: 0 } },
+    ];
+    const schedule = { date: undefined, items: all.schedule!.items, roundItems };
+    expect(readDataArchive(buildDataArchive({ schedule }, "t"))).toEqual({ ok: true, data: { schedule } });
+    expect(readDataArchive(strToU8(buildScheduleFile(schedule, "t")))).toEqual({ ok: true, data: { schedule } });
+    const old = readDataArchive(zipOf({ schedule: { items: all.schedule!.items } }));
+    expect(old.ok && old.data.schedule).not.toHaveProperty("roundItems");
+  });
+
   it("選んだ種類だけを書き出せ、入っている種類だけが読める", () => {
     const zip = buildDataArchive({ schedule: all.schedule, settings }, "t");
     expect(Object.keys(unzipSync(zip))).toEqual(["data.json"]);
