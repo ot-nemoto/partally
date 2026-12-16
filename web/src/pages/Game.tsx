@@ -92,7 +92,7 @@ export function Game() {
 
   // 1 問ずつ出すラウンドでは round が無く、問題が直接切り替わるので、key で作り直して前の問題の表示を残さない
   // 制限時間があれば残り時間を出し、時間になったら読み直す（サーバがラウンドを終了する・次の問題に切り替える）
-  const timer = endsAt && <RoundTimer endsAt={endsAt} onTimeUp={() => void refreshGames()} />;
+  const timer = endsAt && <RoundTimer endsAt={endsAt} onTimeUp={refreshGames} />;
   if (!round) {
     return (
       <>

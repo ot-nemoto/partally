@@ -21,6 +21,12 @@ import { tr, useLang, useT } from "../../../i18n";
 import { FORMAT_ICON } from "./formats";
 import { RoundChallenge, RoundControls, roundView, useRoundActions } from "./roundActions";
 
+/**
+ * 制限時間の「秒」の欄に入れられる数。90 と入れたら 1 分 30 秒とみなす。範囲は分と合わせて確かめ、外れたら理由を出す。
+ * この数を超えると黙って小さくなるので、上限（180 分）より十分大きくして、必ず理由が出るようにする（#448）
+ */
+const LIMIT_SECONDS_INPUT_MAX = 99_999;
+
 /** ラウンドの出し方の選択肢 */
 const ROUND_MODE_OPTIONS: { value: RoundMode; label: [string, string]; description: [string, string] }[] = [
   {
@@ -125,13 +131,7 @@ export function RoundsSection(props: {
         const { games: inRound, sequential } = view;
         return (
           <article key={r.roundId} className={`card round-card game-${r.status}`}>
-            <RoundControls
-              round={r}
-              view={view}
-              actions={actions}
-              hasOpen={props.hasOpen}
-              onTimeUp={() => void props.onChanged()}
-            />
+            <RoundControls round={r} view={view} actions={actions} hasOpen={props.hasOpen} onTimeUp={props.onChanged} />
             <h3 className="game-name">{r.name}</h3>
             <RoundChallenge round={r} view={view} actions={actions} />
             {inRound.length === 0 ? (
@@ -348,7 +348,7 @@ function RoundDialog(props: {
           <NumberField
             label={t("（秒）", "(seconds)")}
             value={limitSeconds}
-            max={59}
+            max={LIMIT_SECONDS_INPUT_MAX}
             onChange={setLimitSeconds}
             optional
           />

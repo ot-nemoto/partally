@@ -294,7 +294,7 @@ export function RoundControls(props: {
   /** ゲームかラウンドが開催中（開始できない） */
   hasOpen: boolean;
   /** 時間になったら読み直す（一覧を読むとサーバが終了する・次の問題に切り替える） */
-  onTimeUp: () => void;
+  onTimeUp: () => Promise<void>;
 }) {
   const { round: r, view, actions } = props;
   const t = useT();

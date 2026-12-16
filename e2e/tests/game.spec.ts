@@ -815,6 +815,19 @@ test.describe("ラウンド", () => {
     await dialog.getByLabel("（秒）").fill("29");
     await expect(dialog.locator(".error")).toContainText("30 秒〜180 分にしてください");
     await expect(dialog.getByRole("button", { name: "保存" })).toBeDisabled();
+    // 大きすぎる秒は、黙って小さくせずに理由を出す（#448）
+    await dialog.getByLabel("（秒）").fill("10801");
+    await expect(dialog.locator(".error")).toContainText("30 秒〜180 分にしてください");
+    // 60 以上の秒は、分に直して保存する（#448）
+    await dialog.getByLabel("（秒）").fill("90");
+    await expect(dialog.locator(".error")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "保存" }).click();
+    await expect(dialog).toHaveCount(0);
+    const rCard = roundCard(adm, name);
+    await expect(rCard.locator("header")).toContainText("1 問ごとの制限時間 1 分 30 秒");
+    await rCard.getByRole("button", { name: "編集", exact: true }).click();
+    await expect(dialog.getByLabel("1 問ごとの制限時間（分）")).toHaveValue("1");
+    await dialog.getByLabel("1 問ごとの制限時間（分）").fill("");
     await dialog.getByLabel("（秒）").fill("30");
     await expect(dialog.locator(".error")).toHaveCount(0);
     for (const g of [q1, q2]) {
@@ -822,7 +835,6 @@ test.describe("ラウンド", () => {
     }
     await dialog.getByRole("button", { name: "保存" }).click();
     await expect(dialog).toHaveCount(0);
-    const rCard = roundCard(adm, name);
     await expect(rCard.locator("header")).toContainText("1 問ごとの制限時間 30 秒");
     // 編集で開き直しても、同じ時間が入っている
     await rCard.getByRole("button", { name: "編集", exact: true }).click();
@@ -840,6 +852,20 @@ test.describe("ラウンド", () => {
     await a.page.getByRole("button", { name: "決定" }).click();
     await expect(a.page.locator(".game-done-stamp")).toHaveCount(1);
     const body = await choiceOf(q1.gameId, "北海道");
+    // 端末の時計が 1 秒進んだ参加者。最初の読み直しは早すぎて空振りする（#448）
+    const fast = await participant(browser, admin, "時間 時計が進む");
+    await fast.page.addInitScript(() => {
+      const now = Date.now.bind(Date);
+      Date.now = () => now() + 1_000;
+    });
+    // 5 秒ごとの確認で変わるのは時間の 3 秒後より後になるように、時間の 2 秒前に開く
+    const firstEndsAt = Date.parse(
+      (await admin.get("/admin/rounds")).rounds.find((r: { name: string }) => r.name === name).endsAt,
+    );
+    await fast.page.waitForTimeout(Math.max(0, firstEndsAt - Date.now() - 2_000));
+    await fast.page.goto("/game");
+    await expect(fast.page.getByRole("heading", { name: q2.name })).toBeVisible({ timeout: 10_000 });
+    expect(Date.now() - firstEndsAt).toBeLessThan(3_000);
 
     // 時間になると、どちらの画面も開いたまま次の問題に変わり、残り時間を数え直す（幹事は何も押さない）
     await expect(a.page.getByRole("heading", { name: q2.name })).toBeVisible({ timeout: 90_000 });

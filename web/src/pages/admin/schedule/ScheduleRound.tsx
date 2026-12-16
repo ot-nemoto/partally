@@ -80,7 +80,7 @@ export function ScheduleRoundDialog(props: {
               view={view}
               actions={actions}
               hasOpen={props.hasOpen}
-              onTimeUp={() => void props.onChanged()}
+              onTimeUp={props.onChanged}
             />
             <h3 className="game-name">{round.name}</h3>
             <RoundChallenge round={round} view={view} actions={actions} />
