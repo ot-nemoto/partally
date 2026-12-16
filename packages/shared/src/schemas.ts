@@ -650,7 +650,7 @@ export const gameAnswerRequestSchema = z
   );
 export type GameAnswerRequest = z.infer<typeof gameAnswerRequestSchema>;
 
-/** 代表チャレンジで、回答者に選ぶ人 */
+/** 代表チャレンジで、回答者に選ぶ人。承認を取り消すときは、画面が見ている今の回答者（#429） */
 export const approveResponderRequestSchema = z.object({ userId: idSchema });
 /**
  * 代表チャレンジの判定。開催中なら判定して終了し、終了した後なら判定を直す。

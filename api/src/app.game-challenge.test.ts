@@ -28,6 +28,9 @@ describe("API", () => {
       who.request("PUT", `/api/game/${gameId}/answer`, { role });
     const approve = (admin: Client, gameId: string, userId: string) =>
       admin("POST", `/api/admin/games/${gameId}/responder`, { userId });
+    /** 画面が見ている回答者を決めて、承認を取り消す */
+    const revoke = (admin: Client, gameId: string, userId: string) =>
+      admin("DELETE", `/api/admin/games/${gameId}/responder`, { userId });
     /** 今の回答者と判定を見ている画面から判定する */
     const judge = async (admin: Client, gameId: string, verdict: string) => {
       const game = await t.repo.getGame(gameId);
@@ -187,7 +190,7 @@ describe("API", () => {
       };
       const reopen = async () => {
         approved = false;
-        expect((await admin("DELETE", `/api/admin/games/${gameId}/responder`)).status).toBe(200);
+        expect((await revoke(admin, gameId, b.userId)).status).toBe(200);
       };
       expect((await join(d, gameId, "audience")).status).toBe(409);
       expect((await t.repo.getGameAnswer(d.userId, gameId))?.role).toBe("none");
@@ -203,14 +206,16 @@ describe("API", () => {
       expect(await Promise.all([a, b, c, d].map(gamePoints))).toEqual([3, 0, 3, 0]);
     });
 
-    it("古い画面からの判定は断り、ポイントを変えない（回答者が替わった・もう判定されていた。#429）", async () => {
+    it("古い画面からの判定・承認の取り消しは断り、ポイントを変えない（回答者が替わった・もう判定されていた。#429）", async () => {
       const { admin, gameId, a, b, c } = await recruiting();
       await approve(admin, gameId, a.userId);
       // 一郎を見ている間に、ほかの幹事が二郎に替えた
-      await admin("DELETE", `/api/admin/games/${gameId}/responder`);
+      await revoke(admin, gameId, a.userId);
       await approve(admin, gameId, b.userId);
       expect((await judgeAs(admin, gameId, "correct", a.userId, null)).status).toBe(409);
-      expect((await t.repo.getGame(gameId))?.status).toBe("open");
+      // 承認の取り消しも、見ている人が今の回答者でなければ断る（二郎の承認は残る）
+      expect((await revoke(admin, gameId, a.userId)).status).toBe(409);
+      expect(await t.repo.getGame(gameId)).toMatchObject({ status: "open", responderId: b.userId });
       // ほかの幹事が先に「正解」で終了した後、開催中のつもりで「不正解」を押した
       expect((await judgeAs(admin, gameId, "correct", b.userId, null)).status).toBe(200);
       expect((await judgeAs(admin, gameId, "wrong", b.userId, null)).status).toBe(409);
@@ -280,9 +285,9 @@ describe("API", () => {
 
     it("承認を取り消すと募集に戻り、別の人を承認できる。紐づけを解除した人は承認できない", async () => {
       const { admin, gameId, a, b, d } = await recruiting();
-      expect((await admin("DELETE", `/api/admin/games/${gameId}/responder`)).status).toBe(409);
+      expect((await revoke(admin, gameId, a.userId)).status).toBe(409);
       await approve(admin, gameId, a.userId);
-      const revoked = await admin("DELETE", `/api/admin/games/${gameId}/responder`);
+      const revoked = await revoke(admin, gameId, a.userId);
       expect(revoked.body.game).toMatchObject({ status: "open", answerCount: 3 });
       expect(revoked.body.game.responderId).toBeUndefined();
       expect(await current(b)).toMatchObject({ description: "", myRole: "responder" });

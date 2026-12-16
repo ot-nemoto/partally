@@ -1743,7 +1743,7 @@ test.describe("形式別", () => {
     const { gameId } = games.find((g: { name: string }) => g.name === name);
     await card.getByRole("button", { name: "正解", exact: true }).click();
     await expect(confirm).toContainText(`${nameA} さんに 10 点が入ります`);
-    await admin.del(`/admin/games/${gameId}/responder`);
+    await admin.del(`/admin/games/${gameId}/responder`, { userId: a.user.userId });
     await admin.post(`/admin/games/${gameId}/responder`, { userId: b.user.userId });
     const alerted = adm.waitForEvent("dialog").then(async (dialog) => {
       const message = dialog.message();

@@ -74,7 +74,8 @@ export function ChallengePanel(props: {
     await run(() => api<GameResponse>("POST", `/admin/games/${gameId}/responder`, { userId: a.userId }));
     await load();
   };
-  const revoke = () => run(() => api<GameResponse>("DELETE", `/admin/games/${gameId}/responder`));
+  const revoke = () =>
+    run(() => api<GameResponse>("DELETE", `/admin/games/${gameId}/responder`, { userId: responderId }));
   const judge = async (verdict: ChallengeVerdict) => {
     const ja = verdict === "correct" ? "正解" : "不正解";
     const en = verdict === "correct" ? "correct" : "wrong";

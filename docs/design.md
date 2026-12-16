@@ -529,7 +529,7 @@ sequenceDiagram
 | POST | `/api/admin/games/{gameId}/stop` | 中断して下書きに戻す（結果入力以外の答えは残る）。開催中でなければ 409 |
 | POST | `/api/admin/games/{gameId}/confirm` | 終了（その時刻でポイントが入る）。開催中からだけ。下書き・終了済み・結果入力で枠が 1 つも無い・数値予想で正解の数か順位の範囲が無い・投票・合言葉・抽選で順位の範囲が無いときは 409。抽選は、終了するときに参加した人の順番を決めて保存する。代表チャレンジは常に 409（`judge` で終了する） |
 | POST | `/api/admin/games/{gameId}/responder` | 代表チャレンジの回答者を承認する `{userId}`。開催中でない・もう決まっている・その人が今は希望していない・紐づけを解除した人なら 409、ほかの形式は 400 |
-| DELETE | `/api/admin/games/{gameId}/responder` | 代表チャレンジの承認を取り消し、募集に戻す。開催中でない・回答者が決まっていなければ 409 |
+| DELETE | `/api/admin/games/{gameId}/responder` | 代表チャレンジの承認を取り消し、募集に戻す `{userId}`（画面が見ている今の回答者。#429）。開催中でない・回答者が決まっていない・今の回答者が `userId` でなければ 409 |
 | POST | `/api/admin/games/{gameId}/judge` | 代表チャレンジを判定する `{verdict, responderId, currentVerdict}`（`verdict` は `correct` / `wrong`。`responderId` と `currentVerdict`（まだなら `null`）は画面が見ているもので、今と違えば 409。#429）。開催中なら判定して終了し、終了済みなら判定だけを直す（終了した時刻は変えない）。回答者が決まっていない・下書きなら 409 |
 | POST | `/api/admin/games/{gameId}/unconfirm` | 終了を取り消して下書きに戻す（ポイントも消える）。終了していなければ 409 |
 | DELETE | `/api/admin/games/{gameId}` | 削除（答え・画像も消え、終了済みなら入ったポイントも消える）。開催中は 409 |

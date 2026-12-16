@@ -843,12 +843,16 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
 
   // 判定の前に承認を取り消し、募集に戻す（参加はそのまま残る）
   app.delete("/admin/games/:gameId/responder", async (c) => {
+    const body = await parseBody(c, approveResponderRequestSchema);
+    if (!body.ok) return body.response;
     const game = await repo.getGame(c.req.param("gameId"));
     if (!game) return fail(c, 404, "not_found");
     if (game.format !== "challenge") return fail(c, 400, "bad_request", NOT_CHALLENGE_MESSAGE);
     if (game.responderId === undefined) return fail(c, 409, "invalid_state", "回答者が決まっていません");
+    // 古い画面から、ほかの幹事が承認し直した別の人の承認を消さないように（#429）
+    if (game.responderId !== body.data.userId) return fail(c, 409, "invalid_state", CHALLENGE_CHANGED_MESSAGE);
     return challengeResponse(c, CHALLENGE_CHANGED_MESSAGE, () =>
-      repo.setResponder(game.gameId, game.responderId, undefined, now().toISOString()),
+      repo.setResponder(game.gameId, body.data.userId, undefined, now().toISOString()),
     );
   });
 
