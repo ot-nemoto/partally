@@ -470,10 +470,10 @@ export class MemoryRepository implements Repository {
     if (!round) throw new NotFoundError();
     const draftOnly = (changes.gameIds !== undefined || changes.mode !== undefined) && !options.anyStatus;
     if (draftOnly && round.status !== "draft") throw new InvalidStateError();
-    const { timeLimitMinutes, ...rest } = changes;
+    const { timeLimitSeconds, ...rest } = changes;
     Object.assign(round, clone(rest), { updatedAt });
-    if (timeLimitMinutes === null) delete round.timeLimitMinutes;
-    else if (timeLimitMinutes !== undefined) round.timeLimitMinutes = timeLimitMinutes;
+    if (timeLimitSeconds === null) delete round.timeLimitSeconds;
+    else if (timeLimitSeconds !== undefined) round.timeLimitSeconds = timeLimitSeconds;
     return clone(round);
   }
 

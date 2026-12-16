@@ -588,8 +588,8 @@ export interface RoundDto {
   /** 入っているゲーム（参加者に出す順） */
   gameIds: string[];
   status: GameStatus;
-  /** 制限時間（分）。1 問ずつ出すなら 1 問ごと（#421）、まとめて出すなら開始から。無ければ自動では終了しない（#380） */
-  timeLimitMinutes?: number;
+  /** 制限時間（秒）。1 問ずつ出すなら 1 問ごと（#421）、まとめて出すなら開始から。無ければ自動では終了しない（#380） */
+  timeLimitSeconds?: number;
   /** 開始中で制限時間があれば、制限時間になる時刻（1 問ずつ出すなら、今の問題が終わる時刻） */
   endsAt?: string;
   openedAt?: string;

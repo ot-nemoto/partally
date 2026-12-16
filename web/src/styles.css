@@ -3647,6 +3647,14 @@ table.import-table td.nowrap {
   border: none;
 }
 
+/* 制限時間の「分」と「秒」を横に並べる（#444）。見出しが折り返しても入力欄の高さをそろえる */
+.round-time-limit-fields {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 0.75rem;
+  align-items: end;
+}
+
 .round-mode legend {
   margin-bottom: 0.25rem;
   font-weight: 600;

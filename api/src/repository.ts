@@ -199,8 +199,8 @@ export interface RoundRecord {
   /** 入っているゲーム（参加者に出す順） */
   gameIds: string[];
   status: GameStatus;
-  /** 制限時間（分）。1 問ずつ出すなら 1 問ごと（#421）、まとめて出すなら開始から。無ければ自動では終了しない（#380） */
-  timeLimitMinutes?: number;
+  /** 制限時間（秒）。1 問ずつ出すなら 1 問ごと（#421）、まとめて出すなら開始から。無ければ自動では終了しない（#380） */
+  timeLimitSeconds?: number;
   /** 1 問ずつ出すラウンドで、最後に問題を出した時刻（1 問ごとの制限時間を数える。#421）。この項目を足す前に開始したラウンドには無い */
   questionOpenedAt?: string;
   /** ラウンドの並び（小さい順） */
@@ -236,9 +236,9 @@ export interface RoundStep {
     | { kind: "keep" };
 }
 
-/** ラウンドを直すときに変える項目。timeLimitMinutes は null で無しにする */
+/** ラウンドを直すときに変える項目。timeLimitSeconds は null で無しにする */
 export type RoundChanges = Partial<Pick<RoundRecord, "name" | "gameIds" | "position" | "mode">> & {
-  timeLimitMinutes?: number | null;
+  timeLimitSeconds?: number | null;
 };
 
 /** ゲームを直すときに変える項目（形式・状態・時刻は変えない） */
@@ -646,7 +646,7 @@ export interface Repository {
   listRounds(): Promise<RoundRecord[]>;
   /**
    * 名前・ゲーム・並び・制限時間を変える。gameIds を変えるときは下書きのラウンドだけ（違えば InvalidStateError）。
-   * timeLimitMinutes は null で無しにする。anyStatus を付けると状態によらず変える（ゲームを削除したときに、入っていたラウンドから外す）
+   * timeLimitSeconds は null で無しにする。anyStatus を付けると状態によらず変える（ゲームを削除したときに、入っていたラウンドから外す）
    * @throws NotFoundError / InvalidStateError
    */
   updateRound(

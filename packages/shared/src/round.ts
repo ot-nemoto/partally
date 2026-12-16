@@ -39,7 +39,7 @@ export interface RoundDeadlineSource {
   openedAt?: string;
   /** 1 問ずつ出すラウンドで、今の問題を出した時刻（#421） */
   questionOpenedAt?: string;
-  timeLimitMinutes?: number;
+  timeLimitSeconds?: number;
 }
 
 /**
@@ -50,6 +50,19 @@ export interface RoundDeadlineSource {
 export function roundEndsAt(round: RoundDeadlineSource): string | undefined {
   // 問題を出した時刻を持つ前の版で開始したラウンドは、開始の時刻から数える
   const from = (round.mode === "sequential" ? round.questionOpenedAt : undefined) ?? round.openedAt;
-  if (round.status !== "open" || !from || !round.timeLimitMinutes) return undefined;
-  return new Date(Date.parse(from) + round.timeLimitMinutes * 60_000).toISOString();
+  if (round.status !== "open" || !from || !round.timeLimitSeconds) return undefined;
+  return new Date(Date.parse(from) + round.timeLimitSeconds * 1000).toISOString();
+}
+
+/** 制限時間（秒）の表示。「30 秒」「1 分 30 秒」「3 分」（#444） */
+export function formatTimeLimit(seconds: number, lang: "ja" | "en"): string {
+  const [m, s] = [Math.floor(seconds / 60), seconds % 60];
+  const parts = lang === "ja" ? [m && `${m} 分`, s && `${s} 秒`] : [m && `${m} min`, s && `${s} sec`];
+  return parts.filter(Boolean).join(" ");
+}
+
+/** #444 より前に「分」で保存した制限時間を、秒にして読む（秒があればそちら）。数でなければ undefined */
+export function readTimeLimitSeconds(raw: { timeLimitSeconds?: unknown; timeLimitMinutes?: unknown }) {
+  if (typeof raw.timeLimitSeconds === "number") return raw.timeLimitSeconds;
+  return typeof raw.timeLimitMinutes === "number" ? raw.timeLimitMinutes * 60 : undefined;
 }

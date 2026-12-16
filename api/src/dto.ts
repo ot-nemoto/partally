@@ -208,7 +208,7 @@ export function toRoundDto(round: RoundRecord): RoundDto {
     mode: round.mode ?? "all",
     gameIds: round.gameIds,
     status: round.status,
-    ...(round.timeLimitMinutes ? { timeLimitMinutes: round.timeLimitMinutes } : {}),
+    ...(round.timeLimitSeconds ? { timeLimitSeconds: round.timeLimitSeconds } : {}),
     ...(roundEndsAt(round) ? { endsAt: roundEndsAt(round) } : {}),
     openedAt: round.openedAt,
     confirmedAt: round.confirmedAt,
