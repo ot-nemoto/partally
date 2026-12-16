@@ -21,6 +21,7 @@ import {
   roundProgress,
   roundRequestSchema,
   shuffle,
+  stopRoundRequestSchema,
   tallyMajority,
 } from "@partally/shared";
 import type { Context, Hono } from "hono";
@@ -863,7 +864,9 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       );
       // 1 問ずつ出すラウンドの中断は、中が空になっていても通す（開催中の印を残さないように）
       if (round.mode === "sequential" && round.status === "open" && to === "draft") {
-        return sequentialStep(c, round, games, "draft");
+        const body = await parseBody(c, stopRoundRequestSchema);
+        if (!body.ok) return body.response;
+        return sequentialStep(c, round, games, "draft", body.data?.currentGameId);
       }
       if (round.gameIds.length === 0) return fail(c, 409, "invalid_state", "ラウンドにゲームが入っていません");
       // 1 問ずつ出すラウンドは、開始・終了で 1 問ずつ進める。終了の取り消しは、終了した問題だけを戻す
@@ -982,6 +985,10 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
         marker: { kind: "keep" },
       };
     } else {
+      // 画面が見ていた問題と今の問題が違えば、知らせていないポイントを消さないよう断る（#420）
+      if (expectedCurrent !== undefined && (current?.gameId ?? null) !== expectedCurrent) {
+        return fail(c, 409, "invalid_state", "ラウンドの状態が変わりました。画面を読み直してください");
+      }
       step = {
         round: { from: "open", to: "draft" },
         games: [

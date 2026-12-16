@@ -111,7 +111,7 @@ export function ScheduleRoundDialog(props: {
                 </button>
               )}
               {round.status === "confirmed" && (
-                <button type="button" onClick={() => actions.undo(round)} disabled={busy}>
+                <button type="button" onClick={() => actions.undo(round, view)} disabled={busy}>
                   {t("終了を取り消す", "Undo end")}
                 </button>
               )}

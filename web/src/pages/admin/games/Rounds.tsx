@@ -204,7 +204,7 @@ export function RoundsSection(props: {
                 ↓
               </button>
               {r.status === "confirmed" && (
-                <button type="button" onClick={() => undo(r)} disabled={busy}>
+                <button type="button" onClick={() => undo(r, view)} disabled={busy}>
                   {t("終了を取り消す", "Undo end")}
                 </button>
               )}
