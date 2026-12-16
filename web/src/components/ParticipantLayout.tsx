@@ -162,7 +162,7 @@ export function ParticipantLayout() {
   }, [state.kind, refreshGame]);
   useAutoRefresh(refreshGame, GAME_REFRESH_MS);
 
-  // ゲーム以外は自動では取り直さない。最新にするときは、ブラウザで画面を下に引っ張って読み込み直す（#294）
+  // ゲームと、イベントの終了・発表（#435）以外は自動では取り直さない。最新にするときは、ブラウザで画面を下に引っ張って読み込み直す（#294）
   const location = useLocation();
   const t = useT();
   const lang = useLang();
