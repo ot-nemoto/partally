@@ -1860,7 +1860,7 @@ test.describe("形式別", () => {
     await expect(round).not.toContainText(draft.game.name);
   });
 
-  test("P1 代表チャレンジの「回答者を見る」には、承認の前は希望者が押した順に、承認した後は回答者と観客が出る（#433）", async ({
+  test("P1 代表チャレンジの「回答者を見る」には、承認の前は希望者が押した順に、承認した後は回答者と観客が出て、中断すると参加は残って選び直しになる（#433）", async ({
     browser,
   }) => {
     const a = await participant(browser, admin, unique("代表を見る 一郎"));
@@ -1892,6 +1892,21 @@ test.describe("形式別", () => {
     await expect(section("観客")).toContainText(b.user.name);
     await expect(section("観客")).toContainText(c.user.name);
     await expect(section("回答者の希望者（押した順）")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "閉じる" }).click();
+
+    // 中断すると、参加は残り、回答者は選び直しになる（ほかの形式の中断と違う）
+    const card = gameCard(adm, game.name);
+    await card.getByRole("button", { name: "中断" }).click();
+    await expect(adm.locator("dialog.confirm-dialog[open]")).toContainText(
+      "参加は残りますが、回答者は選び直しになります。",
+    );
+    await acceptConfirm(adm);
+    await expect(card.locator(".status")).toHaveText("下書き");
+    await card.getByRole("button", { name: "開始" }).click();
+    const candidates = card.locator(".game-challenge-candidates li");
+    await expect(candidates).toHaveCount(2);
+    await expect(candidates.nth(0)).toContainText(b.user.name);
+    await expect(candidates.nth(1)).toContainText(a.user.name);
   });
 
   test("P2 「回答者を見る」は、終了の前でも見られる：数値予想は正解の数が無ければ答えの小さい順、抽選は参加した人、合言葉は直した後に合わなくなった人数が出る（#433）", async ({
