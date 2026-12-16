@@ -13,8 +13,12 @@ import {
   type QueryCommandInput,
   TransactWriteCommand,
   UpdateCommand,
+  type UpdateCommandInput,
 } from "@aws-sdk/lib-dynamodb";
 import {
+  CHALLENGE_ROLES,
+  CHALLENGE_VERDICTS,
+  type ChallengeVerdict,
   GAME_FORMATS,
   type GameFormat,
   type GameStatus,
@@ -26,6 +30,7 @@ import {
 } from "@partally/shared";
 import {
   type AdminLoginAttempt,
+  type ChallengeJudgement,
   DEFAULT_SETTINGS,
   EpithetTakenError,
   type EventEndRecord,
@@ -977,6 +982,8 @@ export class DynamoRepository implements Repository {
       "voterPoints = :voterPoints",
       "majorityPoints = :majorityPoints",
       "minorityPoints = :minorityPoints",
+      "responderPoints = :responderPoints",
+      "audiencePoints = :audiencePoints",
       "updatedAt = :updatedAt",
     ];
     const remove: string[] = [];
@@ -1011,6 +1018,8 @@ export class DynamoRepository implements Repository {
             ":voterPoints": changes.voterPoints,
             ":majorityPoints": changes.majorityPoints,
             ":minorityPoints": changes.minorityPoints,
+            ":responderPoints": changes.responderPoints,
+            ":audiencePoints": changes.audiencePoints,
             ...(changes.imageId ? { ":imageId": changes.imageId } : {}),
             ...(changes.correctNumber !== undefined ? { ":correctNumber": changes.correctNumber } : {}),
             ...(changes.overIsOut ? { ":overIsOut": true } : {}),
@@ -1039,19 +1048,25 @@ export class DynamoRepository implements Repository {
     at: string,
     drawOrder?: string[],
     confirmedAt = at,
+    judgement?: ChallengeJudgement,
   ) {
     const set = ["#status = :to", "updatedAt = :at"];
+    // 確定から戻すときは、確定した時刻・抽選の順番・代表チャレンジの判定を消す。下書きに戻したら、回答者は選び直す
+    const remove = [
+      ...(from === "confirmed" ? ["confirmedAt", "drawOrder", "verdict"] : []),
+      ...(to === "draft" ? ["responderId"] : []),
+    ];
     if (to === "open") set.push("openedAt = :at");
     const ownTime = to === "confirmed" && confirmedAt !== at;
     if (to === "confirmed") set.push(ownTime ? "confirmedAt = :confirmedAt" : "confirmedAt = :at");
     const withDraw = to === "confirmed" && drawOrder !== undefined;
     if (withDraw) set.push("drawOrder = :drawOrder");
+    if (judgement) set.push("verdict = :verdict");
     return {
       TableName: this.tableName,
       Key: key,
-      // 確定から戻すときは、確定した時刻と抽選の順番を消す
-      UpdateExpression: `SET ${set.join(", ")}${from === "confirmed" ? " REMOVE confirmedAt, drawOrder" : ""}`,
-      ConditionExpression: "#status = :from",
+      UpdateExpression: `SET ${set.join(", ")}${remove.length ? ` REMOVE ${remove.join(", ")}` : ""}`,
+      ConditionExpression: `#status = :from${judgement ? " AND responderId = :responderId" : ""}`,
       ExpressionAttributeNames: { "#status": "status" },
       ExpressionAttributeValues: {
         ":to": to,
@@ -1059,13 +1074,64 @@ export class DynamoRepository implements Repository {
         ":at": at,
         ...(ownTime ? { ":confirmedAt": confirmedAt } : {}),
         ...(withDraw ? { ":drawOrder": drawOrder } : {}),
+        ...(judgement ? { ":verdict": judgement.verdict, ":responderId": judgement.responderId } : {}),
       },
     };
   }
 
-  async changeGameStatus(gameId: string, from: GameStatus, to: GameStatus, at: string, drawOrder?: string[]) {
+  async setResponder(gameId: string, from: string | undefined, to: string | undefined, at: string) {
+    return this.updateChallenge(gameId, {
+      UpdateExpression: `SET updatedAt = :at${to === undefined ? " REMOVE responderId" : ", responderId = :responder"}`,
+      ConditionExpression: `#status = :open AND ${from === undefined ? "attribute_not_exists(responderId)" : "responderId = :from"}`,
+      ExpressionAttributeValues: {
+        ":at": at,
+        ":open": "open",
+        ...(from === undefined ? {} : { ":from": from }),
+        ...(to === undefined ? {} : { ":responder": to }),
+      },
+    });
+  }
+
+  async setVerdict(gameId: string, verdict: ChallengeVerdict, at: string) {
+    return this.updateChallenge(gameId, {
+      UpdateExpression: "SET updatedAt = :at, verdict = :verdict",
+      ConditionExpression: "#status = :confirmed AND attribute_exists(verdict)",
+      ExpressionAttributeValues: { ":at": at, ":verdict": verdict, ":confirmed": "confirmed" },
+    });
+  }
+
+  /** 代表チャレンジの回答者・判定を、条件に合うときだけ変える */
+  private async updateChallenge(
+    gameId: string,
+    update: Pick<UpdateCommandInput, "UpdateExpression" | "ConditionExpression" | "ExpressionAttributeValues">,
+  ) {
+    try {
+      const { Attributes } = await this.client.send(
+        new UpdateCommand({
+          TableName: this.tableName,
+          Key: keys.game(gameId),
+          ...update,
+          ExpressionAttributeNames: { "#status": "status" },
+          ReturnValues: "ALL_NEW",
+        }),
+      );
+      return toGameRecord(Attributes!);
+    } catch (e) {
+      if (!isConditionalCheckFailed(e)) throw e;
+      throw (await this.getGame(gameId)) ? new InvalidStateError() : new NotFoundError();
+    }
+  }
+
+  async changeGameStatus(
+    gameId: string,
+    from: GameStatus,
+    to: GameStatus,
+    at: string,
+    drawOrder?: string[],
+    judgement?: ChallengeJudgement,
+  ) {
     if (from === to) throw new InvalidStateError();
-    const update = this.statusUpdate(keys.game(gameId), from, to, at, drawOrder);
+    const update = this.statusUpdate(keys.game(gameId), from, to, at, drawOrder, at, judgement);
     try {
       if (to === "open") {
         // 開催中の印を「無いこと」を条件に作り、開催中を 1 つに限る（クイズの出題中と同じ）
@@ -1697,6 +1763,10 @@ function toGameRecord(item: Record<string, unknown>): GameRecord {
     voterPoints: Number(item.voterPoints ?? 0),
     majorityPoints: Number(item.majorityPoints ?? 0),
     minorityPoints: Number(item.minorityPoints ?? 0),
+    responderPoints: Number(item.responderPoints ?? 0),
+    audiencePoints: Number(item.audiencePoints ?? 0),
+    responderId: item.responderId as string | undefined,
+    verdict: CHALLENGE_VERDICTS.find((v) => v === item.verdict),
     keyword: item.keyword as string | undefined,
     keywordAliases: Array.isArray(item.keywordAliases) ? (item.keywordAliases as unknown[]).map(String) : undefined,
     keywordMaxAttempts: item.keywordMaxAttempts === undefined ? undefined : Number(item.keywordMaxAttempts),
@@ -1724,6 +1794,7 @@ function toGameAnswerRecord(item: Record<string, unknown>): GameAnswerRecord {
     targetUserId: item.targetUserId as string | undefined,
     text: item.text as string | undefined,
     entry: item.entry === true ? true : undefined,
+    role: CHALLENGE_ROLES.find((r) => r === item.role),
     missCount: item.missCount === undefined ? undefined : Number(item.missCount),
     answeredAt: item.answeredAt as string,
   };

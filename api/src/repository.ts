@@ -1,4 +1,6 @@
 import {
+  type ChallengeRole,
+  type ChallengeVerdict,
   type GameFormat,
   type GameStatus,
   type PhotoStatus,
@@ -165,6 +167,13 @@ export interface GameRecord {
   /** 多数決で、多数派・少数派を選んだ人に入る点数（ほかの形式では 0） */
   majorityPoints: number;
   minorityPoints: number;
+  /** 代表チャレンジで、正解のとき回答者・不正解のとき観客に入る点数（ほかの形式では 0） */
+  responderPoints: number;
+  audiencePoints: number;
+  /** 代表チャレンジで、幹事が承認した回答者。下書きに戻すと消える */
+  responderId?: string;
+  /** 代表チャレンジの判定（終了するときに付ける）。確定を取り消すと消える */
+  verdict?: ChallengeVerdict;
   /** 合言葉（ほかの形式では無い） */
   keyword?: string;
   /** 合言葉の別の正解（無ければ無いか空） */
@@ -246,6 +255,8 @@ export type GameChanges = Pick<
   | "voterPoints"
   | "majorityPoints"
   | "minorityPoints"
+  | "responderPoints"
+  | "audiencePoints"
   | "keyword"
   | "keywordAliases"
   | "keywordMaxAttempts"
@@ -288,7 +299,15 @@ export interface GameAnswerRecord {
   missCount?: number;
   /** 抽選に参加した */
   entry?: boolean;
+  /** 代表チャレンジの参加のしかた。none は取り消した（点数・参加の人数には入らない） */
+  role?: ChallengeRole;
   answeredAt: string;
+}
+
+/** 代表チャレンジの判定と、判定した相手 */
+export interface ChallengeJudgement {
+  verdict: ChallengeVerdict;
+  responderId: string;
 }
 
 /** 答えを保存するとき、保存済みの答えが読んだときのままかを確かめる値（putGameAnswer） */
@@ -596,7 +615,16 @@ export interface Repository {
     at: string,
     /** 確定するときに保存する抽選の順番（確定から戻すと消える） */
     drawOrder?: string[],
+    /** 代表チャレンジを確定するときの判定。回答者が responderId のままのときだけ確定する */
+    judgement?: ChallengeJudgement,
   ): Promise<GameRecord>;
+  /**
+   * 開催中の代表チャレンジの回答者を、from から to に変える（undefined は決まっていない）。
+   * @throws NotFoundError / InvalidStateError 開催中でない・今の回答者が from でない
+   */
+  setResponder(gameId: string, from: string | undefined, to: string | undefined, at: string): Promise<GameRecord>;
+  /** 終了した代表チャレンジの判定を直す（終了した時刻はそのまま）。@throws NotFoundError / InvalidStateError 判定して終了したゲームでない */
+  setVerdict(gameId: string, verdict: ChallengeVerdict, at: string): Promise<GameRecord>;
   /** 開催中のゲームの ID */
   /** 開催中のもの。無ければ undefined */
   getOpenState(): Promise<OpenState | undefined>;

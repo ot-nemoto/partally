@@ -345,9 +345,27 @@ export const GAME_RANK_MAX = 1000;
  * keyword: 参加者が合言葉を入れ、正解した順（先着順）の順位で点数が入る /
  * lottery: 参加者が「参加する」を押し、確定したときに無作為に決めた順番で点数が入る /
  * dobon: 参加者が選択肢をいくつでも選び、外れ（0 点の選択肢）を 1 つも選んでいなければ選んだ点数の合計、1 つでも選べば 0 点（ドボン） /
- * majority: 参加者が選択肢から 1 つ選び、票の最も多い選択肢を選んだ人に多数派の点数、最も少ない選択肢を選んだ人に少数派の点数が入る（多数決）
+ * majority: 参加者が選択肢から 1 つ選び、票の最も多い選択肢を選んだ人に多数派の点数、最も少ない選択肢を選んだ人に少数派の点数が入る（多数決） /
+ * challenge: 参加者が回答者か観客として参加し、幹事が回答者を 1 人選ぶ。口頭の答えを幹事が判定し、正解なら回答者、不正解なら観客に点数が入る（代表チャレンジ。#427）
  */
-export const GAME_FORMATS = ["quiz", "result", "number", "vote", "keyword", "lottery", "dobon", "majority"] as const;
+export const GAME_FORMATS = [
+  "quiz",
+  "result",
+  "number",
+  "vote",
+  "keyword",
+  "lottery",
+  "dobon",
+  "majority",
+  "challenge",
+] as const;
+
+/** 代表チャレンジの参加のしかた（回答者の希望者・観客）。none は参加の取り消し */
+export const CHALLENGE_ROLES = ["responder", "audience", "none"] as const;
+export type ChallengeRole = (typeof CHALLENGE_ROLES)[number];
+/** 代表チャレンジの判定（正解・不正解） */
+export const CHALLENGE_VERDICTS = ["correct", "wrong"] as const;
+export type ChallengeVerdict = (typeof CHALLENGE_VERDICTS)[number];
 
 /** 形式の名前（管理画面に出す） */
 export const GAME_FORMAT_LABEL: Record<(typeof GAME_FORMATS)[number], string> = {
@@ -359,6 +377,7 @@ export const GAME_FORMAT_LABEL: Record<(typeof GAME_FORMATS)[number], string> = 
   lottery: "抽選",
   dobon: "ドボン",
   majority: "多数決",
+  challenge: "代表チャレンジ",
 };
 /** 形式の名前を言語に合わせて選ぶ */
 export function gameFormatLabel(format: (typeof GAME_FORMATS)[number], lang: "ja" | "en"): string {
@@ -375,6 +394,7 @@ export const GAME_FORMAT_LABEL_EN: Record<(typeof GAME_FORMATS)[number], string>
   lottery: "Lottery",
   dobon: "Bust",
   majority: "Majority",
+  challenge: "Challenge",
 };
 
 /** 合言葉の長さの上限 */
@@ -419,6 +439,7 @@ const oneLine = (max: number) =>
  * - keyword: 合言葉と、別の正解（省くと無し）と、正解した順の範囲ごとの点数（number と同じ形）と、答えられる回数（省くと何度でも）を決める。
  *   choices・slots は送らない
  * - lottery: 引いた順番の範囲ごとの点数（number と同じ形）を決める。choices・slots は送らない
+ * - challenge: 回答者の点数（正解のとき）と観客の点数（不正解のとき）を決める。choices・slots は送らない
  * choiceId・slotId は既存の選択肢・枠を直すときに指定する。新しいものには付けない
  */
 export const gameRequestSchema = z
@@ -477,6 +498,10 @@ export const gameRequestSchema = z
     majorityPoints: points.optional(),
     /** 多数決で、票の最も少ない選択肢を選んだ人に入る点数。省くと 0（入らない） */
     minorityPoints: points.optional(),
+    /** 代表チャレンジで、正解のとき回答者に入る点数。省くと 0（入らない） */
+    responderPoints: points.optional(),
+    /** 代表チャレンジで、不正解のとき観客の全員に入る点数。省くと 0（入らない） */
+    audiencePoints: points.optional(),
     /** 合言葉（参加者には見せない）。合言葉の形式だけ。省くとまだ決めていない（開始できない） */
     keyword: keywordText.optional(),
     /** 合言葉の別の正解（表記の揺れでは吸収できない言い方。例: 花火・fireworks）。合言葉の形式だけ。省くと無し */
@@ -553,6 +578,10 @@ export const gameRequestSchema = z
     message: "多数派・少数派の点数を付けられるのは多数決だけです",
     path: ["majorityPoints"],
   })
+  .refine((v) => v.format === "challenge" || (!v.responderPoints && !v.audiencePoints), {
+    message: "回答者・観客の点数を付けられるのは代表チャレンジだけです",
+    path: ["responderPoints"],
+  })
   .refine((v) => (v.ranks ?? []).every((r) => r.from <= r.to), {
     message: "点数の範囲は、始まりの順位を終わりの順位以下にしてください",
     path: ["ranks"],
@@ -592,7 +621,7 @@ export type GameRequest = z.infer<typeof gameRequestSchema>;
 
 /**
  * ゲームへの答え。クイズは選んだ選択肢、ドボンは選んだ選択肢（1 つ以上、重ねない）、数値予想は数（0〜100 の整数）、
- * 投票は選んだ人、合言葉は言葉、抽選は参加。どれか 1 つ
+ * 投票は選んだ人、合言葉は言葉、抽選は参加、代表チャレンジは参加のしかた。どれか 1 つ
  */
 export const gameAnswerRequestSchema = z
   .object({
@@ -608,15 +637,23 @@ export const gameAnswerRequestSchema = z
     text: keywordText.optional(),
     /** 抽選に参加する */
     entry: z.literal(true).optional(),
+    /** 代表チャレンジに、回答者か観客として参加する（none は取り消し） */
+    role: z.enum(CHALLENGE_ROLES).optional(),
   })
   .refine(
     (v) =>
-      [v.choiceId, v.choiceIds, v.value, v.targetUserId, v.text, v.entry].filter((x) => x !== undefined).length === 1,
+      [v.choiceId, v.choiceIds, v.value, v.targetUserId, v.text, v.entry, v.role].filter((x) => x !== undefined)
+        .length === 1,
     {
       message: "選択肢・数・選んだ人・言葉・参加のどれか 1 つを送ってください",
     },
   );
 export type GameAnswerRequest = z.infer<typeof gameAnswerRequestSchema>;
+
+/** 代表チャレンジで、回答者に選ぶ人 */
+export const approveResponderRequestSchema = z.object({ userId: idSchema });
+/** 代表チャレンジの判定。開催中なら判定して終了し、終了した後なら判定を直す */
+export const judgeChallengeRequestSchema = z.object({ verdict: z.enum(CHALLENGE_VERDICTS) });
 
 export const ROUND_NAME_MAX_LENGTH = 50;
 /** 1 ラウンドに入れられるゲームの数 */

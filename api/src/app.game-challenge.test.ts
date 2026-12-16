@@ -1,0 +1,254 @@
+import { describe, expect, it } from "vitest";
+import { type Client, jpegBytes, useApiTest } from "./test-support.js";
+
+describe("API", () => {
+  const t = useApiTest();
+
+  describe("ゲーム（代表チャレンジ。#427）", () => {
+    let participantSeq = 0;
+    const participant = (name: string) => t.register(name, [3, participantSeq++]);
+    type Participant = Awaited<ReturnType<typeof participant>>;
+    const gamePoints = async (who: Participant) => (await who.request("GET", "/api/me")).body.user.gamePoints ?? 0;
+    const awards = async (who: Participant) => (await who.request("GET", "/api/me")).body.user.gameAwards ?? [];
+    const current = async (who: Participant) => (await who.request("GET", "/api/game/current")).body.game;
+
+    async function createChallenge(admin: Client, extra: Record<string, unknown> = {}) {
+      const res = await admin("POST", "/api/admin/games", {
+        format: "challenge",
+        name: "第 1 問",
+        description: "この曲のタイトルは？",
+        responderPoints: 10,
+        audiencePoints: 3,
+        ...extra,
+      });
+      expect(res.status).toBe(201);
+      return res.body.game as { gameId: string; updatedAt: string };
+    }
+    const join = (who: Participant, gameId: string, role: string) =>
+      who.request("PUT", `/api/game/${gameId}/answer`, { role });
+    const approve = (admin: Client, gameId: string, userId: string) =>
+      admin("POST", `/api/admin/games/${gameId}/responder`, { userId });
+    const judge = (admin: Client, gameId: string, verdict: string) =>
+      admin("POST", `/api/admin/games/${gameId}/judge`, { verdict });
+
+    /** 一郎・二郎が回答者を希望し、三郎が観客、四郎は参加しない開催中のゲーム */
+    async function recruiting(extra: Record<string, unknown> = {}) {
+      const admin = await t.adminClient();
+      const [a, b, c, d] = [
+        await participant("一郎"),
+        await participant("二郎"),
+        await participant("三郎"),
+        await participant("四郎"),
+      ];
+      const { gameId } = await createChallenge(admin, extra);
+      expect((await admin("POST", `/api/admin/games/${gameId}/open`)).status).toBe(200);
+      expect((await join(a, gameId, "responder")).status).toBe(200);
+      expect((await join(b, gameId, "responder")).status).toBe(200);
+      expect((await join(c, gameId, "audience")).status).toBe(200);
+      return { admin, gameId, a, b, c, d };
+    }
+
+    it("回答者・観客の点数を保存し、ほかの形式には付けられない", async () => {
+      const admin = await t.adminClient();
+      const game = await createChallenge(admin);
+      expect(game).toMatchObject({ format: "challenge", status: "draft", responderPoints: 10, audiencePoints: 3 });
+      for (const points of [{ responderPoints: 1 }, { audiencePoints: 1 }]) {
+        const quiz = await admin("POST", "/api/admin/games", { format: "quiz", name: "クイズ", ...points });
+        expect(quiz.status).toBe(400);
+      }
+      expect(
+        (await admin("POST", "/api/admin/games", { format: "challenge", name: "多い", audiencePoints: 101 })).status,
+      ).toBe(400);
+    });
+
+    it("正解なら回答者だけ、不正解なら選ばれなかった希望者を含む観客だけに点数が入り、参加していない人には入らない", async () => {
+      const { admin, gameId, a, b, c, d } = await recruiting();
+      expect((await approve(admin, gameId, a.userId)).body.game).toMatchObject({ responderId: a.userId });
+      // 判定するまでは入らない
+      expect(await Promise.all([a, b, c, d].map(gamePoints))).toEqual([0, 0, 0, 0]);
+      const judged = await judge(admin, gameId, "correct");
+      expect(judged.body.game).toMatchObject({ status: "confirmed", verdict: "correct" });
+      expect(await Promise.all([a, b, c, d].map(gamePoints))).toEqual([10, 0, 0, 0]);
+      expect(await awards(a)).toEqual([{ gameName: "第 1 問", slotName: "回答者（正解）", points: 10 }]);
+
+      // 判定を直すと数え直し、終了した時刻は変わらない
+      const changed = await judge(admin, gameId, "wrong");
+      expect(changed.body.game).toMatchObject({ verdict: "wrong", confirmedAt: judged.body.game.confirmedAt });
+      expect(await Promise.all([a, b, c, d].map(gamePoints))).toEqual([0, 3, 3, 0]);
+      expect(await awards(b)).toEqual([{ gameName: "第 1 問", slotName: "観客（回答者が不正解）", points: 3 }]);
+      // 全員分をまとめて数えるランキングでも同じ
+      const ranking = (await admin("GET", "/api/admin/ranking")).body.ranking;
+      const total = (who: Participant) => ranking.find((e: { userId: string }) => e.userId === who.userId).points;
+      expect([a, b, c, d].map(total)).toEqual([0, 3, 3, 0]);
+
+      // 終了した後に点数を直しても数え直す
+      const edited = await admin("PUT", `/api/admin/games/${gameId}`, {
+        format: "challenge",
+        name: "第 1 問",
+        responderPoints: 10,
+        audiencePoints: 5,
+      });
+      expect(edited.status).toBe(200);
+      expect(await gamePoints(c)).toBe(5);
+    });
+
+    it("回答者が決まるまで、問題文と画像を参加者に返さない。点数は返さない", async () => {
+      const upload = (await (await t.adminClient())("POST", "/api/admin/games/image-upload", {})).body;
+      t.storage.put(upload.upload.fields.key, jpegBytes(1), "");
+      const { imageId } = upload;
+      const { admin, gameId, a, b, d } = await recruiting({ imageId });
+      const before = (await a.request("GET", "/api/game/current")).body;
+      expect(before.game).toMatchObject({ name: "第 1 問", description: "", myRole: "responder" });
+      expect(before.game.responder).toBeUndefined();
+      expect(before.game.imageUrl).toBeUndefined();
+      expect(JSON.stringify(before)).not.toContain("この曲");
+      // 参加の応答にも含めない
+      expect(JSON.stringify((await join(d, gameId, "audience")).body)).not.toContain("この曲");
+      expect(JSON.stringify((await join(d, gameId, "none")).body)).not.toContain("この曲");
+
+      await approve(admin, gameId, a.userId);
+      const mine = await current(a);
+      expect(mine).toMatchObject({ description: "この曲のタイトルは？", myRole: "responder" });
+      expect(mine.imageUrl).toBeTruthy();
+      expect(mine.responder.me).toBe(true);
+      expect(mine.responder.displayName).toContain("一郎");
+      // 選ばれなかった希望者は観客になる。参加していない人には立場が無い
+      expect(await current(b)).toMatchObject({ myRole: "audience", responder: { me: false } });
+      expect((await current(d)).myRole).toBeUndefined();
+      expect(JSON.stringify(mine)).not.toMatch(/responderPoints|audiencePoints|responderId/);
+    });
+
+    it("承認までは切り替えと取り消しができ、押し直すと順番が後ろになる。同じものを押しても順番は変わらない", async () => {
+      const { admin, gameId, a, b, c } = await recruiting();
+      const order = async () =>
+        (await admin("GET", `/api/admin/games/${gameId}/answers`)).body.answers
+          .filter((x: { role: string }) => x.role === "responder")
+          .map((x: { userId: string }) => x.userId);
+      const tick = () => new Promise((resolve) => setTimeout(resolve, 3));
+      await tick();
+      await join(a, gameId, "responder");
+      expect(await order()).toEqual([a.userId, b.userId]);
+      await tick();
+      expect((await join(a, gameId, "none")).body.game.myRole).toBeUndefined();
+      expect(await order()).toEqual([b.userId]);
+      const count = async () =>
+        (await admin("GET", "/api/admin/games")).body.games.find((g: { gameId: string }) => g.gameId === gameId)
+          .answerCount;
+      expect(await count()).toBe(2);
+      // 取り消した人は承認できない
+      expect((await approve(admin, gameId, a.userId)).status).toBe(409);
+      await tick();
+      await join(a, gameId, "responder");
+      await tick();
+      await join(c, gameId, "responder");
+      expect(await order()).toEqual([b.userId, a.userId, c.userId]);
+    });
+
+    it("承認した後は、参加・切り替え・取り消しと、2 人目の承認を断る", async () => {
+      const { admin, gameId, a, b, c, d } = await recruiting();
+      // 観客や参加していない人は承認できない
+      expect((await approve(admin, gameId, c.userId)).status).toBe(409);
+      expect((await approve(admin, gameId, d.userId)).status).toBe(409);
+      expect((await approve(admin, gameId, b.userId)).status).toBe(200);
+      for (const res of [
+        await join(d, gameId, "audience"),
+        await join(c, gameId, "none"),
+        await join(b, gameId, "audience"),
+      ]) {
+        expect(res).toMatchObject({ status: 409, body: { error: "game_closed" } });
+      }
+      expect((await approve(admin, gameId, a.userId)).status).toBe(409);
+      await judge(admin, gameId, "wrong");
+      expect(await Promise.all([a, b, c, d].map(gamePoints))).toEqual([3, 0, 3, 0]);
+    });
+
+    it("参加を保存する間に承認されたら、元に戻して断る（新しい参加は残さず、希望者・観客はそのまま）", async () => {
+      const { admin, gameId, a, b, c, d } = await recruiting();
+      /** 次の保存の直前に、幹事が二郎を承認する */
+      const put = t.repo.putGameAnswer.bind(t.repo);
+      let approved = false;
+      t.repo.putGameAnswer = async (...args) => {
+        if (!approved) {
+          approved = true;
+          expect((await approve(admin, gameId, b.userId)).status).toBe(200);
+        }
+        return put(...args);
+      };
+      const reopen = async () => {
+        approved = false;
+        expect((await admin("DELETE", `/api/admin/games/${gameId}/responder`)).status).toBe(200);
+      };
+      expect((await join(d, gameId, "audience")).status).toBe(409);
+      expect((await t.repo.getGameAnswer(d.userId, gameId))?.role).toBe("none");
+      await reopen();
+      expect((await join(c, gameId, "none")).status).toBe(409);
+      expect((await t.repo.getGameAnswer(c.userId, gameId))?.role).toBe("audience");
+      await reopen();
+      // 承認された本人が、同時に取り消した
+      expect((await join(b, gameId, "none")).status).toBe(409);
+      expect(await current(b)).toMatchObject({ myRole: "responder", responder: { me: true } });
+
+      await judge(admin, gameId, "wrong");
+      expect(await Promise.all([a, b, c, d].map(gamePoints))).toEqual([3, 0, 3, 0]);
+    });
+
+    it("承認を取り消すと募集に戻り、別の人を承認できる。紐づけを解除した人は承認できない", async () => {
+      const { admin, gameId, a, b, d } = await recruiting();
+      expect((await admin("DELETE", `/api/admin/games/${gameId}/responder`)).status).toBe(409);
+      await approve(admin, gameId, a.userId);
+      const revoked = await admin("DELETE", `/api/admin/games/${gameId}/responder`);
+      expect(revoked.body.game).toMatchObject({ status: "open", answerCount: 3 });
+      expect(revoked.body.game.responderId).toBeUndefined();
+      expect(await current(b)).toMatchObject({ description: "", myRole: "responder" });
+      expect((await join(d, gameId, "responder")).status).toBe(200);
+      await admin("POST", `/api/admin/users/${a.userId}/unbind`);
+      expect((await approve(admin, gameId, a.userId)).status).toBe(409);
+      expect((await approve(admin, gameId, d.userId)).status).toBe(200);
+    });
+
+    it("承認と判定をしないと終了できない。中断・終了の取り消しで、参加は残り回答者と判定は消える", async () => {
+      const { admin, gameId, a, c } = await recruiting();
+      const post = (action: string) => admin("POST", `/api/admin/games/${gameId}/${action}`);
+      expect((await judge(admin, gameId, "correct")).status).toBe(409);
+      await approve(admin, gameId, a.userId);
+      // 判定の無い「終了」は受け付けない
+      expect((await post("confirm")).status).toBe(409);
+      expect((await judge(admin, gameId, "maybe")).status).toBe(400);
+
+      const stopped = (await post("stop")).body.game;
+      expect(stopped).toMatchObject({ status: "draft", answerCount: 3 });
+      expect(stopped.responderId).toBeUndefined();
+      expect((await judge(admin, gameId, "correct")).status).toBe(409);
+
+      await post("open");
+      await approve(admin, gameId, a.userId);
+      await judge(admin, gameId, "wrong");
+      expect(await gamePoints(c)).toBe(3);
+      const undone = (await post("unconfirm")).body.game;
+      expect(undone).toMatchObject({ status: "draft", answerCount: 3 });
+      expect(undone.responderId).toBeUndefined();
+      expect(undone.verdict).toBeUndefined();
+      expect(await gamePoints(c)).toBe(0);
+    });
+
+    it("ラウンドに入れられず、ほかの形式では承認・判定ができない", async () => {
+      const admin = await t.adminClient();
+      const a = await participant("一郎");
+      const { gameId } = await createChallenge(admin);
+      const created = await admin("POST", "/api/admin/rounds", { name: "第 1 部", gameIds: [gameId] });
+      expect(created.status).toBe(409);
+      const empty = (await admin("POST", "/api/admin/rounds", { name: "第 1 部", gameIds: [] })).body.round;
+      const added = await admin("PUT", `/api/admin/rounds/${empty.roundId}`, { name: "第 1 部", gameIds: [gameId] });
+      expect(added.status).toBe(409);
+
+      const lottery = (await admin("POST", "/api/admin/games", { format: "lottery", name: "抽選" })).body.game;
+      await admin("POST", `/api/admin/games/${lottery.gameId}/open`);
+      expect((await join(a, lottery.gameId, "responder")).status).toBe(400);
+      expect((await approve(admin, lottery.gameId, a.userId)).status).toBe(400);
+      expect((await judge(admin, lottery.gameId, "correct")).status).toBe(400);
+      // 管理者でなければ、承認も判定もできない
+      expect((await approve(a.request, gameId, a.userId)).status).toBe(401);
+      expect((await judge(a.request, gameId, "correct")).status).toBe(401);
+    });
+  });
+});

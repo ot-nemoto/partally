@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { gameBannerText } from "./game-banner.js";
 import {
   dobonResult,
   dobonResultLabel,
   formatRankRange,
   GAME_FORMAT_RULES,
+  gameConfirmProblem,
   gameStartProblem,
   hasGameAnswers,
   hasGameChoices,
@@ -183,10 +185,29 @@ describe("形式ごとの決まり", () => {
       "lottery",
       "dobon",
       "majority",
+      "challenge",
     ]);
     expect(GAME_FORMATS.filter((format) => hasGameRanks({ format }))).toEqual(["number", "vote", "keyword", "lottery"]);
     expect(GAME_FORMATS.filter((format) => hasGameChoices({ format }))).toEqual(["quiz", "dobon", "majority"]);
-    expect(GAME_FORMATS.map(rankUnit)).toEqual(["位", "位", "位", "位", "番目", "等", "位", "位"]);
+    expect(GAME_FORMATS.map(rankUnit)).toEqual(["位", "位", "位", "位", "番目", "等", "位", "位", "位"]);
+  });
+});
+
+describe("代表チャレンジ（#427）", () => {
+  const game = { format: "challenge" as const, slots: [], ranks: [] };
+  it("回答者と判定がそろうまで終了できない", () => {
+    expect(gameConfirmProblem(game)).toContain("承認");
+    expect(gameConfirmProblem({ ...game, responderId: "u1" })).toContain("承認");
+    expect(gameConfirmProblem({ ...game, responderId: "u1", verdict: "wrong" })).toBeUndefined();
+  });
+
+  it("お知らせは、参加したか・回答者が決まったかで変わる", () => {
+    const current = { gameId: "g", format: "challenge" as const, name: "第 1 問", description: "", choices: [] };
+    const note = (extra: object, lang?: "ja" | "en") => gameBannerText({ ...current, ...extra }, lang).note;
+    expect(note({})).toBe("第 1 問・タップして参加する");
+    expect(note({ myRole: "audience" })).toBe("第 1 問・参加済み");
+    expect(note({ responder: { displayName: "一郎", me: false } })).toBe("第 1 問・回答者は 一郎 さん");
+    expect(note({ responder: { displayName: "一郎", me: true } }, "en")).toBe("第 1 問 · You’re the responder");
   });
 });
 

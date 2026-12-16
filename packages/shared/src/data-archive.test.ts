@@ -15,6 +15,8 @@ const game = (g: Partial<GameArchiveItem> & Pick<GameArchiveItem, "format" | "na
   voterPoints: 0,
   majorityPoints: 0,
   minorityPoints: 0,
+  responderPoints: 0,
+  audiencePoints: 0,
   ...g,
 });
 const settings: SettingsArchive = {

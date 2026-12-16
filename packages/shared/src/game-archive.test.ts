@@ -12,6 +12,8 @@ const base = {
   voterPoints: 0,
   majorityPoints: 0,
   minorityPoints: 0,
+  responderPoints: 0,
+  audiencePoints: 0,
 };
 const ranks = [
   { from: 1, to: 1, points: 10 },
@@ -58,6 +60,7 @@ const games: GameArchiveItem[] = [
     majorityPoints: 10,
     minorityPoints: 5,
   },
+  { ...base, format: "challenge", name: "代表チャレンジ", responderPoints: 10, audiencePoints: 3 },
 ];
 const manifest = (list: unknown[], extra: Record<string, unknown> = {}) =>
   strToU8(

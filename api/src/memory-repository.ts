@@ -1,6 +1,7 @@
-import type { GameStatus, PhotoStatus, Settings } from "@partally/shared";
+import type { ChallengeVerdict, GameStatus, PhotoStatus, Settings } from "@partally/shared";
 import {
   type AdminLoginAttempt,
+  type ChallengeJudgement,
   DEFAULT_SETTINGS,
   EpithetTakenError,
   type EventEndRecord,
@@ -401,14 +402,41 @@ export class MemoryRepository implements Repository {
     return clone(game);
   }
 
-  async changeGameStatus(gameId: string, from: GameStatus, to: GameStatus, at: string, drawOrder?: string[]) {
+  async changeGameStatus(
+    gameId: string,
+    from: GameStatus,
+    to: GameStatus,
+    at: string,
+    drawOrder?: string[],
+    judgement?: ChallengeJudgement,
+  ) {
     const game = this.games.get(gameId);
     if (!game) throw new NotFoundError();
     if (game.status !== from || from === to) throw new InvalidStateError();
+    if (judgement && game.responderId !== judgement.responderId) throw new InvalidStateError();
     if (to === "open" && this.openState !== undefined) throw new GameAlreadyOpenError();
     if (to === "open") this.openState = { gameIds: [gameId] };
     if (from === "open") this.openState = undefined;
     applyStatus(game, from, to, at, drawOrder);
+    if (judgement) game.verdict = judgement.verdict;
+    return clone(game);
+  }
+
+  async setResponder(gameId: string, from: string | undefined, to: string | undefined, at: string) {
+    const game = this.games.get(gameId);
+    if (!game) throw new NotFoundError();
+    if (game.status !== "open" || game.responderId !== from) throw new InvalidStateError();
+    if (to === undefined) delete game.responderId;
+    else game.responderId = to;
+    game.updatedAt = at;
+    return clone(game);
+  }
+
+  async setVerdict(gameId: string, verdict: ChallengeVerdict, at: string) {
+    const game = this.games.get(gameId);
+    if (!game) throw new NotFoundError();
+    if (game.status !== "confirmed" || game.verdict === undefined) throw new InvalidStateError();
+    Object.assign(game, { verdict, updatedAt: at });
     return clone(game);
   }
 
@@ -601,7 +629,15 @@ function clone<T>(value: T): T {
 
 /** 状態を変え、開始・終了の時刻を付ける（終了から戻すときは終了の時刻と抽選の順番を消す） */
 function applyStatus(
-  target: { status: GameStatus; updatedAt: string; openedAt?: string; confirmedAt?: string; drawOrder?: string[] },
+  target: {
+    status: GameStatus;
+    updatedAt: string;
+    openedAt?: string;
+    confirmedAt?: string;
+    drawOrder?: string[];
+    responderId?: string;
+    verdict?: ChallengeVerdict;
+  },
   from: GameStatus,
   to: GameStatus,
   at: string,
@@ -616,7 +652,10 @@ function applyStatus(
   if (from === "confirmed") {
     delete target.confirmedAt;
     delete target.drawOrder;
+    delete target.verdict;
   }
+  // 下書きに戻したら、代表チャレンジの回答者は選び直す（参加は残る）
+  if (to === "draft") delete target.responderId;
   target.status = to;
   target.updatedAt = at;
 }

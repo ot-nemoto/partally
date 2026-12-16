@@ -1,4 +1,12 @@
-import type { GAME_FORMATS, POINT_KEYS, RoundMode, ScheduleColor, TIE_BREAK_KEYS } from "./schemas.js";
+import type {
+  ChallengeRole,
+  ChallengeVerdict,
+  GAME_FORMATS,
+  POINT_KEYS,
+  RoundMode,
+  ScheduleColor,
+  TIE_BREAK_KEYS,
+} from "./schemas.js";
 
 export type UserStatus = "active" | "unbound";
 export type TokenStatus = "unbound" | "bound";
@@ -460,6 +468,14 @@ export interface GameDto {
   majorityPoints: number;
   /** 多数決で、票の最も少ない選択肢を選んだ人に入る点数（0 なら入らない） */
   minorityPoints: number;
+  /** 代表チャレンジで、正解のとき回答者に入る点数（0 なら入らない） */
+  responderPoints: number;
+  /** 代表チャレンジで、不正解のとき観客の全員に入る点数（0 なら入らない） */
+  audiencePoints: number;
+  /** 代表チャレンジで、幹事が承認した回答者。承認するまで無い（中断・終了の取り消しで消える） */
+  responderId?: string;
+  /** 代表チャレンジの判定。終了するまで無い */
+  verdict?: ChallengeVerdict;
   /** 合言葉（管理画面だけ） */
   keyword?: string;
   /** 合言葉の別の正解（管理画面だけ。無ければ空） */
@@ -514,6 +530,13 @@ export interface CurrentGameDto {
   myKeywordAttemptsLeft?: number;
   /** 抽選で、自分が参加したか */
   myEntry?: boolean;
+  /**
+   * 代表チャレンジで、自分の参加のしかた。参加していなければ無い。
+   * 回答者が決まった後は、選ばれなかった希望者も観客（audience）になる
+   */
+  myRole?: Exclude<ChallengeRole, "none">;
+  /** 代表チャレンジで、承認された回答者。決まるまでは無く、その間は問題文と画像も返さない（#427） */
+  responder?: { displayName: string; me: boolean };
 }
 
 /** 投票で選べる人 */
@@ -596,6 +619,8 @@ export interface GameAnswerDto {
   text?: string;
   /** 抽選に参加した */
   entry?: boolean;
+  /** 代表チャレンジの参加のしかた（押したもの。none は取り消した人） */
+  role?: ChallengeRole;
   answeredAt: string;
 }
 
@@ -643,7 +668,7 @@ export interface GameResultsResponse {
 
 export interface GameAwardDto {
   gameName: string;
-  /** 結果入力なら枠の名前、クイズなら選んだ選択肢、ドボンなら「当たり N 個」か「ドボン」、多数決なら多数派・少数派と選んだ選択肢（例: 多数派（犬派））、数値予想なら順位と答えた数（例: 3 位（予想 42））、投票なら順位と票数（例: 1 位（5 票））か「投票」、合言葉なら正解した順（例: 3 番目に正解）、抽選なら当たった範囲（例: 2〜5 等に当選） */
+  /** 結果入力なら枠の名前、クイズなら選んだ選択肢、ドボンなら「当たり N 個」か「ドボン」、多数決なら多数派・少数派と選んだ選択肢（例: 多数派（犬派））、数値予想なら順位と答えた数（例: 3 位（予想 42））、投票なら順位と票数（例: 1 位（5 票））か「投票」、合言葉なら正解した順（例: 3 番目に正解）、抽選なら当たった範囲（例: 2〜5 等に当選）、代表チャレンジなら「回答者（正解）」か「観客（回答者が不正解）」 */
   slotName: string;
   points: number;
 }

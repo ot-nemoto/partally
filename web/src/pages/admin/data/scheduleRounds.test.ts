@@ -13,6 +13,8 @@ const game = (name: string, round?: GameArchiveItem["round"]): GameArchiveItem =
   voterPoints: 0,
   majorityPoints: 0,
   minorityPoints: 0,
+  responderPoints: 0,
+  audiencePoints: 0,
   ...(round ? { round } : {}),
 });
 const item = (name: string, position: number, startMinute: number, durationMinutes = 30): ScheduleFileRoundItem => ({
