@@ -296,3 +296,31 @@ export async function choosePhoto(page: Page, file?: { name: string; mimeType: s
   await page.getByRole("button", { name: "写真を選ぶ" }).click();
   await (await chooser).setFiles(chosen);
 }
+
+/** 管理画面のゲームのカード（名前で探す） */
+export const gameCard = (page: Page, name: string) =>
+  page.locator("article.game-card").filter({ has: page.getByRole("heading", { name, exact: true }) });
+
+/** 参加者のホームの、そのゲームで点数が入った行 */
+export const awardOf = (page: Page, gameName: string) => page.locator(".game-awards li", { hasText: gameName });
+
+/** 管理画面で、そのゲームの「回答者を見る」を開く */
+export async function openAnswers(adm: Page, name: string) {
+  await adm.goto("/admin/games");
+  await gameCard(adm, name).getByRole("button", { name: "回答者を見る" }).click();
+  return adm.locator("dialog.game-dialog[open]");
+}
+
+/**
+ * 幹事の画面が読む答えがそろうまで待つ。デプロイした環境では、答えた直後の一覧は少し遅れて反映される（DynamoDB の索引）。
+ * 「終了」の確認の人数と「回答者を見る」は開いたときに 1 回しか読まないので、開く前に呼ぶ（#433）
+ */
+export async function waitForAnswers(
+  admin: AdminApi,
+  gameId: string,
+  ready: (answers: { userId: string; role?: string }[]) => boolean,
+) {
+  await expect
+    .poll(async () => ready((await admin.get(`/admin/games/${gameId}/answers`)).answers), { timeout: 15_000 })
+    .toBe(true);
+}
