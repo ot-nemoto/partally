@@ -777,6 +777,14 @@ test.describe("ラウンド", () => {
     await setLimit("30");
     await expect(rCard.getByRole("timer")).toContainText(/残り (30:00|2[89]:\d\d)/);
     await expect(a.page.getByRole("timer")).toContainText(/残り (30:00|2[89]:\d\d)/, { timeout: 15_000 });
+    // 終わる時刻は、編集した時刻ではなく開始した時刻の 30 分後
+    const minutesFromOpen = async () => {
+      const live = (await admin.get("/admin/rounds")).rounds.find(
+        (r: { roundId: string }) => r.roundId === round.roundId,
+      );
+      return (Date.parse(live.endsAt) - Date.parse(live.openedAt)) / 60_000;
+    };
+    await expect.poll(minutesFromOpen).toBe(30);
     // 空欄にすると制限時間が無くなり、ラウンドは開催中のまま
     await setLimit("");
     await expect(rCard.getByRole("timer")).toHaveCount(0);
@@ -1692,6 +1700,8 @@ test.describe("形式別", () => {
   test("P1 代表チャレンジ：押すとすぐ参加でき、承認するまで問題は見えない。幹事が「正解」「不正解」で判定すると、回答者か観客に点数が入る（#427・#429）", async ({
     browser,
   }) => {
+    // 5 人の画面の自動の読み直しを何度も待つので、遅い環境でも足りるようにする
+    test.setTimeout(120_000);
     const a = await participant(browser, admin, unique("代表 一郎"));
     const b = await participant(browser, admin, unique("代表 二郎"));
     const c = await participant(browser, admin, unique("代表 三郎"));

@@ -941,7 +941,8 @@ test("P2 取り込んでいる間にタブを閉じようとすると、ブラ�
   release();
   await expect(adm.getByText("取り込みました。", { exact: true })).toBeVisible();
   await expect(dialog).toHaveCount(0);
-  expect(await prizesNamed(name)).toHaveLength(1);
+  // 一覧への反映が遅れることがあるので、待って確かめる
+  await expect.poll(() => prizesNamed(name)).toHaveLength(1);
   const closed = adm.waitForEvent("close");
   await adm.close({ runBeforeUnload: true });
   await closed;
