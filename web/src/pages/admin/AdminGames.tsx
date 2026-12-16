@@ -109,11 +109,14 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
 
   const load = useCallback(async () => {
     try {
-      const [g, u, t, r] = await Promise.all([
-        api<GamesResponse>("GET", "/admin/games"),
+      // ゲームはラウンドの後に読む。間に自動で次の問題へ切り替わっても、ラウンドだけが新しくなって前の問題の表示が残らないように
+      // （ラウンドのほうが古いだけなら、時間を過ぎているのでもう一度読み直す。#421）
+      const [[r, g], u, t] = await Promise.all([
+        api<RoundsResponse>("GET", "/admin/rounds").then(
+          async (rounds) => [rounds, await api<GamesResponse>("GET", "/admin/games")] as const,
+        ),
         api<UsersResponse>("GET", "/admin/users"),
         api<TokensResponse>("GET", "/admin/tokens"),
-        api<RoundsResponse>("GET", "/admin/rounds"),
       ]);
       setRounds(mergeRounds(r.rounds));
       const labels = new Map(t.tokens.flatMap((tok) => (tok.userId ? [[tok.userId, tok.label] as const] : [])));

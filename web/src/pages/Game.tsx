@@ -91,7 +91,7 @@ export function Game() {
   }
 
   // 1 問ずつ出すラウンドでは round が無く、問題が直接切り替わるので、key で作り直して前の問題の表示を残さない
-  // 制限時間があれば残り時間を出し、時間になったら読み直す（サーバがラウンドを終了する）
+  // 制限時間があれば残り時間を出し、時間になったら読み直す（サーバがラウンドを終了する・次の問題に切り替える）
   const timer = endsAt && <RoundTimer endsAt={endsAt} onTimeUp={() => void refreshGames()} />;
   if (!round) {
     return (
@@ -141,7 +141,7 @@ function GameItem(props: {
   onDecided?: (gameId: string) => void;
 }) {
   const { game, onUndecidedChange } = props;
-  const { setGame, closeGames, refreshGames } = useParticipant();
+  const { setGame, refreshGames } = useParticipant();
   const [sending, setSending] = useState<string>();
   const [error, setError] = useState<string>();
   const gameId = game.gameId;
@@ -164,10 +164,9 @@ function GameItem(props: {
       if (isGameAnswered(res.game)) props.onDecided?.(gameId);
       return res;
     } catch (e) {
-      // 次の確認を待たずに「終わりました」に切り替える
-      if (e instanceof ApiError && e.code === "game_closed") closeGames();
+      // もう終わっていた: 次の確認を待たずに読み直し、「終わりました」か、1 問ずつ出すラウンドなら次の問題に切り替える（#421）。
       // 別の端末などで先に答えていた: 今の答えを読み直して見せる
-      else if (e instanceof ApiError && e.code === "already_answered") await refreshGames();
+      if (e instanceof ApiError && (e.code === "game_closed" || e.code === "already_answered")) await refreshGames();
       else setError(errorMessage(e));
     } finally {
       setSending(undefined);
@@ -182,7 +181,7 @@ function GameItem(props: {
       error={error}
       onAnswer={answer}
       loadCandidates={loadCandidates}
-      onClosed={closeGames}
+      onClosed={refreshGames}
       onUndecidedChange={props.onUndecidedChange && changeUndecided}
     />
   );

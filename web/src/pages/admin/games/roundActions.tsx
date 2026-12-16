@@ -258,7 +258,7 @@ export function RoundControls(props: {
   actions: ReturnType<typeof useRoundActions>;
   /** ゲームかラウンドが開催中（開始できない） */
   hasOpen: boolean;
-  /** 時間になったら読み直す（一覧を読むとサーバが終了する） */
+  /** 時間になったら読み直す（一覧を読むとサーバが終了する・次の問題に切り替える） */
   onTimeUp: () => void;
 }) {
   const { round: r, view, actions } = props;
@@ -279,7 +279,9 @@ export function RoundControls(props: {
         )}
         {r.timeLimitMinutes !== undefined && r.status !== "open" && (
           <span className="muted small round-time-limit">
-            {t(`制限時間 ${r.timeLimitMinutes} 分`, `${r.timeLimitMinutes} min limit`)}
+            {view.sequential
+              ? t(`1 問ごとの制限時間 ${r.timeLimitMinutes} 分`, `${r.timeLimitMinutes} min limit per question`)
+              : t(`制限時間 ${r.timeLimitMinutes} 分`, `${r.timeLimitMinutes} min limit`)}
           </span>
         )}
         {view.showStart && (
@@ -317,7 +319,9 @@ export function RoundControls(props: {
           </button>
         )}
       </header>
-      {r.status === "open" && r.endsAt && <RoundTimer endsAt={r.endsAt} onTimeUp={props.onTimeUp} className="small" />}
+      {r.status === "open" && r.endsAt && (
+        <RoundTimer endsAt={r.endsAt} onTimeUp={props.onTimeUp} className="small" toNext={view.showNext} />
+      )}
       {problems.length > 0 && (
         <div id={problemId} className="game-problem small">
           <p>

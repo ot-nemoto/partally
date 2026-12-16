@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { roundProgress } from "./round.js";
+import { roundEndsAt, roundProgress } from "./round.js";
 
 const g = (gameId: string, status: "draft" | "open" | "confirmed") => ({ gameId, status });
 
@@ -23,5 +23,27 @@ describe("roundProgress", () => {
 
   it("全問を終了すると、出している問題も次も無い", () => {
     expect(roundProgress([g("a", "confirmed"), g("b", "confirmed")])).toEqual({ done: 2, total: 2 });
+  });
+});
+
+describe("roundEndsAt", () => {
+  const openedAt = "2026-01-01T00:00:00.000Z";
+  const questionOpenedAt = "2026-01-01T00:05:00.000Z";
+
+  it("まとめて出すラウンドは、開始の時刻から数える（#380）", () => {
+    expect(roundEndsAt({ status: "open", openedAt, questionOpenedAt, timeLimitMinutes: 3 })).toBe(
+      "2026-01-01T00:03:00.000Z",
+    );
+  });
+
+  it("1 問ずつ出すラウンドは、今の問題を出した時刻から数える。その時刻が無い前の版のラウンドは、開始の時刻から（#421）", () => {
+    const round = { status: "open" as const, mode: "sequential" as const, openedAt, timeLimitMinutes: 3 };
+    expect(roundEndsAt({ ...round, questionOpenedAt })).toBe("2026-01-01T00:08:00.000Z");
+    expect(roundEndsAt(round)).toBe("2026-01-01T00:03:00.000Z");
+  });
+
+  it("制限時間が無いか、開始中でなければ無し", () => {
+    expect(roundEndsAt({ status: "open", openedAt })).toBeUndefined();
+    expect(roundEndsAt({ status: "confirmed", openedAt, timeLimitMinutes: 3 })).toBeUndefined();
   });
 });
