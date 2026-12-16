@@ -3,15 +3,16 @@ import { useCallback, useEffect, useState } from "react";
 import { api, errorMessage } from "../../../api";
 import { confirmDialog } from "../../../components/ConfirmDialog";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
+import { useOnReload } from "../../../hooks/useReload";
 import { people, pts, tr, useT } from "../../../i18n";
 
-/** 募集中の希望者を読み直す間隔（参加者の画面の確認と同じくらい） */
+/** 開催中に参加した人を読み直す間隔（参加者の画面の確認と同じくらい） */
 const REFRESH_MS = 3_000;
 
 /**
  * 代表チャレンジのカードの中身（#427）。募集中は回答者の希望者を押した順に出して 1 人を承認し、
  * 承認した後は「正解」「不正解」で判定して終了する。終了した後は判定を直せる。
- * 希望者は開催中だけ自動で読み直す（参加者は押した時点で参加するので、幹事が「更新」を押さなくても並ぶように）
+ * 参加した人は開催中だけ自動で読み直す（幹事が「更新」を押さなくても希望者が並び、承認した後に 1 度読めなくても判定できるように。#429）
  */
 export function ChallengePanel(props: {
   game: GameDto;
@@ -39,9 +40,14 @@ export function ChallengePanel(props: {
     if (status !== "draft") void load();
   }, [status, responderId, load]);
   const refresh = useCallback(() => {
-    if (recruiting) void load();
-  }, [recruiting, load]);
+    if (status === "open") void load();
+  }, [status, load]);
   useAutoRefresh(refresh, REFRESH_MS);
+  useOnReload(
+    useCallback(() => {
+      if (status !== "draft") void load();
+    }, [status, load]),
+  );
 
   const nameOf = (a: { displayName?: string }) => a.displayName ?? t("（不明なユーザ）", "(unknown user)");
   const joined = data?.answers.filter((a) => a.role === "responder" || a.role === "audience") ?? [];
@@ -58,9 +64,18 @@ export function ChallengePanel(props: {
     </p>
   );
 
-  const approve = (a: GameAnswersResponse["answers"][number]) =>
-    run(() => api<GameResponse>("POST", `/admin/games/${gameId}/responder`, { userId: a.userId })).then(load);
-  const revoke = () => run(() => api<GameResponse>("DELETE", `/admin/games/${gameId}/responder`));
+  // 一覧は自動で変わるので、押した人の名前を出して確かめる（承認すると問題が全員に見え、取り消しても見えたことは戻せない）
+  const approve = async (a: GameAnswersResponse["answers"][number]) => {
+    const question = tr(
+      `${nameOf(a)} さんを回答者に承認します。参加を締め切り、全員に問題が見えます。よろしいですか？`,
+      `Approve ${nameOf(a)} as the responder? Entry closes and everyone sees the question.`,
+    );
+    if (!(await confirmDialog(question))) return;
+    await run(() => api<GameResponse>("POST", `/admin/games/${gameId}/responder`, { userId: a.userId }));
+    await load();
+  };
+  const revoke = () =>
+    run(() => api<GameResponse>("DELETE", `/admin/games/${gameId}/responder`, { userId: responderId }));
   const judge = async (verdict: ChallengeVerdict) => {
     const ja = verdict === "correct" ? "正解" : "不正解";
     const en = verdict === "correct" ? "correct" : "wrong";
@@ -85,7 +100,14 @@ export function ChallengePanel(props: {
             `Judge as ${en} and end “${game.name}”? ${award}`,
           );
     if (!(await confirmDialog(question))) return;
-    await run(() => api<GameResponse>("POST", `/admin/games/${gameId}/judge`, { verdict }));
+    await run(() =>
+      api<GameResponse>("POST", `/admin/games/${gameId}/judge`, {
+        verdict,
+        // 確認に出した回答者と判定のままのときだけ受け付けてもらう
+        responderId,
+        currentVerdict: game.verdict ?? null,
+      }),
+    );
   };
 
   if (status === "draft") return points;

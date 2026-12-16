@@ -18,7 +18,7 @@ import {
 } from "@partally/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NavLink } from "react-router-dom";
-import { api, errorMessage } from "../../api";
+import { ApiError, api, errorMessage } from "../../api";
 import { confirmDialog } from "../../components/ConfirmDialog";
 import { PageTitle } from "../../components/PageTitle";
 import { StatusFilter, useShownStatuses } from "../../components/StatusFilter";
@@ -173,6 +173,8 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
       else await load();
     } catch (e) {
       alert(errorMessage(e));
+      // ほかの幹事が先に変えていて断られたときは、今の状態を出す（#429）
+      if (e instanceof ApiError && e.status === 409) await load();
     } finally {
       setBusy(false);
     }

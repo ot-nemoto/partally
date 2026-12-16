@@ -623,8 +623,11 @@ export interface Repository {
    * @throws NotFoundError / InvalidStateError 開催中でない・今の回答者が from でない
    */
   setResponder(gameId: string, from: string | undefined, to: string | undefined, at: string): Promise<GameRecord>;
-  /** 終了した代表チャレンジの判定を直す（終了した時刻はそのまま）。@throws NotFoundError / InvalidStateError 判定して終了したゲームでない */
-  setVerdict(gameId: string, verdict: ChallengeVerdict, at: string): Promise<GameRecord>;
+  /**
+   * 終了した代表チャレンジの判定を直す（終了した時刻はそのまま）。from は読んだときの回答者と判定。
+   * @throws NotFoundError / InvalidStateError 終了していない・回答者か判定が from でない
+   */
+  setVerdict(gameId: string, from: ChallengeJudgement, verdict: ChallengeVerdict, at: string): Promise<GameRecord>;
   /** 開催中のゲームの ID */
   /** 開催中のもの。無ければ undefined */
   getOpenState(): Promise<OpenState | undefined>;

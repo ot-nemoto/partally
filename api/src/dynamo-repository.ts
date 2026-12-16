@@ -1092,11 +1092,17 @@ export class DynamoRepository implements Repository {
     });
   }
 
-  async setVerdict(gameId: string, verdict: ChallengeVerdict, at: string) {
+  async setVerdict(gameId: string, from: ChallengeJudgement, verdict: ChallengeVerdict, at: string) {
     return this.updateChallenge(gameId, {
       UpdateExpression: "SET updatedAt = :at, verdict = :verdict",
-      ConditionExpression: "#status = :confirmed AND attribute_exists(verdict)",
-      ExpressionAttributeValues: { ":at": at, ":verdict": verdict, ":confirmed": "confirmed" },
+      ConditionExpression: "#status = :confirmed AND responderId = :responderId AND verdict = :from",
+      ExpressionAttributeValues: {
+        ":at": at,
+        ":verdict": verdict,
+        ":confirmed": "confirmed",
+        ":responderId": from.responderId,
+        ":from": from.verdict,
+      },
     });
   }
 

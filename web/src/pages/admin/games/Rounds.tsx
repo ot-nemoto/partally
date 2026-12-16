@@ -393,7 +393,7 @@ function RoundDialog(props: {
           <>
             <h3 className="small">
               {t(
-                "追加できるゲーム（下書きで、ほかのラウンドに入っていないもの）",
+                "追加できるゲーム（下書きで、ほかのラウンドに入っていないもの。代表チャレンジは入れられません）",
                 "Games you can add (drafts not in another round; Challenge games can’t be added)",
               )}
             </h3>

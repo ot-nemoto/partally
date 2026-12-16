@@ -95,6 +95,9 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     if (game.responderId !== undefined) return closed();
     for (let tries = 0; ; tries++) {
       const existing = await repo.getGameAnswer(userId, game.gameId, { consistent: true });
+      // 前の参加を読んだ後でも確かめる。承認の後に保存された参加（同じ人のもう 1 つの操作が、これから元に戻すもの）を
+      // 「前の参加」として上書きし、元に戻すときに残してしまわないように（#429）
+      if ((await repo.getGame(game.gameId))?.responderId !== undefined) return closed();
       if ((existing?.role ?? "none") === role) {
         return c.json({ game: toCurrentGameDto(game, existing, imageUrlOf) } satisfies GameAnswerResponse);
       }
@@ -840,12 +843,16 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
 
   // 判定の前に承認を取り消し、募集に戻す（参加はそのまま残る）
   app.delete("/admin/games/:gameId/responder", async (c) => {
+    const body = await parseBody(c, approveResponderRequestSchema);
+    if (!body.ok) return body.response;
     const game = await repo.getGame(c.req.param("gameId"));
     if (!game) return fail(c, 404, "not_found");
     if (game.format !== "challenge") return fail(c, 400, "bad_request", NOT_CHALLENGE_MESSAGE);
     if (game.responderId === undefined) return fail(c, 409, "invalid_state", "回答者が決まっていません");
+    // 古い画面から、ほかの幹事が承認し直した別の人の承認を消さないように（#429）
+    if (game.responderId !== body.data.userId) return fail(c, 409, "invalid_state", CHALLENGE_CHANGED_MESSAGE);
     return challengeResponse(c, CHALLENGE_CHANGED_MESSAGE, () =>
-      repo.setResponder(game.gameId, game.responderId, undefined, now().toISOString()),
+      repo.setResponder(game.gameId, body.data.userId, undefined, now().toISOString()),
     );
   });
 
@@ -856,18 +863,22 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     const game = await repo.getGame(c.req.param("gameId"));
     if (!game) return fail(c, 404, "not_found");
     if (game.format !== "challenge") return fail(c, 400, "bad_request", NOT_CHALLENGE_MESSAGE);
-    const { verdict } = body.data;
-    if (game.status === "confirmed") {
-      return challengeResponse(c, CHALLENGE_CHANGED_MESSAGE, () =>
-        repo.setVerdict(game.gameId, verdict, now().toISOString()),
-      );
-    }
-    if (game.status !== "open" || game.responderId === undefined) {
+    const { verdict, responderId, currentVerdict } = body.data;
+    if (game.status === "draft" || game.responderId === undefined) {
       return fail(c, 409, "invalid_state", "回答者を承認してから判定してください");
+    }
+    // 画面が見ている回答者・判定と違えば断る（確認に出ていた人と違う人に点数が入らないように。#429）
+    if (game.responderId !== responderId || (game.verdict ?? null) !== currentVerdict) {
+      return fail(c, 409, "invalid_state", CHALLENGE_CHANGED_MESSAGE);
+    }
+    if (currentVerdict !== null) {
+      return challengeResponse(c, CHALLENGE_CHANGED_MESSAGE, () =>
+        repo.setVerdict(game.gameId, { responderId, verdict: currentVerdict }, verdict, now().toISOString()),
+      );
     }
     return changeGameStatus(c, game, "confirmed", CHALLENGE_CHANGED_MESSAGE, {
       verdict,
-      responderId: game.responderId,
+      responderId,
     });
   });
 
