@@ -662,3 +662,10 @@ export const roundOrderRequestSchema = z.object({ roundIds: z.array(idSchema) })
  */
 export const nextQuestionRequestSchema = z.object({ currentGameId: idSchema.nullable() });
 export type NextQuestionRequest = z.infer<typeof nextQuestionRequestSchema>;
+
+/**
+ * ラウンドの中断。1 問ずつ出すラウンドでは、currentGameId（画面が見ている問題。問題と問題の間なら null）が今の問題と違えば断る
+ * （古い画面から、終了した問題のポイントを知らないまま消さないように。#420）。本文や currentGameId を省くと確かめない
+ */
+export const stopRoundRequestSchema = z.object({ currentGameId: idSchema.nullable().optional() }).optional();
+export type StopRoundRequest = NonNullable<z.infer<typeof stopRoundRequestSchema>>;

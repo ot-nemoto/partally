@@ -624,11 +624,66 @@ test.describe("ラウンド", () => {
     // 2 問目の途中の中断: 1 回でラウンドと全問が下書きに戻り、終了した 1 問目のポイントも消える（確認で知らせる）
     await pause.click();
     await expect(confirm).toContainText("終了した 1 問で入ったポイントは消えます。");
+    await expect(confirm).not.toContainText("引き直し");
     await acceptConfirm(adm);
     await expect(header.locator(".status")).toHaveText("下書き");
     await expect(rCard.getByRole("button", { name: "開始" })).toBeVisible();
     expect([(await getGame(q1.gameId)).status, (await getGame(q2.gameId)).status]).toEqual(["draft", "draft"]);
     expect(await homePoints(a.page)).toBe(0);
+  });
+
+  test("P2 古い画面からラウンドを中断すると断って読み直し、終了した抽選があれば、中断と終了の取り消しの確認に引き直しになることが出る（#420）", async ({
+    browser,
+  }) => {
+    const lottery = await createGame({ format: "lottery", name: "戻す抽選", ranks: [{ from: 1, to: 1, points: 30 }] });
+    const quiz = await createQuiz("抽選の次の問題", 5);
+    const { round } = await admin.post("/admin/rounds", {
+      name: unique("抽選から 1 問ずつ"),
+      mode: "sequential",
+      gameIds: [lottery.gameId, quiz.gameId],
+    });
+    await admin.post(`/admin/rounds/${round.roundId}/open`);
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/games/rounds");
+    const rCard = roundCard(adm, round.name);
+    const header = rCard.locator("header");
+    const confirm = adm.locator("dialog.confirm-dialog[open]");
+    const pause = rCard.getByRole("button", { name: "中断" });
+    await expect(header).toContainText("2 問中 1 問目を出しています");
+
+    // ほかの端末で次の問題へ進んだ後、1 問目のままの画面から中断すると、断って今の問題に読み直す
+    await admin.post(`/admin/rounds/${round.roundId}/next`, { currentGameId: lottery.gameId });
+    await pause.click();
+    await expect(confirm).not.toContainText("ポイント");
+    const alerted = adm.waitForEvent("dialog").then(async (d) => {
+      const message = d.message();
+      await d.accept();
+      return message;
+    });
+    await acceptConfirm(adm);
+    expect(await alerted).toContain("ラウンドの状態が変わりました");
+    await expect(header).toContainText("2 問中 2 問目を出しています");
+    expect([(await getGame(lottery.gameId)).status, (await getGame(quiz.gameId)).status]).toEqual([
+      "confirmed",
+      "open",
+    ]);
+
+    // もう一度押すと、ポイントが消えることと引き直しになることが出る
+    await pause.click();
+    await expect(confirm).toContainText("終了した 1 問で入ったポイントは消えます。");
+    await expect(confirm).toContainText("引き直しになります（発表した後は中断しないでください）");
+    await acceptConfirm(adm);
+    await expect(header.locator(".status")).toHaveText("下書き");
+
+    // 最後まで終えたラウンドの終了の取り消しでも、引き直しになることが出る
+    await admin.post(`/admin/rounds/${round.roundId}/open`);
+    await admin.post(`/admin/rounds/${round.roundId}/next`, { currentGameId: lottery.gameId });
+    await admin.post(`/admin/rounds/${round.roundId}/confirm`);
+    await adm.reload();
+    await rCard.getByRole("button", { name: "終了を取り消す" }).click();
+    await expect(confirm).toContainText("引き直しになります（発表した後は取り消さないでください）");
+    await acceptConfirm(adm);
+    await expect(header.locator(".status")).toHaveText("下書き");
   });
 
   test("P1 制限時間を決めたラウンドは、参加者と管理画面に残り時間が出て、時間になると幹事が押さなくても終了の時刻で終わり、参加者に時間切れが出る（#380）", async ({

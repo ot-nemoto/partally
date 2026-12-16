@@ -7,6 +7,7 @@ import {
   type RoundDto,
   type RoundResponse,
   roundProgress,
+  type StopRoundRequest,
 } from "@partally/shared";
 import { useState } from "react";
 import { api, errorMessage } from "../../../api";
@@ -128,6 +129,16 @@ export function roundProblemTitle(r: RoundDto, view: RoundView): string {
         );
 }
 
+/** 終了した抽選があるラウンドを下書きに戻すと、引き直しになることの注意（無ければ空。#420）。dont は、発表した後にしないでほしいこと */
+function redrawNote(view: RoundView, dont: string): string {
+  return view.games.some((g) => g.format === "lottery" && g.status === "confirmed")
+    ? tr(
+        `抽選の結果も消え、開始し直してもう一度終了すると引き直しになります（発表した後は${dont}）。`,
+        ` The draw results are also removed, and starting and ending it again redraws (${dont}).`,
+      )
+    : "";
+}
+
 /**
  * ラウンドの操作。どれも確認してから送り、保存したラウンドを onSaved に渡し、最後に onChanged で読み直す。
  * 送っている間は busy。失敗は alert で知らせる
@@ -204,22 +215,33 @@ export function useRoundActions(props: { onSaved: (round: RoundDto) => void; onC
   /** 中断。ラウンドと全問を下書きに戻す。1 問ずつ出すラウンドで終了した問題があれば、そのポイントも消える（#417） */
   const pause = (r: RoundDto, view: RoundView) => {
     const done = view.sequential ? view.progress.done : 0;
+    const redraw = redrawNote(view, tr("中断しないでください", "don’t pause after announcing"));
     return confirmed(
       tr(
-        `「${r.name}」を中断して、全問を下書きに戻します。答えは残ります。${done > 0 ? `終了した ${done} 問で入ったポイントは消えます。` : ""}よろしいですか？`,
-        `Pause “${r.name}” and return all questions to draft? Answers are kept.${done > 0 ? ` The points from the ${done} ended ${done === 1 ? "question" : "questions"} are removed.` : ""}`,
+        `「${r.name}」を中断して、全問を下書きに戻します。答えは残ります。${done > 0 ? `終了した ${done} 問で入ったポイントは消えます。` : ""}${redraw}よろしいですか？`,
+        `Pause “${r.name}” and return all questions to draft? Answers are kept.${done > 0 ? ` The points from the ${done} ended ${done === 1 ? "question" : "questions"} are removed.` : ""}${redraw}`,
       ),
-      () => post(r, "stop"),
+      // 見ている問題を送り、ほかの端末で先に進められていたら断ってもらう（知らせていないポイントを消さない。#420）
+      () =>
+        post(
+          r,
+          "stop",
+          view.sequential
+            ? ({ currentGameId: view.progress.current?.gameId ?? null } satisfies StopRoundRequest)
+            : undefined,
+        ),
     );
   };
-  const undo = (r: RoundDto) =>
-    confirmed(
+  const undo = (r: RoundDto, view: RoundView) => {
+    const redraw = redrawNote(view, tr("取り消さないでください", "don’t undo after announcing"));
+    return confirmed(
       tr(
-        `「${r.name}」の終了を取り消して、全問を下書きに戻します。入ったポイントも消えます。よろしいですか？`,
-        `Undo ending “${r.name}” and return all questions to draft? The awarded points are removed.`,
+        `「${r.name}」の終了を取り消して、全問を下書きに戻します。入ったポイントも消えます。${redraw}よろしいですか？`,
+        `Undo ending “${r.name}” and return all questions to draft? The awarded points are removed.${redraw}`,
       ),
       () => post(r, "unconfirm"),
     );
+  };
 
   return { busy, run, start, end, nextQuestion, pause, undo };
 }

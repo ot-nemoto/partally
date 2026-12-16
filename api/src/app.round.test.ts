@@ -315,6 +315,37 @@ describe("API", () => {
         expect(await t.repo.getOpenState()).toBeUndefined();
       });
 
+      it("画面が見ていた問題と今の問題が違う中断は断り、状態もポイントも変えない。問題を送らなければ確かめない（#420）", async () => {
+        const admin = await t.adminClient();
+        const a = await participant("伊藤");
+        const [q1, q2] = [await quiz(admin, "P1"), await quiz(admin, "P2")];
+        const id = (
+          await admin("POST", "/api/admin/rounds", {
+            name: "古い画面",
+            mode: "sequential",
+            gameIds: [q1.gameId, q2.gameId],
+          })
+        ).body.round.roundId;
+        const stop = (currentGameId: unknown) => admin("POST", `/api/admin/rounds/${id}/stop`, { currentGameId });
+        await step(admin, id, "open");
+        await answerFirst(a);
+        await next(admin, id, q1.gameId);
+        for (const stale of [q1.gameId, null]) {
+          const res = await stop(stale);
+          expect([res.status, res.body.message]).toEqual([409, expect.stringContaining("状態が変わりました")]);
+        }
+        expect((await stop(1)).status).toBe(400);
+        expect(await statuses(admin)).toMatchObject({ P1: "confirmed", P2: "open" });
+        expect((await a.request("GET", "/api/me")).body.user.gamePoints).toBe(10);
+        expect((await stop(q2.gameId)).body.round.status).toBe("draft");
+        expect((await a.request("GET", "/api/me")).body.user.gamePoints).toBe(0);
+        // 問題と問題の間（今の問題が無い）なら null が合う
+        await step(admin, id, "open");
+        await toBetween(id, q1.gameId);
+        expect((await stop(q1.gameId)).status).toBe(409);
+        expect((await stop(null)).body.round.status).toBe("draft");
+      });
+
       it("問題と問題の間（前の版で問題だけを中断した状態）の中断でも、ラウンドと全問が下書きに戻り、終了した問題のポイントも消える", async () => {
         const admin = await t.adminClient();
         const a = await participant("佐藤");
