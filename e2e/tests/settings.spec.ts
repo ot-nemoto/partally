@@ -547,6 +547,80 @@ test.describe("参加者への公開", () => {
       for (const id of prizeIds) await admin.del(`/admin/prizes/${id}`);
     }
   });
+
+  test("P1 ホームを開いたままでも、イベントの終了と順位・景品の発表・取り消しが自動で画面に出る。順位を読めなかったときは取り直す（#435）", async ({
+    browser,
+  }) => {
+    test.setTimeout(240_000);
+    await prepareEventEnd();
+    const a = await participant(browser, admin, unique("自動の発表"));
+    await award(a.user.userId, 100, "E2E の自動の発表");
+    const { page } = a;
+    const { page: adm } = await adminPage(browser);
+    const { rank: rankSwitch, prize: prizeSwitch } = homeSwitches(adm);
+    const card = page.locator(".home-standing-card");
+    const notice = page.locator(".event-ended");
+    // 5 秒ごとの確認と、最大 5 秒のばらつきがあるので、長めに待つ
+    const auto = { timeout: 30_000 };
+    const publish = async (showRank: boolean, showPrize: boolean) => {
+      await rankSwitch.setChecked(showRank);
+      await prizeSwitch.setChecked(showPrize);
+      await saveSettings(adm);
+    };
+    let prizeId: string | undefined;
+    try {
+      // 参加者はこの後、一度も読み込み直さない（読み込み直すと消える印を付けておく）
+      await page.goto("/");
+      await expect(page.locator(".points-value")).toBeVisible();
+      await expect(notice).toHaveCount(0);
+      await page.evaluate(() => document.body.setAttribute("data-e2e-kept", "1"));
+
+      await adm.goto("/admin/settings");
+      await adm.getByRole("button", { name: "イベントを終了する" }).click();
+      await acceptConfirm(adm);
+      await expect(notice).toBeVisible(auto);
+      await expect(card).toHaveCount(0);
+
+      const { ranking }: RankingResponse = await admin.get("/admin/ranking");
+      const rank =
+        ranking.filter((r) => r.status !== "unbound" && !r.excluded).findIndex((r) => r.userId === a.user.userId) + 1;
+      expect(rank).toBeGreaterThan(0);
+      const prizeName = unique("E2E 自動の発表の景品");
+      prizeId = (await admin.post("/admin/prizes", { name: prizeName, quantity: 1, positions: [rank] })).prize.prizeId;
+
+      // 最初の 1 回は読めなかったことにする。取り直して出る
+      let failed = 0;
+      await page.route(
+        "**/api/me/standing",
+        (route) => {
+          failed++;
+          return route.fulfill({ status: 503, json: { error: "unavailable" } });
+        },
+        { times: 1 },
+      );
+      await publish(true, true);
+      await expect(card.locator(".home-rank-value")).toHaveText(`${rank} 位`, auto);
+      await expect(card.locator(".home-prizes li", { hasText: prizeName })).toBeVisible();
+      expect(failed).toBe(1);
+
+      // オフにすると消え、片方だけ出すこともでき、終了を取り消すとお知らせも消える
+      await publish(false, false);
+      await expect(card).toHaveCount(0, auto);
+      await expect(notice).toBeVisible();
+      await publish(false, true);
+      await expect(card.locator(".home-prizes li", { hasText: prizeName })).toBeVisible(auto);
+      await expect(card.locator(".home-rank")).toHaveCount(0);
+      await adm.getByRole("button", { name: "終了を取り消す" }).click();
+      await acceptConfirm(adm);
+      await expect(notice).toHaveCount(0, auto);
+      await expect(card).toHaveCount(0);
+      await expect(page.locator("body")).toHaveAttribute("data-e2e-kept", "1");
+    } finally {
+      await reopenIfEnded();
+      if (prizeId) await admin.del(`/admin/prizes/${prizeId}`);
+    }
+  });
+
   test("P1 ラウンドが開始中だと、English の管理画面でもイベントを終了できない理由が出る。ラウンド（ゲーム）を終了すると終了できる", async ({
     browser,
   }) => {

@@ -3,6 +3,7 @@ import {
   type ChallengeRole,
   type CurrentGameDto,
   type CurrentGameResponse,
+  type EventAnnouncement,
   formatDisplayName,
   GAME_FORMAT_RULES,
   type GameAnswerResponse,
@@ -123,7 +124,15 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     }
   };
 
-  // 参加者の画面が数秒ごとに呼ぶので、読み込みは最小限にする（開催中の印・ゲーム・自分の答えだけ）
+  const eventAnnouncement = async (): Promise<EventAnnouncement> => {
+    const end = await repo.getEventEnd();
+    if (!end) return {};
+    const { homeRankVisible, homePrizeVisible } = await repo.getSettings();
+    return { endedAt: end.endedAt, homeRankVisible, homePrizeVisible };
+  };
+
+  // 参加者の画面が数秒ごとに呼ぶので、読み込みは最小限にする（開催中の印・ゲーム・自分の答えだけ。
+  // 開催中のゲームが無ければ、イベントの終了の記録）
   app.get("/game/current", requireUser, async (c) => {
     const userId = c.get("user").userId;
     const readOpen = async (
@@ -162,6 +171,8 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     // 1 問なら自分の答えを 1 件だけ読み、ラウンドなら自分の答えをまとめて 1 回で読む（数秒ごとに呼ばれるため）
     const answers =
       open.length > 1 ? new Map((await repo.listGameAnswersByUser(userId)).map((a) => [a.gameId, a])) : undefined;
+    // 開催中のゲームが無いときだけ、イベントの終了と発表の状態を添える（#435）。数秒ごとに呼ばれるので、設定は終了した後だけ読む
+    const event = open.length === 0 ? await eventAnnouncement() : undefined;
     const dtos = await Promise.all(
       open.map(async (game) => {
         if (!hasGameAnswers(game)) return toCurrentGameDto(game, undefined, imageUrlOf);
@@ -177,6 +188,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
         ? { round: { roundId: round.roundId, name: round.name } }
         : {}),
       ...(endsAt && dtos.length > 0 ? { endsAt } : {}),
+      ...(event ? { event } : {}),
     } satisfies CurrentGameResponse);
   });
 

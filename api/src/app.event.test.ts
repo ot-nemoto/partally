@@ -253,6 +253,107 @@ describe("API", () => {
       expect((await next.request("GET", "/api/me/standing")).body.rank).toBe(2);
     });
 
+    it("開催中のゲームの確認で、終了と発表の状態だけを知らせる。開催中のゲームがある間は読まない（#435）", async () => {
+      const admin = await t.adminClient();
+      const a = await participant("田中");
+      await finishGame(admin, a.userId, 30);
+      await admin("POST", "/api/admin/prizes", { name: "TV", quantity: 1, positions: [1] });
+      const settings = (await admin("GET", "/api/admin/settings")).body.settings;
+      const set = (changes: object) => admin("PUT", "/api/admin/settings", { ...settings, ...changes });
+      const current = async () => (await a.request("GET", "/api/game/current")).body;
+
+      // 終了していなければ、発表がオンでも状態は空
+      await set({ homeRankVisible: true, homePrizeVisible: true });
+      expect((await current()).event).toEqual({});
+      await set({});
+
+      const { endedAt } = (await admin("POST", "/api/admin/event/end")).body;
+      expect((await current()).event).toEqual({ endedAt, homeRankVisible: false, homePrizeVisible: false });
+      // 順位・景品そのものは入らない
+      await set({ homeRankVisible: true });
+      expect((await current()).event).toEqual({ endedAt, homeRankVisible: true, homePrizeVisible: false });
+      await set({ homePrizeVisible: true });
+      expect((await current()).event).toEqual({ endedAt, homeRankVisible: false, homePrizeVisible: true });
+
+      await admin("POST", "/api/admin/event/reopen");
+      expect((await current()).event).toEqual({});
+
+      // 開催中のゲームがある間は付けず、読み込みも増やさない
+      const game = (
+        await admin("POST", "/api/admin/games", {
+          format: "quiz",
+          name: "Q",
+          choices: [
+            { text: "A", points: 10 },
+            { text: "B", points: 0 },
+          ],
+        })
+      ).body.game;
+      await admin("POST", `/api/admin/games/${game.gameId}/open`);
+      const readEnd = vi.spyOn(t.repo, "getEventEnd");
+      const readSettings = vi.spyOn(t.repo, "getSettings");
+      const open = await current();
+      expect(open.games).toHaveLength(1);
+      expect(open).not.toHaveProperty("event");
+      expect(readEnd).not.toHaveBeenCalled();
+      expect(readSettings).not.toHaveBeenCalled();
+    });
+
+    it("ホームの順位の計算は 10 秒だけ使い回し、設定・登録・管理画面の変更の後と失敗の後は計算し直す（#435）", async () => {
+      now = Date.now();
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const admin = await t.adminClient();
+      const a = await participant("甲");
+      const b = await participant("乙");
+      await finishGame(admin, a.userId, 30);
+      await finishGame(admin, b.userId, 20);
+      const settings = (await admin("GET", "/api/admin/settings")).body.settings;
+      await admin("PUT", "/api/admin/settings", { ...settings, homeRankVisible: true });
+      tick();
+      await admin("POST", "/api/admin/event/end");
+      const rank = async (request: Client) => {
+        const res = await request("GET", "/api/me/standing");
+        return res.status === 200 ? res.body.rank : res.status;
+      };
+      // ゲームの一覧は、順位の計算のたびに 1 回だけ読む
+      const computed = vi.spyOn(t.repo, "listGames");
+
+      // 同時に来ても、続けて来ても、計算は 1 回
+      expect(await Promise.all([rank(a.request), rank(b.request), rank(a.request)])).toEqual([1, 2, 1]);
+      for (let i = 0; i < 9; i++) tick();
+      expect(await rank(b.request)).toBe(2);
+      expect(computed).toHaveBeenCalledTimes(1);
+      // 10 秒たつと計算し直す
+      tick();
+      expect(await rank(b.request)).toBe(2);
+      expect(computed).toHaveBeenCalledTimes(2);
+
+      // 計算の後に登録した人も、自分の順位が出る
+      const c = await participant("丙");
+      computed.mockClear();
+      expect(await rank(c.request)).toBe(3);
+      expect(await rank(a.request)).toBe(1);
+      expect(computed).toHaveBeenCalledTimes(1);
+
+      // 対象外にすると、すぐ次の人が繰り上がる
+      expect((await admin("PATCH", `/api/admin/users/${a.userId}`, { excluded: true })).status).toBe(200);
+      expect(await rank(b.request)).toBe(1);
+      expect(await rank(a.request)).toBeUndefined();
+
+      // ほかのサーバで設定が変わったとき（この API を通らない変更）も、前の設定の順位は使わない
+      computed.mockClear();
+      const stored = await t.repo.getSettings();
+      await t.repo.putSettings({ ...stored, uploadPoints: stored.uploadPoints + 1 });
+      expect(await rank(b.request)).toBe(1);
+      expect(computed).toHaveBeenCalledTimes(1);
+
+      // 計算に失敗したら、その失敗は使い回さない
+      for (let i = 0; i < 10; i++) tick();
+      computed.mockRejectedValueOnce(new Error("読めない"));
+      expect(await rank(b.request)).toBe(500);
+      expect(await rank(b.request)).toBe(1);
+    });
+
     it("管理画面のランキングは、開始時刻（from）から後に入ったポイントだけで出せ、参加者のランキングは変わらない（#400）", async () => {
       now = Date.now();
       vi.useFakeTimers({ toFake: ["Date"] });
