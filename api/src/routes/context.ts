@@ -23,8 +23,10 @@ import type {
   PhotoRecord,
   PrizeRecord,
   Repository,
+  RoundRecord,
   UserRecord,
 } from "../repository.js";
+import { type RoundTimerInput, roundTimerInput } from "../round-timer.js";
 import {
   buildRanking,
   GAME_SCORING,
@@ -44,6 +46,7 @@ import {
   type UserSession,
   verify,
 } from "../session.js";
+import { waitToSettle } from "../settle.js";
 import type { UrlSigner } from "../url-signer.js";
 
 /** 発表する順位の計算の結果。userIds は計算のときに登録されていた人 */
@@ -76,6 +79,11 @@ export interface AppDeps {
   newToken?: () => string;
   /** 結果整合の読み取りを待つ間（抽選の確定で、参加者を読み直す前に待つ）。テストでは待たない */
   settle?: () => Promise<void>;
+  /**
+   * 制限時間のあるラウンドの見張りを始める（#443）。渡さなければ見張らず、画面からの確認だけで進む。
+   * 失敗しても、ラウンドの操作は成功させる
+   */
+  startRoundTimer?: (input: RoundTimerInput) => Promise<void>;
 }
 
 export const USER_COOKIE = "session";
@@ -90,8 +98,6 @@ const PHOTO_COOKIE_PATH = "/photos/approved/";
 const PHOTO_COOKIE_TTL_MS = 12 * 60 * 60 * 1000;
 /** 検閲待ち写真・管理画面の署名付き URL の有効期間。画面は一覧の取り直しで URL を更新する */
 const SIGNED_URL_TTL_MS = 60 * 60 * 1000;
-/** 結果整合の索引（GSI）に、直前の書き込みが出るまで待つ間（通常は 1 秒もかからない） */
-const SETTLE_MS = 1000;
 /** ランキングで公開中の写真をまとめて読むときの 1 回の件数 */
 const RANKING_PHOTO_PAGE_SIZE = 100;
 /** ランキングで写真ごとのお気に入りを同時に読む数 */
@@ -112,7 +118,7 @@ export function createContext(deps: AppDeps) {
     randomInt: rand = (max) => randomInt(max),
     newId = () => ulid(),
     newToken = () => randomBytes(16).toString("base64url"),
-    settle = () => new Promise<void>((resolve) => setTimeout(resolve, SETTLE_MS)),
+    settle = waitToSettle,
   } = deps;
   /** 管理者の Cookie はパスワードから作った鍵で署名する（パスワードを変えると無効になる） */
   const adminKey = adminSessionKey(sessionSecret, adminPassword);
@@ -436,9 +442,21 @@ export function createContext(deps: AppDeps) {
     await Promise.all(imageIds.map(removeImage));
   };
 
+  /** 開始中で制限時間のあるラウンドの見張りを始める。始められなければログに残す（画面からの確認で進む。#443） */
+  const startRoundTimer = async (round: RoundRecord) => {
+    const input = roundTimerInput(round);
+    if (!input || !deps.startRoundTimer) return;
+    try {
+      await deps.startRoundTimer(input);
+    } catch (e) {
+      console.error(`ラウンド ${round.roundId} の制限時間の見張りを始められませんでした`, e);
+    }
+  };
+
   return {
     repo,
     storage,
+    startRoundTimer,
     openAsParticipant: deps.openAsParticipant === true,
     sessionSecret,
     adminPassword,

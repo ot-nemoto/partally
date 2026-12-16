@@ -396,7 +396,7 @@ SSM パラメータ名は環境変数ではなく `infra/cdk.json` の context �
 
 ### Lambda 実行時（CDK が自動で設定するため、手動での設定は不要）
 
-API の Lambda には次のすべて（`OPEN_AS_PARTICIPANT` は develop のデプロイのときだけ）を、写真の取り込み・初期化の Lambda には `TABLE_NAME`・`PHOTO_BUCKET`・`DISTRIBUTION_ID`・`NODE_OPTIONS` だけを設定する。
+API の Lambda には次のすべて（`OPEN_AS_PARTICIPANT` は develop のデプロイのときだけ）を、写真の取り込み・初期化の Lambda には `TABLE_NAME`・`PHOTO_BUCKET`・`DISTRIBUTION_ID`・`NODE_OPTIONS` だけを、ラウンドの見張りの Lambda には `TABLE_NAME`・`NODE_OPTIONS` だけを設定する。
 
 | 変数 | 説明 |
 |---|---|
@@ -408,6 +408,7 @@ API の Lambda には次のすべて（`OPEN_AS_PARTICIPANT` は develop のデ�
 | `CLOUDFRONT_PRIVATE_KEY_PARAM` / `CLOUDFRONT_KEY_PAIR_ID` | 写真・景品の画像の署名付き Cookie / URL を作る鍵（SSM パラメータ名と公開鍵 ID） |
 | `ORIGIN_VERIFY_PARAM` | CloudFront から API へのリクエストに付く秘密の値（`X-Origin-Verify`）の SSM パラメータ名。コールドスタート時に値を取得し、合わないリクエストを断る |
 | `OPEN_AS_PARTICIPANT` | `true` なら「この人で開く」（#438）の API を受ける。`DEPLOY_ENV` が `develop` のデプロイのときだけ付き、本番には付かない |
+| `ROUND_TIMER_ARN` | 制限時間のあるラウンドの見張り（Step Functions）の ARN。ラウンドを開始したときに始める（#443） |
 | `NODE_OPTIONS` | `--enable-source-maps`（エラーのスタックトレースを TypeScript の行番号で出す） |
 
 ### 注意

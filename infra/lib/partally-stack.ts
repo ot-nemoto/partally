@@ -21,7 +21,9 @@ import {
   aws_s3 as s3,
   aws_s3_deployment as s3deploy,
   aws_s3_notifications as s3n,
+  aws_stepfunctions as sfn,
   aws_ssm as ssm,
+  aws_stepfunctions_tasks as tasks,
 } from "aws-cdk-lib";
 import type { Construct } from "constructs";
 import { contentSecurityPolicy } from "./csp.js";
@@ -267,6 +269,45 @@ function handler(event) {
       banner: "import { createRequire } from 'module'; const require = createRequire(import.meta.url);",
     };
 
+    // 制限時間のあるラウンドの見張り（#443）。誰も画面を開いていなくても、時間で次の問題へ進める・終了する。
+    // ラウンドを開始したときに API が 1 つ始め、「確認 → 返された時刻まで待つ」を、ラウンドが終わるまで繰り返す
+    const roundTimerFunction = new nodejs.NodejsFunction(this, "RoundTimerFunction", {
+      entry: path("../../api/src/round-timer-lambda.ts"),
+      handler: "handler",
+      runtime: lambda.Runtime.NODEJS_22_X,
+      architecture: lambda.Architecture.ARM_64,
+      memorySize: 512,
+      timeout: Duration.seconds(30),
+      environment: { TABLE_NAME: table.tableName, NODE_OPTIONS: "--enable-source-maps" },
+      bundling,
+      logGroup: new logs.LogGroup(this, "RoundTimerLogs", {
+        retention: logs.RetentionDays.ONE_MONTH,
+        removalPolicy: RemovalPolicy.DESTROY,
+      }),
+    });
+    table.grantReadWriteData(roundTimerFunction);
+    const checkRound = new tasks.LambdaInvoke(this, "CheckRound", {
+      lambdaFunction: roundTimerFunction,
+      payloadResponseOnly: true,
+      retryOnServiceExceptions: false,
+    });
+    // 一時的な失敗で見張りが止まらないようにする（それでも失敗したら止まり、画面からの確認で進む）
+    checkRound.addRetry({ errors: ["States.ALL"], interval: Duration.seconds(2), backoffRate: 2, maxAttempts: 5 });
+    const waitForRound = new sfn.Wait(this, "WaitForRound", {
+      time: sfn.WaitTime.timestampPath("$.waitUntil"),
+    });
+    const roundTimer = new sfn.StateMachine(this, "RoundTimer", {
+      definitionBody: sfn.DefinitionBody.fromChainable(
+        checkRound.next(
+          new sfn.Choice(this, "RoundDone")
+            .when(sfn.Condition.booleanEquals("$.done", true), new sfn.Succeed(this, "RoundTimerEnd"))
+            .otherwise(waitForRound.next(checkRound)),
+        ),
+      ),
+      // 最も長いラウンド（20 問 × 180 分 = 60 時間）より長くする
+      timeout: Duration.days(7),
+    });
+
     const apiFunction = new nodejs.NodejsFunction(this, "ApiFunction", {
       entry: path("../../api/src/lambda.ts"),
       handler: "handler",
@@ -281,6 +322,7 @@ function handler(event) {
         CLOUDFRONT_PRIVATE_KEY_PARAM: props.cloudfrontPrivateKeyParam,
         ORIGIN_VERIFY_PARAM: props.originVerifyParam,
         CLOUDFRONT_KEY_PAIR_ID: photoPublicKey.publicKeyId,
+        ROUND_TIMER_ARN: roundTimer.stateMachineArn,
         ...(props.openAsParticipant ? { OPEN_AS_PARTICIPANT: "true" } : {}),
       },
       bundling,
@@ -290,6 +332,7 @@ function handler(event) {
       }),
     });
     table.grantReadWriteData(apiFunction);
+    roundTimer.grantStartExecution(apiFunction);
     sessionSecret.grantRead(apiFunction);
     adminPassword.grantRead(apiFunction);
     // 署名付き POST はこの関数の権限で S3 に書き込まれる

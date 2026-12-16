@@ -1,4 +1,5 @@
 // ローカル開発用サーバ。DynamoDB・S3 の代わりにメモリ上のリポジトリ・ストレージを使う（再起動でデータは消える）
+import { randomInt } from "node:crypto";
 import { serve } from "@hono/node-server";
 import { PHOTO_FULL_MAX_BYTES, PHOTO_THUMB_MAX_BYTES, PRIZE_IMAGE_MAX_BYTES } from "@partally/shared";
 import { Hono } from "hono";
@@ -6,6 +7,9 @@ import { createApp } from "./app.js";
 import { ingestUpload } from "./ingest.js";
 import { MemoryRepository } from "./memory-repository.js";
 import { MemoryPhotoStorage } from "./memory-storage.js";
+import { createRoundExpiry } from "./round-expiry.js";
+import { checkRoundTimer, type RoundTimerInput } from "./round-timer.js";
+import { waitToSettle } from "./settle.js";
 import { NoopSigner } from "./url-signer.js";
 
 const port = Number(process.env.PORT ?? 8787);
@@ -21,6 +25,17 @@ const tokens = await repo.createTokens(
   new Date().toISOString(),
 );
 
+// Step Functions の代わりに、このプロセスの中で待って、制限時間のあるラウンドを見張る（#443）
+const now = () => new Date();
+const { expireRound } = createRoundExpiry({ repo, now, rand: (max) => randomInt(max), settle: waitToSettle });
+async function watchRound(input: RoundTimerInput) {
+  for (;;) {
+    const result = await checkRoundTimer({ repo, now, expireRound }, input);
+    if (result.done) return;
+    await new Promise((resolve) => setTimeout(resolve, Date.parse(result.waitUntil) - Date.now()));
+  }
+}
+
 const api = createApp({
   repo,
   storage,
@@ -29,6 +44,9 @@ const api = createApp({
   adminPassword,
   secureCookies: false,
   openAsParticipant: true,
+  startRoundTimer: async (input) => {
+    watchRound(input).catch((e) => console.error("ラウンドの見張りが止まりました", e));
+  },
 });
 
 const root = new Hono();

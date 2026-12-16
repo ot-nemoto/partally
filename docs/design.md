@@ -33,6 +33,8 @@ flowchart LR
     APIGW[API Gateway<br/>HTTP API]
     ApiFn[Lambda<br/>api]
     IngestFn[Lambda<br/>photo-ingest]
+    Timer[Step Functions<br/>RoundTimer]
+    TimerFn[Lambda<br/>round-timer]
     DDB[(DynamoDB)]
     SSM[SSM Parameter Store<br/>SecureString]
   end
@@ -49,6 +51,8 @@ flowchart LR
   ApiFn --> PhotoS3
   ApiFn --> SSM
   IngestFn --> DDB
+  ApiFn -- "制限時間のあるラウンドの開始" --> Timer
+  Timer -- "時間になるたびに確認" --> TimerFn --> DDB
   IngestFn --> PhotoS3
 ```
 
@@ -85,9 +89,20 @@ flowchart LR
 |---|---|---|
 | `api` | API Gateway | すべての API。Node.js 22 + [Hono](https://hono.dev/) で 1 関数内ルーティング（処理は領域ごとのファイルに分ける。構成は[開発ガイド](development.md#リポジトリ構成)） |
 | `photo-ingest` | S3 `ObjectCreated`（`uploads/*/full.jpg`） | アップロード完了の検証と写真レコード登録、アップロード数加算 |
+| `round-timer` | Step Functions（下の「ラウンドの見張り」） | 制限時間を過ぎたラウンドを進め、次に確かめる時刻を返す（#443） |
 | `partally-reset` | GitHub Actions から手動で呼び出し | 本番データの初期化（Reset ワークフロー）と、管理者ログインの制限の解除（Unlock admin login ワークフロー）。初期化は、決まった合言葉付きの呼び出しでなければ何もしない |
 | （カスタムリソース） | デプロイ時 | CloudFront 署名用の鍵ペアを生成し、秘密鍵を SSM に保存、公開鍵を CloudFront に登録 |
 | （カスタムリソース） | デプロイ時 | CloudFront から API へのリクエストに付ける秘密の値を生成し、SSM に保存、CloudFront のオリジンのカスタムヘッダに入れる |
+
+**ラウンドの見張り**（#443。`infra/lib/partally-stack.ts` の `RoundTimer`、`api/src/round-timer.ts`）: 制限時間のあるラウンドを、誰も画面を開いていなくても時間で進める。API が、ラウンドを開始したとき・開始中に制限時間を付けたか変えたときに 1 つ始め、「Lambda で確認 → 返された時刻まで待つ」を繰り返す。
+
+- 待つ時刻は秒に切り上げて渡す（Step Functions はミリ秒を切り捨てるので、そのまま渡すと時間の前に起きる）。
+- 確認のたびにラウンドの今の状態を読むので、手で次の問題へ進めたときは待ち直し、終了・中断していれば止まる。開始の時刻か制限時間が見張りを始めたときと違えば、新しい見張りがいるので止まる。
+- 進める処理（`api/src/round-expiry.ts`）は画面からの確認と同じもので、条件付きの書き込みなので、重なっても進むのは 1 問だけ。
+- 終了できない問題があって進められないときは 1 分ごとに確かめ、制限時間から 6 時間たったら止まる。
+- 始められなくてもラウンドの操作は成功させ、ログ（`ApiLogs`）に残す。そのときは画面からの確認だけで進む。
+- 1 分ごとの定期実行にしなかったのは、使わない日も動き続け、1 問につき最大 1 分遅れるため。
+- ローカル（`api/src/dev.ts`）では、Step Functions の代わりに API のプロセスの中で待つ。
 
 ### 2.3 秘密情報
 
@@ -641,6 +656,7 @@ sequenceDiagram
 | 普通（20 枚/人） | 1,600 | 0.9GB | 40GB | 15 円前後 |
 | 多め（50 枚/人） | 4,000 | 2.2GB | 100GB | 20 円前後 |
 
+- ラウンドの見張り（Step Functions）は、状態が移った回数で課金される（待っている時間にはかからない）。1 問につき約 3 回なので、1 イベント 100 問で約 300 回。無料枠は毎月 4,000 回（アカウント単位。期限なし）。
 - CloudFront の無料枠（1TB/月）・Lambda / DynamoDB の無料枠はアカウント単位。既存アカウントで他システムが使用している場合は超過分が課金される（普通シナリオで数百円程度）。
 - 独自ドメインを使う場合は Route 53 ホストゾーン $0.5/月。
 - AWS Budgets で月 $5 超過時に通知するアラートを設定する。
@@ -700,7 +716,7 @@ npm workspaces によるモノレポ。各ディレクトリの内容は [開発
 partally/
 ├── docs/            設計書・手順書・ガイド
 ├── infra/           AWS CDK（TypeScript）
-├── api/             Lambda（api / photo-ingest / reset）
+├── api/             Lambda（api / photo-ingest / round-timer / reset）
 ├── web/             SPA（Vite + React）
 └── packages/
     └── shared/      型定義・入力検証（zod）・二つ名単語リスト・ゲームの決まり（game-rules: 順位付け・集計・終了の条件など）・景品の順位の計算・データの移行の ZIP（エクスポート・インポート）

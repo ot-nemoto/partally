@@ -27,7 +27,6 @@ import {
   roundOrderRequestSchema,
   roundProgress,
   roundRequestSchema,
-  shuffle,
   stopRoundRequestSchema,
   tallyMajority,
 } from "@partally/shared";
@@ -47,6 +46,7 @@ import {
   type RoundRecord,
   type RoundStep,
 } from "../repository.js";
+import { createRoundExpiry } from "../round-expiry.js";
 import { type GameWithAnswers, gameResults, isKeywordCorrect } from "../scoring.js";
 import type { AppContext } from "./context.js";
 
@@ -56,8 +56,6 @@ const ROUND_TIME_UP_MESSAGE = {
   ended: "制限時間になったため、ラウンドは終了しました",
   advanced: "制限時間になったため、次の問題に切り替わりました",
 };
-/** 制限時間で抽選を終えるとき、直前の参加の保存を待つのは、終了の時刻からこの間だけ */
-const LOTTERY_SETTLE_WINDOW_MS = 5_000;
 
 /** 数値予想の点数の範囲を、順位の小さい順に */
 function sortRanks(ranks: GameRank[]): GameRank[] {
@@ -77,7 +75,9 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     removeImages,
     createImageUpload,
     attachImages,
+    startRoundTimer,
   } = ctx;
+  const { expireRound, drawLottery } = createRoundExpiry({ repo, now, rand, settle });
 
   /** 代表チャレンジの回答者（承認した後だけ）。名前は今の表示名 */
   const responderOf = async (game: GameRecord, me: string): Promise<CurrentGameDto["responder"]> => {
@@ -663,12 +663,6 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     return { at, entrants: [...new Set(entrants)] };
   };
 
-  /** 抽選の順番を決める。紐づけを解除した人（会場を離れた人）は除き、userId で並べてから並べ替える */
-  const drawLottery = async (entrants: string[]) => {
-    const active = (await repo.getUsers(entrants)).filter((u) => u.status === "active").map((u) => u.userId);
-    return shuffle(active.sort(), rand);
-  };
-
   /** 状態を変える。from は今の状態の前提（違えば 409） */
   const changeGameStatus = async (
     c: Context,
@@ -691,73 +685,6 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
         return fail(c, 409, "invalid_state", "別のゲームが開催中です。終了するか中断してから開始してください");
       }
       if (e instanceof InvalidStateError) return fail(c, 409, "invalid_state", message);
-      throw e;
-    }
-  };
-
-  /**
-   * 制限時間を過ぎた開始中のラウンドを進める（#380）。まとめて出すラウンドは、時間になった時刻で全問とラウンドを終了する。
-   * 1 問ずつ出すラウンドは、出している問題を時間になった時刻で終了して次の問題を出し、最後の問題ならラウンドも終了する（#421）。
-   * 次の問題の時間は、実際に出した今の時刻から数える（誰も画面を開いていない間に、見ていない問題を飛ばさないように）。
-   * したことを返す（ended: ラウンドを終了した、advanced: 次の問題に切り替えた、undefined: 何もしていない）。
-   * 同時に何人が呼んでも、条件付きの書き込みで 1 回だけ進める（先を越されたら undefined）。
-   * 終了できない問題（枠の無い結果入力など）や、出せない次の問題があれば進めない（答えは時刻で断るので、結果は変わらない）
-   */
-  const expireRound = async (round: RoundRecord | undefined): Promise<"ended" | "advanced" | undefined> => {
-    const endsAt = round ? roundEndsAt(round) : undefined;
-    if (!round || !endsAt || now().toISOString() < endsAt) return undefined;
-    const games = (await Promise.all(round.gameIds.map((id) => repo.getGame(id)))).filter(
-      (g): g is GameRecord => g !== undefined,
-    );
-    const sequential = round.mode === "sequential";
-    const { current, next } = roundProgress(games);
-    const ending = sequential ? (current ? [current] : []) : games;
-    if (ending.some((g) => gameConfirmProblem(g))) return undefined;
-    if (sequential && next && gameStartProblem(next)) return undefined;
-    // 抽選は、終了の時刻までに参加した人で順番を決める。終了の時刻の直後だけ、直前に受け付けた参加の保存を少し待つ
-    // （時間になった瞬間は参加者の確認が重なるので、それより後は待たない）
-    const lotteries = ending.filter((g) => g.format === "lottery");
-    const entryOf = async (g: GameRecord) =>
-      (await repo.listGameAnswersByGame(g.gameId)).filter((a) => a.entry && a.answeredAt <= endsAt);
-    const first = await Promise.all(lotteries.map(entryOf));
-    const wait = lotteries.length > 0 && now().getTime() - Date.parse(endsAt) < LOTTERY_SETTLE_WINDOW_MS;
-    if (wait) {
-      await settle();
-      // 待つ間に幹事が中断して開始し直す・次の問題へ進む・制限時間を直すなどしていたら、古い時刻で終えない
-      const fresh = await repo.getRound(round.roundId);
-      if (!fresh || roundEndsAt(fresh) !== endsAt) return undefined;
-    }
-    const second = wait ? await Promise.all(lotteries.map(entryOf)) : first;
-    const drawOrders: Record<string, string[]> = {};
-    for (const [i, game] of lotteries.entries()) {
-      drawOrders[game.gameId] = await drawLottery([...new Set([...first[i]!, ...second[i]!].map((a) => a.userId))]);
-    }
-    try {
-      if (sequential) {
-        const expect = current ? [current.gameId] : [];
-        const ended: RoundStep["games"] = current
-          ? [{ gameId: current.gameId, from: "open", to: "confirmed", drawOrder: drawOrders[current.gameId] }]
-          : [];
-        const step: RoundStep = next
-          ? {
-              games: [...ended, { gameId: next.gameId, from: "draft", to: "open" }],
-              confirmedAt: endsAt,
-              marker: { kind: "set", gameIds: [next.gameId], expect },
-            }
-          : {
-              round: { from: "open", to: "confirmed" },
-              games: ended,
-              confirmedAt: endsAt,
-              marker: { kind: "delete", expect },
-            };
-        await repo.stepRound(round, step, now().toISOString());
-        return next ? "advanced" : "ended";
-      }
-      await repo.changeRoundStatus(round, "open", "confirmed", endsAt, drawOrders);
-      return "ended";
-    } catch (e) {
-      // ほかの人が先に進めた・幹事が先に操作した
-      if (e instanceof InvalidStateError || e instanceof NotFoundError) return undefined;
       throw e;
     }
   };
@@ -1087,6 +1014,8 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
         },
         now().toISOString(),
       );
+      // 開始中に制限時間を付けた・変えたら、新しい時間で見張りを始める（前の見張りは、時間が違うことに気づいて止まる。#443）
+      if (timeLimitMinutes) await startRoundTimer(updated);
       return c.json({ round: toRoundDto(updated) } satisfies RoundResponse);
     } catch (e) {
       if (e instanceof NotFoundError) return fail(c, 404, "not_found");
@@ -1160,6 +1089,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
           drawOrders[game.gameId] = await drawLottery([...new Set(entrants)]);
         }
         const updated = await repo.changeRoundStatus(round, round.status, to, at, drawOrders);
+        if (to === "open") await startRoundTimer(updated);
         return c.json({ round: toRoundDto(updated) } satisfies RoundResponse);
       } catch (e) {
         if (e instanceof NotFoundError) return fail(c, 404, "not_found");
@@ -1264,6 +1194,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     }
     try {
       const updated = await repo.stepRound(round, step, at);
+      if (to === "open") await startRoundTimer(updated);
       return c.json({ round: toRoundDto(updated) } satisfies RoundResponse);
     } catch (e) {
       if (e instanceof NotFoundError) return fail(c, 404, "not_found");
