@@ -27,6 +27,7 @@ import { formatRecentTime } from "../../format";
 import { useFreshList } from "../../hooks/useFreshList";
 import { useOnReload } from "../../hooks/useReload";
 import { people, pts, tr, useLang, useT } from "../../i18n";
+import { ChallengePanel } from "./games/ChallengePanel";
 import { FORMAT_ICON } from "./games/formats";
 import { GameAnswersDialog } from "./games/GameAnswersDialog";
 import { GameFormDialog } from "./games/GameFormDialog";
@@ -192,8 +193,8 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
     if (
       !(await confirmDialog(
         tr(
-          `「${g.name}」を中断して下書きに戻します。${hasGameAnswers(g) ? "答えは残ります。" : ""}よろしいですか？`,
-          `Pause “${g.name}” and return it to draft?${hasGameAnswers(g) ? " Answers are kept." : ""}`,
+          `「${g.name}」を中断して下書きに戻します。${g.format === "challenge" ? "参加は残りますが、回答者は選び直しになります。" : hasGameAnswers(g) ? "答えは残ります。" : ""}よろしいですか？`,
+          `Pause “${g.name}” and return it to draft?${g.format === "challenge" ? " Entries are kept, but you’ll choose the responder again." : hasGameAnswers(g) ? " Answers are kept." : ""}`,
         ),
       ))
     )
@@ -338,7 +339,10 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
           g.status === "draft"
             ? gameStartProblem(g, lang)
             : g.status === "open"
-              ? gameConfirmProblem(g, lang)
+              ? // 代表チャレンジは、カードの中の「正解」「不正解」で終了する
+                g.format === "challenge"
+                ? undefined
+                : gameConfirmProblem(g, lang)
               : undefined;
         const problemId = `game-problem-${g.gameId}`;
         return (
@@ -354,7 +358,7 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
                 <span className="muted small">
                   {g.format === "keyword"
                     ? t(`正解 ${g.answerCount} 人`, `${g.answerCount} correct`)
-                    : g.format === "lottery"
+                    : g.format === "lottery" || g.format === "challenge"
                       ? t(`参加 ${g.answerCount} 人`, `${g.answerCount} entered`)
                       : t(`回答 ${g.answerCount} 人`, `${g.answerCount} answered`)}
                 </span>
@@ -382,7 +386,7 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
                   {t("開始", "Start")}
                 </button>
               )}
-              {!g.roundId && g.status === "open" && (
+              {!g.roundId && g.status === "open" && g.format !== "challenge" && (
                 <button
                   type="button"
                   className="primary game-start"
@@ -492,6 +496,8 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
                   </ul>
                 )}
               </>
+            ) : g.format === "challenge" ? (
+              <ChallengePanel game={g} busy={busy} run={run} />
             ) : g.slots.length === 0 ? (
               <p className="muted small">
                 {t(
@@ -619,8 +625,8 @@ function GamesHead(props: { withRounds: boolean; onWithRounds: (value: boolean) 
     <>
       <p className="muted small">
         {t(
-          "形式は「クイズ」「ドボン」「多数決」「数値予想」「投票」「合言葉」「抽選」「結果入力」から選べます（それぞれの説明は「ゲームを作る」に出ます）。「開始」と参加者の画面にお知らせが出ます（開催中にできるのは 1 問か 1 ラウンドのどちらか 1 つだけ）。「終了」でポイントが入ります。",
-          "Choose a format: Quiz, Bust, Majority, Number guess, Vote, Keyword, Lottery or Result entry (each is explained in “New game”). “Start” shows a notice on participants’ screens (only one game or one round can be live at a time). “End” awards the points.",
+          "形式は「クイズ」「ドボン」「多数決」「数値予想」「投票」「合言葉」「抽選」「代表チャレンジ」「結果入力」から選べます（それぞれの説明は「ゲームを作る」に出ます）。「開始」と参加者の画面にお知らせが出ます（開催中にできるのは 1 問か 1 ラウンドのどちらか 1 つだけ）。「終了」でポイントが入ります。",
+          "Choose a format: Quiz, Bust, Majority, Number guess, Vote, Keyword, Lottery, Challenge or Result entry (each is explained in “New game”). “Start” shows a notice on participants’ screens (only one game or one round can be live at a time). “End” awards the points.",
         )}
       </p>
       <div className="game-with-rounds">

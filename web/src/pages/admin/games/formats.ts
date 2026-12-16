@@ -2,7 +2,7 @@ import { GAME_FORMATS, GAME_NUMBER_MAX, GAME_NUMBER_MIN, type GameFormat } from 
 import type { Lang } from "../../../i18n";
 
 /** 形式を選ぶパネルの並び（参加者が答える形式を先に、結果入力を最後に。ドボン・多数決は選択肢から選ぶクイズの隣） */
-const ORDER_RANK: Partial<Record<GameFormat, number>> = { quiz: 0, dobon: 1, majority: 2, result: 99 };
+const ORDER_RANK: Partial<Record<GameFormat, number>> = { quiz: 0, dobon: 1, majority: 2, challenge: 98, result: 99 };
 export const FORMAT_ORDER: GameFormat[] = [...GAME_FORMATS].sort(
   (a, b) => (ORDER_RANK[a] ?? 50) - (ORDER_RANK[b] ?? 50) || GAME_FORMATS.indexOf(a) - GAME_FORMATS.indexOf(b),
 );
@@ -16,6 +16,7 @@ export const FORMAT_ICON: Record<GameFormat, string> = {
   vote: "🗳️",
   keyword: "🔑",
   lottery: "🎲",
+  challenge: "🎤",
   result: "🏆",
 };
 
@@ -100,6 +101,16 @@ const FORMAT_TEXT: Record<GameFormat, FormatText> = {
     imageLabel: "画像（任意）",
     note: "終了したときに、参加した人の順番を無作為に決めて保存し、順番が入る範囲の点数が入ります（どの範囲にも入らない人は 0 点）。終了した後に範囲や点数を直しても、順番は変わりません。終了を取り消して開始し直してもう一度終了すると、引き直します。点数は参加者には見せません。",
   },
+  challenge: {
+    summary: "選ばれた 1 人が口頭で答える",
+    about:
+      "参加者が回答者か観客として参加し、幹事が回答者を 1 人選びます。口頭の答えを幹事が判定し、正解なら回答者、不正解なら観客の全員に点数が入ります",
+    name: "例: 代表チャレンジ 第 1 問",
+    descriptionLabel: "問題文（任意。回答者が決まってから見せます）",
+    description: "例: この曲のタイトルは？",
+    imageLabel: "問題の画像（任意。回答者が決まってから見せます）",
+    note: "開始すると、参加者は「回答者として参加」か「観客として参加」を押します。希望者から 1 人を承認すると参加を締め切り、残りの希望者は観客になります。どちらも押していない人には点数が入りません。名前は開始したときから見えるので、問題の答えが分かる名前は付けないでください。点数は参加者には見せません。ラウンドには入れられません。",
+  },
   result: {
     summary: "幹事が結果を入れる",
     about: "じゃんけん大会などの結果で、枠（優勝など）ごとに人を選んで点数を付けます",
@@ -176,6 +187,16 @@ const FORMAT_TEXT_EN: Record<GameFormat, FormatText> = {
     description: "e.g. 5 people who enter will win points in a draw",
     imageLabel: "Image (optional)",
     note: "When you end it, the entrants are put in a random order that is saved, and each range of the order gets its points (people outside every range get 0). Changing the ranges or points after ending doesn’t change the order. Undoing, starting it again and ending redraws. Participants don’t see the points.",
+  },
+  challenge: {
+    summary: "One person answers out loud",
+    about:
+      "Participants join as a volunteer responder or the audience, and you choose one responder. You judge the spoken answer: if correct, the responder gets points; if wrong, everyone in the audience does",
+    name: "e.g. Challenge 1",
+    descriptionLabel: "Question (optional; shown once the responder is chosen)",
+    description: "e.g. What’s the title of this song?",
+    imageLabel: "Question image (optional; shown once the responder is chosen)",
+    note: "After you start it, participants tap “Join as the responder” or “Join the audience”. Approving one volunteer closes entry, and the other volunteers join the audience. People who tapped neither get no points. The name is visible from the start, so don’t give the answer away in it. Participants don’t see the points. It can’t be put in a round.",
   },
   result: {
     summary: "You enter the results",

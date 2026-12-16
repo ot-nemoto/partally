@@ -67,6 +67,8 @@ export async function exportGames(): Promise<GameArchiveItem[]> {
       voterPoints: g.voterPoints,
       majorityPoints: g.majorityPoints,
       minorityPoints: g.minorityPoints,
+      responderPoints: g.responderPoints,
+      audiencePoints: g.audiencePoints,
       keyword: g.keyword,
       ...(g.keywordAliases.length ? { keywordAliases: g.keywordAliases } : {}),
       keywordMaxAttempts: g.keywordMaxAttempts,
@@ -133,6 +135,8 @@ export async function importGame(item: GameArchiveItem): Promise<string> {
     voterPoints: item.format === "vote" ? item.voterPoints : undefined,
     majorityPoints: item.format === "majority" ? item.majorityPoints : undefined,
     minorityPoints: item.format === "majority" ? item.minorityPoints : undefined,
+    responderPoints: item.format === "challenge" ? item.responderPoints : undefined,
+    audiencePoints: item.format === "challenge" ? item.audiencePoints : undefined,
     keyword: item.keyword,
     keywordAliases: item.keywordAliases,
     keywordMaxAttempts: item.keywordMaxAttempts,
@@ -203,6 +207,11 @@ function contentsOf(g: GameArchiveItem): string {
     case "dobon":
     case "majority":
       return tr(`選択肢 ${g.choices.length}`, `${g.choices.length} ${g.choices.length === 1 ? "choice" : "choices"}`);
+    case "challenge":
+      return tr(
+        `回答者 ${g.responderPoints} 点・観客 ${g.audiencePoints} 点`,
+        `responder ${g.responderPoints} · audience ${g.audiencePoints}`,
+      );
     case "result":
       return tr(`枠 ${g.slots.length}`, `${g.slots.length} ${g.slots.length === 1 ? "slot" : "slots"}`);
     default:
