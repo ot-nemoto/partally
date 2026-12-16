@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { allowsChallengeInRound } from "./game-rules.js";
 import { roundEndsAt, roundProgress } from "./round.js";
 
 const g = (gameId: string, status: "draft" | "open" | "confirmed") => ({ gameId, status });
@@ -45,5 +46,16 @@ describe("roundEndsAt", () => {
   it("制限時間が無いか、開始中でなければ無し", () => {
     expect(roundEndsAt({ status: "open", openedAt })).toBeUndefined();
     expect(roundEndsAt({ status: "confirmed", openedAt, timeLimitMinutes: 3 })).toBeUndefined();
+  });
+});
+
+describe("代表チャレンジを入れられるラウンド（#441）", () => {
+  it("1 問ずつ出し、制限時間が無いときだけ", () => {
+    expect(allowsChallengeInRound({ mode: "sequential" })).toBe(true);
+    expect(allowsChallengeInRound({ mode: "sequential", timeLimitMinutes: null })).toBe(true);
+    expect(allowsChallengeInRound({ mode: "sequential", timeLimitMinutes: 1 })).toBe(false);
+    expect(allowsChallengeInRound({ mode: "all" })).toBe(false);
+    // 出し方の無いラウンドは「まとめて出す」
+    expect(allowsChallengeInRound({})).toBe(false);
   });
 });

@@ -109,7 +109,7 @@ const FORMAT_TEXT: Record<GameFormat, FormatText> = {
     descriptionLabel: "問題文（任意。回答者が決まってから見せます）",
     description: "例: この曲のタイトルは？",
     imageLabel: "問題の画像（任意。回答者が決まってから見せます）",
-    note: "開始すると、参加者は「回答者として参加」か「観客として参加」を押します。希望者から 1 人を承認すると参加を締め切り、残りの希望者は観客になります。どちらも押していない人には点数が入りません。名前は開始したときから見えるので、問題の答えが分かる名前は付けないでください。点数は参加者には見せません。ラウンドには入れられません。",
+    note: "開始すると、参加者は「回答者として参加」か「観客として参加」を押します。希望者から 1 人を承認すると参加を締め切り、残りの希望者は観客になります。どちらも押していない人には点数が入りません。名前は開始したときから見えるので、問題の答えが分かる名前は付けないでください。点数は参加者には見せません。「1 問ずつ出す」で制限時間の無いラウンドにだけ入れられます。",
   },
   result: {
     summary: "幹事が結果を入れる",
@@ -196,7 +196,7 @@ const FORMAT_TEXT_EN: Record<GameFormat, FormatText> = {
     descriptionLabel: "Question (optional; shown once the responder is chosen)",
     description: "e.g. What’s the title of this song?",
     imageLabel: "Question image (optional; shown once the responder is chosen)",
-    note: "After you start it, participants tap “Join as the responder” or “Join the audience”. Approving one volunteer closes entry, and the other volunteers join the audience. People who tapped neither get no points. The name is visible from the start, so don’t give the answer away in it. Participants don’t see the points. It can’t be put in a round.",
+    note: "After you start it, participants tap “Join as the responder” or “Join the audience”. Approving one volunteer closes entry, and the other volunteers join the audience. People who tapped neither get no points. The name is visible from the start, so don’t give the answer away in it. Participants don’t see the points. It can only be put in a one-at-a-time round without a time limit.",
   },
   result: {
     summary: "You enter the results",

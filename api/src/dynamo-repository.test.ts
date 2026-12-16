@@ -1051,7 +1051,7 @@ describe("DynamoRepository", () => {
       // 開催中を通らない変更は、ゲームのアイテムだけ
       await repo.changeGameStatus("G1", "confirmed", "draft", "t2");
       expect(ddb.commandCalls(UpdateCommand)[0]!.args[0].input).toMatchObject({
-        UpdateExpression: "SET #status = :to, updatedAt = :at REMOVE confirmedAt, drawOrder, verdict, responderId",
+        UpdateExpression: "SET #status = :to, updatedAt = :at REMOVE confirmedAt, drawOrder, responderId, verdict",
         ExpressionAttributeValues: { ":to": "draft", ":from": "confirmed" },
       });
       expect(ddb.commandCalls(TransactWriteCommand)).toHaveLength(1);
@@ -1085,26 +1085,33 @@ describe("DynamoRepository", () => {
       expect(inputs).toMatchObject([
         {
           UpdateExpression: "SET updatedAt = :at, responderId = :responder",
-          ConditionExpression: "#status = :open AND attribute_not_exists(responderId)",
+          ConditionExpression:
+            "#status = :open AND attribute_not_exists(verdict) AND attribute_not_exists(responderId)",
           ExpressionAttributeValues: { ":at": "t2", ":open": "open", ":responder": "u1" },
         },
         {
           UpdateExpression: "SET updatedAt = :at REMOVE responderId",
-          ConditionExpression: "#status = :open AND responderId = :from",
+          ConditionExpression: "#status = :open AND attribute_not_exists(verdict) AND responderId = :from",
           ExpressionAttributeValues: { ":at": "t3", ":open": "open", ":from": "u1" },
         },
         {
           UpdateExpression: "SET updatedAt = :at, verdict = :verdict",
-          ConditionExpression: "#status = :confirmed AND responderId = :responderId AND verdict = :from",
+          ConditionExpression: "#status <> :draft AND responderId = :responderId AND verdict = :from",
           ExpressionAttributeValues: {
             ":at": "t4",
             ":verdict": "correct",
-            ":confirmed": "confirmed",
+            ":draft": "draft",
             ":responderId": "u1",
             ":from": "wrong",
           },
         },
       ]);
+      // まだ判定していない（ラウンドの中で開催中に判定する。#441）
+      await repo.setVerdict("G1", { responderId: "u1", verdict: undefined }, "correct", "t5");
+      expect(ddb.commandCalls(UpdateCommand).at(-1)!.args[0].input).toMatchObject({
+        ConditionExpression: "#status <> :draft AND responderId = :responderId AND attribute_not_exists(verdict)",
+        ExpressionAttributeValues: { ":at": "t5", ":verdict": "correct", ":draft": "draft", ":responderId": "u1" },
+      });
 
       ddb.on(UpdateCommand).rejects(new ConditionalCheckFailedException({ message: "failed", $metadata: {} }));
       await expect(repo.setResponder("G1", undefined, "u2", "t5")).rejects.toBeInstanceOf(InvalidStateError);

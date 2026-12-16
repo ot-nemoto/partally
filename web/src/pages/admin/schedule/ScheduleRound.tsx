@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { Modal } from "../../../components/Modal";
 import { formatRemaining, useRemainingMs } from "../../../components/RoundTimer";
 import { useLang, useT } from "../../../i18n";
-import { ROUND_STATUS_LABEL, RoundControls, roundView, useRoundActions } from "../games/roundActions";
+import { ROUND_STATUS_LABEL, RoundChallenge, RoundControls, roundView, useRoundActions } from "../games/roundActions";
 
 /**
  * スケジュールのブロックに出す、紐づけたラウンドの状態（#381）。名前・状態と、開催中なら進み具合・残り時間。
@@ -41,7 +41,7 @@ export function BlockRoundStatus(props: { round: RoundDto | undefined; games: Ga
 
 /**
  * 紐づけたラウンドの操作（#381）。ラウンドの画面のカードと同じ操作（開始・次の問題へ・中断・終了・終了の取り消し）と
- * 確認の文言を使う。ロック中も操作できる（ロックで止めるのはスケジュールの変更だけ）。ロック中でなければ、項目の編集も開ける
+ * 確認の文言を使う。代表チャレンジの承認・判定もここでできる（#441）。ロック中も操作できる（ロックで止めるのはスケジュールの変更だけ）。ロック中でなければ、項目の編集も開ける
  */
 export function ScheduleRoundDialog(props: {
   item: ScheduleItemDto;
@@ -83,6 +83,7 @@ export function ScheduleRoundDialog(props: {
               onTimeUp={() => void props.onChanged()}
             />
             <h3 className="game-name">{round.name}</h3>
+            <RoundChallenge round={round} view={view} actions={actions} />
             {view.games.length === 0 ? (
               <p className="muted small">{t("まだゲームが入っていません。", "No games yet.")}</p>
             ) : (

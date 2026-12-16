@@ -620,14 +620,20 @@ export interface Repository {
   ): Promise<GameRecord>;
   /**
    * 開催中の代表チャレンジの回答者を、from から to に変える（undefined は決まっていない）。
-   * @throws NotFoundError / InvalidStateError 開催中でない・今の回答者が from でない
+   * @throws NotFoundError / InvalidStateError 開催中でない・今の回答者が from でない・もう判定した
    */
   setResponder(gameId: string, from: string | undefined, to: string | undefined, at: string): Promise<GameRecord>;
   /**
-   * 終了した代表チャレンジの判定を直す（終了した時刻はそのまま）。from は読んだときの回答者と判定。
-   * @throws NotFoundError / InvalidStateError 終了していない・回答者か判定が from でない
+   * 代表チャレンジの判定だけを付ける・直す（状態と、終了した時刻はそのまま）。終了した後に直すときと、
+   * ラウンドの中で開催中に判定するとき（#441）に使う。from は読んだときの回答者と判定（まだなら undefined）。
+   * @throws NotFoundError / InvalidStateError 回答者か判定が from でない
    */
-  setVerdict(gameId: string, from: ChallengeJudgement, verdict: ChallengeVerdict, at: string): Promise<GameRecord>;
+  setVerdict(
+    gameId: string,
+    from: Pick<ChallengeJudgement, "responderId"> & { verdict: ChallengeVerdict | undefined },
+    verdict: ChallengeVerdict,
+    at: string,
+  ): Promise<GameRecord>;
   /** 開催中のゲームの ID */
   /** 開催中のもの。無ければ undefined */
   getOpenState(): Promise<OpenState | undefined>;

@@ -103,6 +103,13 @@ function GameResultsView() {
   /** 自分の答えと結果を 1 行にする（答えていなければ「答えていません」） */
   const mineOf = (g: GameResultDto) => {
     if (g.format === "result") return g.myResult;
+    if (g.format === "challenge") {
+      return g.myRole === "responder"
+        ? t("回答者", "Responder")
+        : g.myRole === "audience"
+          ? t("観客", "Audience")
+          : t("参加していません", "Didn’t join");
+    }
     if (!g.answered) {
       return g.format === "keyword"
         ? t("正解できませんでした", "Didn’t get it")
@@ -167,6 +174,15 @@ function GameResultCard({ game: g, mine, lang }: { game: GameResultDto; mine?: s
             </dt>
             <dd>
               <strong>{g.correct}</strong>
+            </dd>
+          </>
+        )}
+        {g.responder && (
+          <>
+            <dt>{t("回答者", "Responder")}</dt>
+            <dd>
+              <strong>{g.responder.displayName}</strong>
+              {g.responder.correct ? t("　◯ 正解", " · ◯ Correct") : t("　× 不正解", " · × Wrong")}
             </dd>
           </>
         )}

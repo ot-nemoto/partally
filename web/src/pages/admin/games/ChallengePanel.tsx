@@ -11,18 +11,20 @@ const REFRESH_MS = 3_000;
 /**
  * 代表チャレンジのカードの中身（#427）。募集中は回答者の希望者を押した順に出して 1 人を承認し、
  * 承認した後は「正解」「不正解」で判定して終了する。終了した後は判定を直せる。
+ * ラウンドの中（#441）では、判定してもゲームは終わらず、「次の問題へ」かラウンドの「終了」までの間も判定を直せる。
  * 参加した人は開催中だけ自動で読み直す（幹事が画面を読み込み直さなくても希望者が並び、承認した後に 1 度読めなくても判定できるように。#429）
  */
 export function ChallengePanel(props: {
   game: GameDto;
   busy: boolean;
-  run: (action: () => Promise<GameResponse | undefined>) => Promise<void>;
+  run: (action: () => Promise<GameResponse>) => Promise<void>;
 }) {
   const { game, busy, run } = props;
   const { gameId, status, responderId } = game;
   const t = useT();
   const [data, setData] = useState<GameAnswersResponse>();
   const [error, setError] = useState<string>();
+  const inRound = game.roundId !== undefined;
   const recruiting = status === "open" && responderId === undefined;
 
   const load = useCallback(async () => {
@@ -84,15 +86,20 @@ export function ChallengePanel(props: {
             `The audience (${people(audienceCount)}) gets ${pts(game.audiencePoints)} each.`,
           );
     const question =
-      status === "confirmed"
+      status === "open" && inRound
         ? tr(
-            `「${game.name}」の判定を「${ja}」に変えます。${award}前の判定で入ったポイントは消えます。よろしいですか？`,
-            `Change the verdict of “${game.name}” to ${en}? ${award} Points from the previous verdict are removed.`,
+            `「${game.name}」を「${ja}」と判定します。次へ進むと、${award}よろしいですか？`,
+            `Judge “${game.name}” as ${en}? When you move on: ${award}`,
           )
-        : tr(
-            `「${ja}」と判定して「${game.name}」を終了します。${award}よろしいですか？`,
-            `Judge as ${en} and end “${game.name}”? ${award}`,
-          );
+        : status === "confirmed"
+          ? tr(
+              `「${game.name}」の判定を「${ja}」に変えます。${award}前の判定で入ったポイントは消えます。よろしいですか？`,
+              `Change the verdict of “${game.name}” to ${en}? ${award} Points from the previous verdict are removed.`,
+            )
+          : tr(
+              `「${ja}」と判定して「${game.name}」を終了します。${award}よろしいですか？`,
+              `Judge as ${en} and end “${game.name}”? ${award}`,
+            );
     if (!(await confirmDialog(question))) return;
     await run(() =>
       api<GameResponse>("POST", `/admin/games/${gameId}/judge`, {
@@ -118,6 +125,11 @@ export function ChallengePanel(props: {
                 "まだいません。参加者が「回答者として参加」を押すと、ここに並びます。",
                 "None yet. People who tap “Join as the responder” appear here.",
               )}
+              {inRound &&
+                t(
+                  "誰もいないままでは次へ進めません。「中断」するとラウンドの最初からやり直しになるので、誰かに押してもらってください。",
+                  " You can’t move on without one. Pausing restarts the whole round, so ask someone to tap it.",
+                )}
             </p>
           ) : (
             <ol className="game-challenge-candidates">
@@ -152,13 +164,18 @@ export function ChallengePanel(props: {
           <span className="muted small">{t(`・観客 ${audienceCount} 人`, ` · audience: ${audienceCount}`)}</span>
         </p>
       )}
-      {status === "open" && responderId !== undefined && (
+      {status === "open" && responderId !== undefined && game.verdict === undefined && (
         <>
           <p className="muted small">
-            {t(
-              "回答者の答えを聞いて判定してください。判定すると、ゲームも終了します。",
-              "Listen to the answer and judge it. Judging also ends the game.",
-            )}
+            {inRound
+              ? t(
+                  "回答者の答えを聞いて判定してください。判定すると、次へ進めるようになります。",
+                  "Listen to the answer and judge it. You can move on after judging.",
+                )
+              : t(
+                  "回答者の答えを聞いて判定してください。判定すると、ゲームも終了します。",
+                  "Listen to the answer and judge it. Judging also ends the game.",
+                )}
           </p>
           <div className="game-challenge-judge">
             <button type="button" className="primary" onClick={() => judge("correct")} disabled={busy || !data}>
@@ -173,7 +190,15 @@ export function ChallengePanel(props: {
           </div>
         </>
       )}
-      {status === "confirmed" && game.verdict && (
+      {status === "open" && game.verdict && (
+        <p className="muted small">
+          {t(
+            "まだポイントは入っていません。「次の問題へ」か、最後の問題ならラウンドの「終了」で入ります。",
+            "No points yet. They’re awarded when you press “Next question”, or “End” on the last question.",
+          )}
+        </p>
+      )}
+      {game.verdict && (
         <p className="game-challenge-verdict">
           {t("判定: ", "Verdict: ")}
           <strong>{game.verdict === "correct" ? t("正解", "Correct") : t("不正解", "Wrong")}</strong>

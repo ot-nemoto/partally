@@ -1,4 +1,5 @@
 import {
+  allowsChallengeInRound,
   type GameDto,
   type GameStatus,
   gameFormatLabel,
@@ -17,7 +18,7 @@ import { Modal } from "../../../components/Modal";
 import { NumberField } from "../../../components/NumberField";
 import { tr, useLang, useT } from "../../../i18n";
 import { FORMAT_ICON } from "./formats";
-import { RoundControls, roundView, useRoundActions } from "./roundActions";
+import { RoundChallenge, RoundControls, roundView, useRoundActions } from "./roundActions";
 
 /** ラウンドの出し方の選択肢 */
 const ROUND_MODE_OPTIONS: { value: RoundMode; label: [string, string]; description: [string, string] }[] = [
@@ -131,6 +132,7 @@ export function RoundsSection(props: {
               onTimeUp={() => void props.onChanged()}
             />
             <h3 className="game-name">{r.name}</h3>
+            <RoundChallenge round={r} view={view} actions={actions} />
             {inRound.length === 0 ? (
               <p className="muted small">
                 {t("まだゲームが入っていません。「編集」で入れてください。", "No games yet. Add them in “Edit”.")}
@@ -254,8 +256,16 @@ function RoundDialog(props: {
   const inOthers = new Set(props.rounds.filter((r) => r.roundId !== props.round?.roundId).flatMap((r) => r.gameIds));
   // 入れられるのは、下書きで、ほかのラウンドに入っていないゲーム（作った順）
   const addable = props.games.filter(
-    (g) => g.status === "draft" && g.format !== "challenge" && !inOthers.has(g.gameId) && !gameIds.includes(g.gameId),
+    (g) => g.status === "draft" && !inOthers.has(g.gameId) && !gameIds.includes(g.gameId),
   );
+
+  const challengeAllowed = allowsChallengeInRound({ mode, timeLimitMinutes: timeLimit || undefined });
+  const challengeRule = t(
+    "代表チャレンジは、承認と判定を待つので、「1 問ずつ出す」で制限時間の無いラウンドにだけ入れられます。",
+    "Challenge games wait for you to approve and judge, so they can only be in a one-at-a-time round without a time limit.",
+  );
+  /** 入れた後で、入れられない出し方・制限時間に変えた */
+  const challengeConflict = !challengeAllowed && gameIds.some((id) => byId.get(id)?.format === "challenge");
 
   const move = (index: number, delta: number) =>
     setGameIds((prev) => {
@@ -393,10 +403,13 @@ function RoundDialog(props: {
           <>
             <h3 className="small">
               {t(
-                "追加できるゲーム（下書きで、ほかのラウンドに入っていないもの。代表チャレンジは入れられません）",
-                "Games you can add (drafts not in another round; Challenge games can’t be added)",
+                "追加できるゲーム（下書きで、ほかのラウンドに入っていないもの）",
+                "Games you can add (drafts not in another round)",
               )}
             </h3>
+            {!challengeAllowed && addable.some((g) => g.format === "challenge") && (
+              <p className="muted small">{challengeRule}</p>
+            )}
             {addable.length === 0 ? (
               <p className="muted small">{t("ありません。", "None.")}</p>
             ) : (
@@ -412,7 +425,7 @@ function RoundDialog(props: {
                     <button
                       type="button"
                       onClick={() => setGameIds((prev) => [...prev, g.gameId])}
-                      disabled={gameIds.length >= ROUND_GAMES_MAX}
+                      disabled={gameIds.length >= ROUND_GAMES_MAX || (g.format === "challenge" && !challengeAllowed)}
                     >
                       {t("追加", "Add")}
                     </button>
@@ -422,12 +435,21 @@ function RoundDialog(props: {
             )}
           </>
         )}
+        {challengeConflict && (
+          <p className="error">
+            {challengeRule}
+            {t(
+              "出し方か制限時間を戻すか、代表チャレンジを外してください。",
+              " Change how it’s shown or the time limit back, or remove the Challenge games.",
+            )}
+          </p>
+        )}
         {error && <p className="error">{error}</p>}
         <div className="buttons">
           <button type="button" onClick={props.onClose} disabled={saving}>
             {t("キャンセル", "Cancel")}
           </button>
-          <button type="submit" className="primary" disabled={saving}>
+          <button type="submit" className="primary" disabled={saving || challengeConflict}>
             {t("保存", "Save")}
           </button>
         </div>

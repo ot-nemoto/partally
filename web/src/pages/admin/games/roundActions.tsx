@@ -15,6 +15,7 @@ import { confirmDialog } from "../../../components/ConfirmDialog";
 import { RoundTimer } from "../../../components/RoundTimer";
 import { formatRecentTime } from "../../../format";
 import { type Lang, tr, useT } from "../../../i18n";
+import { ChallengePanel } from "./ChallengePanel";
 
 /**
  * ラウンドの操作（開始・次の問題へ・中断・終了・終了の取り消し）と、その確認の文言・押せるかの決め方。
@@ -113,6 +114,13 @@ export function roundView(r: RoundDto, allGames: GameDto[], lang: Lang): RoundVi
 
 /** できない理由の見出し（「開始できないゲームがあります」など） */
 export function roundProblemTitle(r: RoundDto, view: RoundView): string {
+  // 代表チャレンジの承認・判定を待っているだけなら、直すものは無い（#441）
+  const { current } = view.progress;
+  if (current?.format === "challenge" && view.problems.every((p) => p.gameId === current.gameId)) {
+    return view.showNext
+      ? tr("判定すると、次の問題へ進めます", "Judge the answer to move on")
+      : tr("判定すると、終了できます", "Judge the answer to end the round");
+  }
   return view.showNext && view.progress.current
     ? tr(
         "次へ進めないゲームがあります（各ゲームの「編集」から直せます）",
@@ -137,6 +145,16 @@ function redrawNote(r: RoundDto, view: RoundView, dont: string): string {
     ? tr(
         `抽選の結果も消え、開始し直してもう一度終了すると引き直しになります（発表した後は${dont}）。`,
         ` The draw results are also removed, and starting and ending it again redraws (${dont}).`,
+      )
+    : "";
+}
+
+/** 代表チャレンジを始めているラウンドを下書きに戻すと、回答者を選び直すことの注意（無ければ空。#441） */
+function challengeNote(view: RoundView): string {
+  return view.games.some((g) => g.format === "challenge" && g.status !== "draft")
+    ? tr(
+        "代表チャレンジの回答者と判定も消え、選び直しになります。",
+        " Challenge responders and verdicts are also cleared, so you’ll choose again.",
       )
     : "";
 }
@@ -217,7 +235,8 @@ export function useRoundActions(props: { onSaved: (round: RoundDto) => void; onC
   /** 中断。ラウンドと全問を下書きに戻す。1 問ずつ出すラウンドで終了した問題があれば、そのポイントも消える（#417） */
   const pause = (r: RoundDto, view: RoundView) => {
     const done = view.sequential ? view.progress.done : 0;
-    const redraw = redrawNote(r, view, tr("中断しないでください", "don’t pause after announcing"));
+    const redraw =
+      redrawNote(r, view, tr("中断しないでください", "don’t pause after announcing")) + challengeNote(view);
     return confirmed(
       tr(
         `「${r.name}」を中断して、全問を下書きに戻します。答えは残ります。${done > 0 ? `終了した ${done} 問で入ったポイントは消えます。` : ""}${redraw}よろしいですか？`,
@@ -235,7 +254,8 @@ export function useRoundActions(props: { onSaved: (round: RoundDto) => void; onC
     );
   };
   const undo = (r: RoundDto, view: RoundView) => {
-    const redraw = redrawNote(r, view, tr("取り消さないでください", "don’t undo after announcing"));
+    const redraw =
+      redrawNote(r, view, tr("取り消さないでください", "don’t undo after announcing")) + challengeNote(view);
     return confirmed(
       tr(
         `「${r.name}」の終了を取り消して、全問を下書きに戻します。入ったポイントも消えます。${redraw}よろしいですか？`,
@@ -246,6 +266,20 @@ export function useRoundActions(props: { onSaved: (round: RoundDto) => void; onC
   };
 
   return { busy, run, start, end, nextQuestion, pause, undo };
+}
+
+/**
+ * 1 問ずつ出すラウンドで、代表チャレンジを出しているときの承認・判定（#441）。出していなければ何も出さない。
+ * ラウンドのカードとスケジュールの画面のダイアログで同じものを出す
+ */
+export function RoundChallenge(props: {
+  round: RoundDto;
+  view: RoundView;
+  actions: ReturnType<typeof useRoundActions>;
+}) {
+  const { current } = props.view.progress;
+  if (props.round.status !== "open" || !props.view.sequential || current?.format !== "challenge") return null;
+  return <ChallengePanel key={current.gameId} game={current} busy={props.actions.busy} run={props.actions.run} />;
 }
 
 /**
