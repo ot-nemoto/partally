@@ -1,5 +1,5 @@
 import { App, Tags } from "aws-cdk-lib";
-import { PartallyStack } from "../lib/partally-stack.js";
+import { allowsOpenAsParticipant, PartallyStack } from "../lib/partally-stack.js";
 
 const app = new App();
 
@@ -12,6 +12,8 @@ new PartallyStack(app, "Partally", {
   adminPasswordParam: app.node.tryGetContext("adminPasswordParam"),
   cloudfrontPrivateKeyParam: app.node.tryGetContext("cloudfrontPrivateKeyParam"),
   originVerifyParam: app.node.tryGetContext("originVerifyParam"),
+  // DEPLOY_ENV はデプロイの CI が渡す（.github/workflows/ci.yml）
+  openAsParticipant: allowsOpenAsParticipant(process.env.DEPLOY_ENV),
   budgetEmail: process.env.PARTALLY_BUDGET_EMAIL,
   budgetLimitUsd: process.env.PARTALLY_BUDGET_USD ? Number(process.env.PARTALLY_BUDGET_USD) : undefined,
 });

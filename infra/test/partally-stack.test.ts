@@ -3,6 +3,7 @@ import { App } from "aws-cdk-lib";
 import { Match, Template } from "aws-cdk-lib/assertions";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
+  allowsOpenAsParticipant,
   contentSecurityPolicy,
   ORIGIN_VERIFY_HEADER,
   PartallyStack,
@@ -50,6 +51,34 @@ describe("PartallyStack", () => {
       },
     });
   });
+
+  it("「この人で開く」は、develop のデプロイでだけ使えるようにする（#438）", () => {
+    expect(allowsOpenAsParticipant("develop")).toBe(true);
+    for (const env of ["production", "", "Develop", undefined]) expect(allowsOpenAsParticipant(env)).toBe(false);
+    // 指定しなければ、どの Lambda にも環境変数を渡さない
+    const enabled = (tpl: Template) =>
+      Object.values(tpl.findResources("AWS::Lambda::Function")).filter(
+        (fn) => fn.Properties?.Environment?.Variables?.OPEN_AS_PARTICIPANT !== undefined,
+      );
+    expect(enabled(template)).toHaveLength(0);
+    const stack = new PartallyStack(new App(), "TestDevelop", {
+      env: { account: "123456789012", region: "ap-northeast-1" },
+      sessionSecretParam: "/partally/session-secret",
+      adminPasswordParam: "/partally/admin-password",
+      cloudfrontPrivateKeyParam: "/partally/cloudfront-private-key",
+      originVerifyParam: "/partally/origin-verify",
+      openAsParticipant: true,
+    });
+    const on = enabled(Template.fromStack(stack));
+    expect(on).toHaveLength(1);
+    expect(on[0]!.Properties.Environment.Variables).toMatchObject({
+      OPEN_AS_PARTICIPANT: "true",
+      ADMIN_PASSWORD_PARAM: "/partally/admin-password",
+    });
+    // デプロイの CI は、master なら production、それ以外は develop を渡す（develop を渡すのは develop のデプロイだけ）
+    const ci = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
+    expect(ci).toContain("DEPLOY_ENV: ${{ github.ref_name == 'master' && 'production' || 'develop' }}");
+  }, 120_000);
 
   it("管理者パスワードは値を環境変数に入れず、API の Lambda が SSM のパラメータを読む", () => {
     for (const fn of Object.values(template.findResources("AWS::Lambda::Function"))) {

@@ -232,6 +232,7 @@ CI ワークフロー（`.github/workflows/ci.yml`）が、lint・型チェッ�
 
 - develop へ PR をマージする（develop へ push される）と、develop の環境（Environment `develop`）へデプロイする。
 - develop → master のリリースの PR をマージする（master へ push される）と、本番（Environment `production`）へデプロイする。
+- 管理画面の「この人で開く」（デバッグ用。#438）は、develop の環境だけで使える。手元から `cdk deploy` するときは、`DEPLOY_ENV=develop` を付けなければ使えない（本番に向けるときは付けない）。
 
 初回や、コードを変えずにデプロイし直したいときは、https://github.com/ot-nemoto/partally/actions/workflows/ci.yml → **Run workflow** で手動実行する。ブランチに `develop` を選ぶと develop の環境へ、`master` を選ぶと本番へデプロイする。
 

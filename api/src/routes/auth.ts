@@ -1,4 +1,5 @@
 import {
+  type AdminMeResponse,
   adminLoginRequestSchema,
   isPinLocked,
   PIN_MAX_FAILURES,
@@ -33,6 +34,7 @@ async function isMalformedToken(c: Context): Promise<boolean> {
 
 export function registerAuthRoutes(app: Hono<Env>, ctx: AppContext) {
   const {
+    openAsParticipant,
     repo,
     adminPassword,
     adminKey,
@@ -239,5 +241,14 @@ export function registerAuthRoutes(app: Hono<Env>, ctx: AppContext) {
     return c.json({});
   });
 
-  app.get("/admin/me", (c) => c.json({}));
+  app.get("/admin/me", (c) => c.json((openAsParticipant ? { openAsParticipant: true } : {}) satisfies AdminMeResponse));
+
+  // この端末で、その参加者としてログインする（デバッグ用。#438）。暗証番号を聞かないので、使える環境でだけ受ける
+  app.post("/admin/users/:userId/open", async (c) => {
+    if (!openAsParticipant) return fail(c, 404, "not_found");
+    const user = await repo.getUser(c.req.param("userId"));
+    if (user?.status !== "active" || !user.token) return fail(c, 404, "not_found");
+    setUserSession(c, { ...user, token: user.token });
+    return c.json({});
+  });
 }

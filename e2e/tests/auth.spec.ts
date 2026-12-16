@@ -333,6 +333,44 @@ test.describe("幹事", () => {
     expect((await adm.request.get("/api/admin/me")).status()).toBe(401);
   });
 
+  test("P2 User の「この人で開く」で、暗証番号なしでその人のホームが新しいタブで開き、管理画面はそのまま使える（#438）", async ({
+    browser,
+  }) => {
+    const a = await participant(browser, admin, unique("この人 一郎"));
+    const b = await participant(browser, admin, unique("この人 二郎"));
+    const { context, page: adm } = await adminPage(browser);
+    await adm.goto("/admin/users");
+    const row = (name: string) => adm.locator("tbody tr", { hasText: name });
+    const open = async (name: string) => {
+      const popup = context.waitForEvent("page");
+      await row(name).getByRole("button", { name: "この人で開く" }).click();
+      const page = await popup;
+      await expect(page.locator(".profile .name")).toHaveText(name);
+      return page;
+    };
+    await open(a.user.name);
+    // 続けて別の人を開き、上の名前のボタンで前の人に戻れる
+    const page = await open(b.user.name);
+    await page
+      .getByRole("group", { name: "参加者の切り替え" })
+      .getByRole("button")
+      .filter({ hasText: a.user.name })
+      .click();
+    await expect(page.locator(".profile .name")).toHaveText(a.user.name);
+
+    // 管理画面はログインしたまま。紐づけを解除した人には出ない
+    await row(b.user.name).getByRole("button", { name: "紐づけ解除" }).click();
+    await acceptConfirm(adm);
+    await expect(row(b.user.name)).toContainText("解除済み");
+    await expect(row(b.user.name).getByRole("button", { name: "この人で開く" })).toHaveCount(0);
+
+    // 使えない環境（本番）の応答では、ボタンを出さない
+    await adm.route("**/api/admin/me", (route) => route.fulfill({ json: {} }));
+    await adm.reload();
+    await expect(row(a.user.name).getByRole("button", { name: "編集" })).toBeVisible();
+    await expect(adm.getByRole("button", { name: "この人で開く" })).toHaveCount(0);
+  });
+
   test("P2 QR の画面の「コピー」で、参加リンクがクリップボードに入る", async ({ browser }) => {
     const { tokens } = await admin.post("/admin/tokens", { count: 1 });
     const { token, label } = tokens[0] as { token: string; label: string };

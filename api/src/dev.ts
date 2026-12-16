@@ -28,6 +28,7 @@ const api = createApp({
   sessionSecret: "local-dev-secret",
   adminPassword,
   secureCookies: false,
+  openAsParticipant: true,
 });
 
 const root = new Hono();

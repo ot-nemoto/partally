@@ -65,6 +65,11 @@ export interface AppDeps {
    * （API Gateway の元の URL に直接送られたものを受けない）。ローカル開発とテストでは渡さない
    */
   originVerifySecret?: string;
+  /**
+   * 管理者が、暗証番号なしでその参加者として画面を開けるようにする（デバッグ用。#438）。
+   * 参加者本人の操作ができてしまうので、develop とローカルだけで true にする。渡さなければ使えない
+   */
+  openAsParticipant?: boolean;
   now?: () => Date;
   randomInt?: RandomInt;
   newId?: () => string;
@@ -434,6 +439,7 @@ export function createContext(deps: AppDeps) {
   return {
     repo,
     storage,
+    openAsParticipant: deps.openAsParticipant === true,
     sessionSecret,
     adminPassword,
     adminKey,

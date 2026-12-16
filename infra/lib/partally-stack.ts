@@ -37,6 +37,11 @@ export interface PartallyStackProps extends StackProps {
   cloudfrontPrivateKeyParam: string;
   /** CloudFront から API へのリクエストに付ける秘密の値を保存する SSM SecureString の名前（デプロイ時に自動作成） */
   originVerifyParam: string;
+  /**
+   * 管理者が、暗証番号なしでその参加者として画面を開けるようにする（デバッグ用。#438）。本番では true にしない。
+   * 省くと使えない
+   */
+  openAsParticipant?: boolean;
   /** 指定すると月額予算アラートをこのアドレスへ送る */
   budgetEmail?: string;
   /** 月額予算アラートの閾値（USD） */
@@ -46,6 +51,9 @@ export interface PartallyStackProps extends StackProps {
 const path = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 /** CloudFront から API へのリクエストに付けるヘッダの名前（api/src/app.ts と同じ） */
 export const ORIGIN_VERIFY_HEADER = "X-Origin-Verify";
+
+/** 「この人で開く」（#438）を使える環境か。develop だけで、指定が無い・知らない名前のときは使えない */
+export const allowsOpenAsParticipant = (deployEnv: string | undefined) => deployEnv === "develop";
 
 /** 管理者のログインの API（Hono の basePath "/api" を含む、CloudFront から API Gateway に届くパス） */
 const ADMIN_LOGIN_PATH = "/api/admin/login";
@@ -273,6 +281,7 @@ function handler(event) {
         CLOUDFRONT_PRIVATE_KEY_PARAM: props.cloudfrontPrivateKeyParam,
         ORIGIN_VERIFY_PARAM: props.originVerifyParam,
         CLOUDFRONT_KEY_PAIR_ID: photoPublicKey.publicKeyId,
+        ...(props.openAsParticipant ? { OPEN_AS_PARTICIPANT: "true" } : {}),
       },
       bundling,
       logGroup: new logs.LogGroup(this, "ApiLogs", {
