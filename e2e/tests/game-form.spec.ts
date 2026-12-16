@@ -11,6 +11,7 @@ import {
   stopOpenGamesAndRounds,
   unique,
   useDefaultSettings,
+  waitForAnswers,
 } from "./helpers";
 
 /**
@@ -34,6 +35,8 @@ test.afterEach(async ({ browser }) => {
 });
 
 type Person = Awaited<ReturnType<typeof participant>>;
+/** 参加者のゲームの画面か、管理画面のプレビュー */
+type Screen = Page | Locator;
 
 const gameDialog = (adm: Page) => adm.locator("dialog.game-dialog[open]");
 /** 枠・選択肢・点数の範囲の、i 行目（0 から） */
@@ -66,9 +69,9 @@ async function fillTwoChoices(form: Locator) {
 }
 
 /** 参加者の画面で選択肢を選んで決定する */
-async function choose(page: Page, text: string) {
-  await page.getByRole("button", { name: text, exact: true }).click();
-  await page.getByRole("button", { name: "決定" }).click();
+async function choose(screen: Screen, text: string) {
+  await screen.getByRole("button", { name: text, exact: true }).click();
+  await screen.getByRole("button", { name: "決定" }).click();
 }
 
 interface FormatSteps {
@@ -78,8 +81,10 @@ interface FormatSteps {
   points: { field: (form: Locator) => Locator; before: string };
   /** 編集画面を開き直したときに、作ったときの値が入っていること（点数の欄のほかに） */
   kept?: (form: Locator) => Promise<void>;
-  /** 参加者 a（と b）が答える。結果入力は、幹事が人を選ぶ */
-  play: (people: { a: Person; b: Person; card: Locator; adm: Page }) => Promise<void>;
+  /** 参加者の画面と、管理画面のプレビューで答える（答え方が違う結果入力・代表チャレンジは play に書く） */
+  answer?: (screen: Screen, people: { b: Person }) => Promise<void>;
+  /** 結果入力は幹事が人を選び、代表チャレンジは参加して承認する */
+  play?: (people: { a: Person; card: Locator; adm: Page }) => Promise<void>;
   /** 「終了」の確認に出る文（代表チャレンジは「正解」の確認） */
   endNote: (people: { a: Person }) => string;
   /** 終了のボタンの名前（省くと「終了」） */
@@ -100,7 +105,7 @@ const STEPS: Record<GameFormat, FormatSteps> = {
     fill: fillTwoChoices,
     points: { field: (form) => pointsOf(form, 0), before: "10" },
     kept: (form) => expect(form.getByRole("textbox", { name: /^選択肢 2/ })).toHaveValue("沖縄"),
-    play: ({ a }) => choose(a.page, "北海道"),
+    answer: (screen) => choose(screen, "北海道"),
     endNote: () => "選んだ答えの点数（1 人）がポイントに入ります",
     award: "北海道",
   },
@@ -126,9 +131,9 @@ const STEPS: Record<GameFormat, FormatSteps> = {
     fill: (form) => form.getByRole("textbox", { name: /^正解の数/ }).fill("43"),
     points: { field: (form) => pointsOf(form, 0), before: "10" },
     kept: (form) => expect(form.getByRole("textbox", { name: /^正解の数/ })).toHaveValue("43"),
-    play: async ({ a }) => {
-      await a.page.getByRole("textbox", { name: /^予想する数/ }).fill("40");
-      await a.page.getByRole("button", { name: "決定" }).click();
+    answer: async (screen) => {
+      await screen.getByRole("textbox", { name: /^予想する数/ }).fill("40");
+      await screen.getByRole("button", { name: "決定" }).click();
     },
     endNote: () => "正解 43 に近い順の順位で点数（1 人）がポイントに入ります",
     award: "1 位",
@@ -137,10 +142,10 @@ const STEPS: Record<GameFormat, FormatSteps> = {
     fill: (form) => form.getByLabel(/^投票した人に入る点数/).fill("3"),
     points: { field: (form) => pointsOf(form, 0), before: "10" },
     kept: (form) => expect(form.getByLabel(/^投票した人に入る点数/)).toHaveValue("3"),
-    play: async ({ a, b }) => {
-      await a.page.getByRole("searchbox", { name: "名前・二つ名で探す" }).fill(b.user.epithet);
-      await a.page.locator(".game-vote-list").getByRole("button").click();
-      await a.page.locator(".game-decide-bar").getByRole("button", { name: "決定" }).click();
+    answer: async (screen, { b }) => {
+      await screen.getByRole("searchbox", { name: "名前・二つ名で探す" }).fill(b.user.epithet);
+      await screen.locator(".game-vote-list").getByRole("button").click();
+      await screen.locator(".game-decide-bar").getByRole("button", { name: "決定" }).click();
     },
     endNote: () => "得票の順位で選ばれた人（投票 1 人）にポイントが入ります",
     award: "1 位（1 票）",
@@ -155,10 +160,10 @@ const STEPS: Record<GameFormat, FormatSteps> = {
     fill: (form) => form.getByRole("textbox", { name: /^合言葉/ }).fill("パーティー"),
     points: { field: (form) => pointsOf(form, 0), before: "10" },
     kept: (form) => expect(form.getByRole("textbox", { name: /^合言葉/ })).toHaveValue("パーティー"),
-    play: async ({ a }) => {
-      await a.page.getByRole("textbox", { name: "合言葉" }).fill("ぱーてぃー");
-      await a.page.getByRole("button", { name: "送る" }).click();
-      await expect(a.page.getByText("正解です！")).toBeVisible();
+    answer: async (screen) => {
+      await screen.getByRole("textbox", { name: "合言葉" }).fill("ぱーてぃー");
+      await screen.getByRole("button", { name: "送る" }).click();
+      await expect(screen.getByText("正解です！")).toBeVisible();
     },
     endNote: () => "正解した順で点数（正解 1 人）がポイントに入ります",
     award: "1 番目に正解",
@@ -166,7 +171,7 @@ const STEPS: Record<GameFormat, FormatSteps> = {
   lottery: {
     fill: async () => {},
     points: { field: (form) => pointsOf(form, 0), before: "10" },
-    play: ({ a }) => a.page.getByRole("button", { name: "参加する" }).click(),
+    answer: (screen) => screen.getByRole("button", { name: "参加する" }).click(),
     endNote: () => "参加した 1 人から抽選して、当たった人にポイントが入ります",
     award: "1 等に当選",
   },
@@ -174,7 +179,7 @@ const STEPS: Record<GameFormat, FormatSteps> = {
     fill: fillTwoChoices,
     points: { field: (form) => pointsOf(form, 0), before: "10" },
     kept: (form) => expect(pointsOf(form, 1)).toHaveValue("0"),
-    play: ({ a }) => choose(a.page, "北海道"),
+    answer: (screen) => choose(screen, "北海道"),
     endNote: () => "外れを選んでいない人（1 人のうち）に、選んだ当たりの点数の合計がポイントに入ります",
     award: "当たり 1 個",
   },
@@ -182,7 +187,7 @@ const STEPS: Record<GameFormat, FormatSteps> = {
     fill: fillTwoChoices,
     points: { field: (form) => form.getByLabel(/^多数派/), before: "10" },
     kept: (form) => expect(form.getByLabel(/^少数派/)).toHaveValue("0"),
-    play: ({ a }) => choose(a.page, "北海道"),
+    answer: (screen) => choose(screen, "北海道"),
     endNote: () => "票の最も多い選択肢を選んだ人に 12 点",
     award: "多数派（北海道）",
   },
@@ -204,7 +209,7 @@ const STEPS: Record<GameFormat, FormatSteps> = {
 test.describe("全形式のゲームの作成", () => {
   for (const format of GAME_FORMATS) {
     const label = GAME_FORMAT_LABEL[format];
-    test(`P1 ${label}のゲームを、作る・直す・開始・答える・終了まで画面だけで行うと、直した点数が入る（#433）`, async ({
+    test(`P1 ${label}のゲームを、作る・直す・開始・答える・終了まで画面だけで行うと、直した点数が入り、プレビューでも答えられる（#433）`, async ({
       browser,
     }) => {
       const steps = STEPS[format];
@@ -231,13 +236,25 @@ test.describe("全形式のゲームの作成", () => {
       await steps.points.field(form).fill("12");
       await save(form);
 
-      // 開始して答える
+      // プレビューで答えられる。答えた後の表示はプレビューだけの処理なので、参加者の画面とは別に確かめる
+      if (steps.answer) {
+        await card.getByRole("button", { name: "プレビュー" }).click();
+        const preview = adm.locator("dialog.game-preview-dialog[open]");
+        await steps.answer(preview, { b });
+        await expect(preview.locator(".game-done-stamp")).toBeVisible();
+        await preview.getByRole("button", { name: "閉じる" }).click();
+      }
+
+      // 開始して答える（プレビューの答えは残っていない）
       await card.getByRole("button", { name: "開始" }).click();
       await expect(card.locator(".status")).toHaveText("開催中");
       await a.page.goto("/game");
-      await steps.play({ a, b, card, adm });
-      if (format !== "result" && format !== "challenge") {
+      await steps.play?.({ a, card, adm });
+      if (steps.answer) {
+        await steps.answer(a.page, { b });
         await expect(a.page.locator(".game-done-stamp")).toBeVisible();
+        const game = (await admin.get("/admin/games")).games.find((g: { name: string }) => g.name === name);
+        await waitForAnswers(admin, game.gameId, (answers) => answers.length === 1);
       }
 
       // 終了する。確認の文に、何にポイントが入るかと人数が出る（人数は一覧を読み直した時点のもの）

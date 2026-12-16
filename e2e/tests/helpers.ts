@@ -310,3 +310,17 @@ export async function openAnswers(adm: Page, name: string) {
   await gameCard(adm, name).getByRole("button", { name: "回答者を見る" }).click();
   return adm.locator("dialog.game-dialog[open]");
 }
+
+/**
+ * 幹事の画面が読む答えがそろうまで待つ。デプロイした環境では、答えた直後の一覧は少し遅れて反映される（DynamoDB の索引）。
+ * 「終了」の確認の人数と「回答者を見る」は開いたときに 1 回しか読まないので、開く前に呼ぶ（#433）
+ */
+export async function waitForAnswers(
+  admin: AdminApi,
+  gameId: string,
+  ready: (answers: { userId: string; role?: string }[]) => boolean,
+) {
+  await expect
+    .poll(async () => ready((await admin.get(`/admin/games/${gameId}/answers`)).answers), { timeout: 15_000 })
+    .toBe(true);
+}

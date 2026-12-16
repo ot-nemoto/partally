@@ -938,6 +938,89 @@ test.describe("ポイントの設定", () => {
     expect(await rankOf(page, first.user.name)).toBeLessThan(await rankOf(page, second.user.name));
   });
 
+  test("P1 写真の公開方法・お気に入り・ポイント・参加者への公開の設定は、画面で変えて保存すると、その項目だけが変わって残る（#433）", async ({
+    browser,
+  }) => {
+    const before = (await admin.get("/admin/settings")).settings;
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/settings");
+    const post = adm.getByRole("radio", { name: /^アップロードと同時に公開/ });
+    const numbers = [
+      [adm.getByLabel(/^お気に入りに 1 回選ばれたときのポイント/), "4"],
+      [adm.getByLabel(/^お気に入りを 1 枚選んだときのポイント/), "3"],
+      [adm.getByLabel(/^1 人が選べるお気に入りの数/), "7"],
+    ] as const;
+    const option = (name: string) =>
+      adm.locator("fieldset.publish-option", { has: adm.getByRole("switch", { name: `参加者に${name}を見せる` }) });
+    /** オンにするスイッチ（伏せるスイッチは、見せるスイッチをオンにすると押せる） */
+    const on = [
+      ...["ランキング", "ポイントの推移（トレンド）"].flatMap((name) => [
+        option(name).getByRole("switch", { name: /^参加者に/ }),
+        option(name).getByRole("switch", { name: /^名前を伏せる/ }),
+        option(name).getByRole("switch", { name: /^ポイントを伏せる/ }),
+      ]),
+      ...["景品", "スケジュール", "ゲームの結果"].map((name) => option(name).getByRole("switch")),
+    ];
+    const accept = adm.getByRole("switch", { name: /^お気に入りの選択を受け付ける/ });
+
+    await expect(option("ランキング").getByRole("switch", { name: /^名前を伏せる/ })).toBeDisabled();
+    await post.check();
+    for (const [field, value] of numbers) await field.fill(value);
+    for (const s of on) await s.check();
+    await accept.uncheck();
+    await saveSettings(adm);
+
+    // サーバに残ったのは、変えた項目だけ
+    expect((await admin.get("/admin/settings")).settings).toEqual({
+      ...before,
+      moderation: "post",
+      favoritePoints: 4,
+      favoriteGivenPoints: 3,
+      favoriteLimit: 7,
+      favoritesEnabled: false,
+      rankingVisible: true,
+      rankingHideNames: true,
+      rankingHidePoints: true,
+      trendVisible: true,
+      trendHideNames: true,
+      trendHidePoints: true,
+      prizesVisible: true,
+      scheduleVisible: true,
+      gameResultsVisible: true,
+    });
+    // 開き直しても、変えたとおりに出る
+    await adm.reload();
+    await expect(post).toBeChecked();
+    for (const [field, value] of numbers) await expect(field).toHaveValue(value);
+    for (const s of on) await expect(s).toBeChecked();
+    await expect(accept).not.toBeChecked();
+  });
+
+  test("P2 管理画面の「↻ 更新」で、開いたままの画面に、ほかで足されたユーザ・ゲーム・景品が出る（#433）", async ({
+    browser,
+  }) => {
+    const { page: adm } = await adminPage(browser);
+    const refresh = adm.getByRole("button", { name: "↻ 更新" });
+    /** 開いた画面に無いものを足してから「更新」を押すと、画面を開き直さなくても出る */
+    const appears = async (path: string, name: string, add: () => Promise<unknown>) => {
+      await adm.goto(path);
+      await adm.waitForLoadState("networkidle");
+      await add();
+      const added = adm.locator("main, section").first().getByText(name);
+      await expect(added).toHaveCount(0);
+      await refresh.click();
+      await expect(added.first()).toBeVisible();
+    };
+    const user = unique("更新 一郎").normalize("NFKC");
+    await appears("/admin/users", user, () => participant(browser, admin, user));
+    const game = unique("更新で出るゲーム").normalize("NFKC");
+    await appears("/admin/games", game, () => admin.post("/admin/games", { format: "quiz", name: game }));
+    const prize = unique("更新で出る景品").normalize("NFKC");
+    await appears("/admin/prizes", prize, () =>
+      admin.post("/admin/prizes", { name: prize, quantity: 1, positions: [] }),
+    );
+  });
+
   test("P2 同じポイントのときの優先順は「⋮⋮」のドラッグでも並べ替えられ、途中で Esc を押すと元のまま（#433）", async ({
     browser,
   }) => {

@@ -351,6 +351,20 @@ test.describe("写真の投稿と公開", () => {
     expect(await statusOf(approved)).toBeUndefined();
   });
 
+  test("P1 「撮影する」は背面のカメラを 1 枚ずつ開き、撮った写真が送られる（#433）", async ({ browser }) => {
+    const a = await participant(browser, admin, "撮影 一郎");
+    await a.page.goto("/");
+    const chooser = a.page.waitForEvent("filechooser");
+    await a.page.getByRole("button", { name: "撮影する" }).click();
+    const camera = await chooser;
+    // カメラそのものは開けないので、カメラを開く指定（capture）が付いた欄が開くことを見る
+    expect(camera.isMultiple()).toBe(false);
+    await expect(a.page.locator("input[type=file][capture=environment]")).toHaveCount(1);
+    expect(await camera.element().getAttribute("capture")).toBe("environment");
+    await camera.setFiles({ name: "camera.jpg", mimeType: "image/jpeg", buffer: await jpeg(a.page) });
+    await expect.poll(async () => (await myPhotos(a.page)).length, { timeout: 30_000 }).toBe(1);
+  });
+
   test("P2 みんなの写真と管理画面の写真で、「もっと見る」で続きが出る", async ({ browser }) => {
     test.setTimeout(240_000);
     await updateSettings(admin, { moderation: "post" });
@@ -443,6 +457,32 @@ test.describe("お気に入り", () => {
     const lightbox = a.page.locator("dialog.lightbox");
     await expect(lightbox.locator("img")).toBeVisible();
     await expect(lightbox.locator("button.favorite")).toHaveCount(0);
+  });
+
+  test("P1 拡大した写真からもお気に入りを付け外しでき、一覧の ♥ と選択中の数も変わる（#433）", async ({ browser }) => {
+    const a = await participant(browser, admin, "拡大 被写体");
+    const b = await participant(browser, admin, "拡大 応援");
+    const photoId = await postPhoto(a.page);
+    await admin.post(`/admin/photos/${photoId}/approve`);
+    await openGallery(b.page);
+    const tile = galleryTile(b.page, photoId);
+    const lightbox = b.page.locator("dialog.lightbox[open]");
+    const count = (n: number) => b.page.getByText(new RegExp(`（${n} / \\d+ 枚選択中）`));
+    await tile.getByRole("button").first().click();
+    await lightbox.getByRole("button", { name: "お気に入りに選ぶ" }).click();
+    await expect(lightbox.getByRole("button", { name: "お気に入りを外す" })).toHaveAttribute("aria-pressed", "true");
+    await b.page.keyboard.press("Escape");
+    await expect(lightbox).toHaveCount(0);
+    await expect(tile.getByRole("button", { name: "お気に入りを外す" })).toBeVisible();
+    await expect(count(1)).toBeVisible();
+    expect((await me(b.page)).favoritesGiven).toBe(1);
+
+    await tile.getByRole("button").first().click();
+    await lightbox.getByRole("button", { name: "お気に入りを外す" }).click();
+    await expect(lightbox.getByRole("button", { name: "お気に入りに選ぶ" })).toBeVisible();
+    await b.page.keyboard.press("Escape");
+    await expect(count(0)).toBeVisible();
+    expect((await me(b.page)).favoritesGiven).toBe(0);
   });
 
   test("P2 お気に入りの上限を下げても選択済みは残り、上限を下回るまで新しく選べない", async ({ browser }) => {

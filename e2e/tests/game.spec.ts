@@ -15,6 +15,7 @@ import {
   unique,
   updateSettings,
   useDefaultSettings,
+  waitForAnswers,
 } from "./helpers";
 
 /**
@@ -1875,6 +1876,11 @@ test.describe("形式別", () => {
     // 参加を取り消した人は出ない
     await answer(d.page, game.gameId, { role: "audience" });
     await answer(d.page, game.gameId, { role: "none" });
+    await waitForAnswers(
+      admin,
+      game.gameId,
+      (answers) => answers.length === 4 && answers.some((x) => x.userId === d.user.userId && x.role === "none"),
+    );
 
     const { page: adm } = await adminPage(browser);
     const dialog = await openAnswers(adm, game.name);
@@ -1920,6 +1926,7 @@ test.describe("形式別", () => {
     await admin.post(`/admin/games/${number.gameId}/open`);
     await answer(a.page, number.gameId, { value: 50 });
     await answer(b.page, number.gameId, { value: 9 });
+    await waitForAnswers(admin, number.gameId, (answers) => answers.length === 2);
     const numberDialog = await openAnswers(adm, number.name);
     await expect(numberDialog).toContainText("正解の数を入れると、順位と点数が出ます。");
     await expect(numberDialog.locator("tbody tr")).toHaveCount(2);
@@ -1934,6 +1941,7 @@ test.describe("形式別", () => {
     });
     await admin.post(`/admin/games/${lottery.gameId}/open`);
     await answer(a.page, lottery.gameId, { entry: true });
+    await waitForAnswers(admin, lottery.gameId, (answers) => answers.length === 1);
     const lotteryDialog = await openAnswers(adm, lottery.name);
     await expect(lotteryDialog).toContainText("参加 1 人（終了したときに抽選します）");
     await expect(lotteryDialog).toContainText(a.user.name);
@@ -1956,6 +1964,7 @@ test.describe("形式別", () => {
     await form.getByRole("button", { name: "保存" }).click();
     await expect(form).toHaveCount(0);
     await answer(b.page, keyword.gameId, { text: "ゆかた" });
+    await waitForAnswers(admin, keyword.gameId, (answers) => answers.length === 2);
     const keywordDialog = await openAnswers(adm, keyword.name);
     await expect(keywordDialog).toContainText("正解 1 人（合言葉を直す前に正解した 1 人は数えません）");
     await expect(keywordDialog.locator("tbody tr")).toHaveCount(1);
@@ -1966,15 +1975,10 @@ test.describe("形式別", () => {
     browser,
   }) => {
     const a = await participant(browser, admin, unique("先に答える 一郎"));
-    const current = "**/api/game/current";
-    /** 5 秒ごとの確認を止めて古い画面のままにし、決定を送る時に再開する（断られた後の読み直しは通す） */
-    const freeze = async () => {
-      await a.page.route(current, (route) => route.abort());
-      await a.page.route("**/api/game/*/answer", async (route) => {
-        await a.page.unroute(current);
-        await route.continue();
-      });
-    };
+    // 画面の時計を止めて、5 秒ごとの確認が動かないようにする。古い画面のままになり、決定を断られた後に画面が変われば、
+    // それは自動の確認ではなく、断られたときの読み直しによるもの
+    await a.page.clock.install();
+    const freeze = () => a.page.clock.pauseAt(Date.now() + 1_000);
     const decide = async () => {
       const rejected = a.page.waitForResponse((r) => r.url().endsWith("/answer"));
       await a.page.getByRole("button", { name: "沖縄" }).click();
@@ -1997,7 +2001,7 @@ test.describe("形式別", () => {
 
     const second = await createQuiz("もう終わっていた問題");
     await admin.post(`/admin/games/${second.gameId}/open`);
-    await a.page.unrouteAll({ behavior: "wait" });
+    await a.page.clock.resume();
     await a.page.goto("/game");
     await expect(a.page.locator("main")).toContainText(second.name);
     await freeze();
