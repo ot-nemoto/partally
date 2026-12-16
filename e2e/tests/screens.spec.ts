@@ -8,6 +8,7 @@ import {
   jpeg,
   PHONE,
   participant,
+  setQrImage,
   stopOpenGamesAndRounds,
   unique,
   updateSettings,
@@ -292,6 +293,40 @@ test("P1 設定で登録した画像が QR コードのカードの左半分に�
   await adm.goto("/admin/tokens/print?filter=unbound");
   await expect(adm.locator(".qr-card img.qr").first()).toBeVisible();
   await expect(adm.locator(".qr-card-image")).toHaveCount(0);
+});
+
+test("P2 QR コードのカードの画像を読み込めないときは、その旨が出て、QR コードだけのカードを印刷できる（#431）", async ({
+  browser,
+}) => {
+  await issueToken(admin);
+  const { page: adm } = await adminPage(browser);
+  await setQrImage(admin, await jpeg(adm, "#ff0000"));
+  const { imageUrl } = await admin.get("/admin/settings/qr-image");
+  const { pathname } = new URL(imageUrl, adm.url());
+  const notice = adm.getByText("カードの画像を読み込めませんでした。");
+  const print = adm.getByRole("button", { name: "印刷", exact: true });
+
+  // 画像だけを読み込めなくする
+  await adm.route(
+    (url) => url.pathname === pathname,
+    (route) => route.abort(),
+  );
+  await adm.goto("/admin/tokens/print?filter=unbound");
+  await expect(notice).toBeVisible();
+  await expect(print).toBeEnabled();
+  await expect(adm.locator(".qr-card img.qr").first()).toBeVisible();
+  await expect(adm.locator(".qr-card-image")).toHaveCount(0);
+  // 案内は印刷しない
+  await adm.emulateMedia({ media: "print" });
+  await expect(notice).toBeHidden();
+  await expect(adm.locator(".qr-card img.qr").first()).toBeVisible();
+  await adm.emulateMedia({ media: null });
+
+  // 読み込めるようになれば、開き直すと画像入りになり、案内は出ない
+  await adm.unrouteAll({ behavior: "wait" });
+  await adm.reload();
+  await expect(adm.locator(".qr-card-image img").first()).toBeVisible();
+  await expect(notice).toHaveCount(0);
 });
 
 test("P2 名前・ゲームの説明・景品名に入れた HTML は、文字のまま出て、スクリプトは動かない", async ({ browser }) => {

@@ -255,6 +255,8 @@ test.describe("参加者への公開", () => {
     browser,
   }) => {
     const a = await participant(browser, admin, unique("結果 見る"));
+    const b = await participant(browser, admin, unique("結果 二郎"));
+    const c = await participant(browser, admin, unique("結果 三郎"));
     // ラウンドに入っていないゲームは、終了しても出ない
     const single = await award(a.user.userId, 30, "E2E の結果の単独");
     const { game: quiz } = await admin.post("/admin/games", {
@@ -292,16 +294,56 @@ test.describe("参加者への公開", () => {
       name: unique("E2E の結果の抽選"),
       ranks,
     });
-    // 全部を 1 つのラウンドに入れて開始し、クイズとドボンに答える
+    // 多数決・数値予想・投票（#431）
+    const { game: majority } = await admin.post("/admin/games", {
+      format: "majority",
+      name: unique("E2E の結果の多数決"),
+      choices: [
+        { text: "犬派", points: 0 },
+        { text: "猫派", points: 0 },
+      ],
+      majorityPoints: 10,
+      minorityPoints: 5,
+    });
+    const { game: number } = await admin.post("/admin/games", {
+      format: "number",
+      name: unique("E2E の結果の数値予想"),
+      correctNumber: 42,
+      ranks,
+    });
+    const { game: vote } = await admin.post("/admin/games", {
+      format: "vote",
+      name: unique("E2E の結果の投票"),
+      voterPoints: 3,
+      ranks,
+    });
+    const all = [quiz, resultGame, dobon, keyword, lottery, majority, number, vote];
+    const allNames = all.map((g) => g.name as string);
+    // 全部を 1 つのラウンドに入れて開始し、クイズ・ドボン・多数決・数値予想・投票に答える
     const { round } = await admin.post("/admin/rounds", {
       name: unique("E2E の結果のラウンド"),
-      gameIds: [quiz.gameId, resultGame.gameId, dobon.gameId, keyword.gameId, lottery.gameId],
+      gameIds: all.map((g) => g.gameId),
     });
     await admin.post(`/admin/rounds/${round.roundId}/open`);
     const choiceId = quiz.choices.find((c: { text: string }) => c.text === "北海道").choiceId;
     expect((await a.page.request.put(`/api/game/${quiz.gameId}/answer`, { data: { choiceId } })).ok()).toBe(true);
     const choiceIds = dobon.choices.map((c: { choiceId: string }) => c.choiceId);
     expect((await a.page.request.put(`/api/game/${dobon.gameId}/answer`, { data: { choiceIds } })).ok()).toBe(true);
+    const sideOf = (text: string) => majority.choices.find((ch: { text: string }) => ch.text === text).choiceId;
+    for (const [p, gameId, data] of [
+      [a, majority.gameId, { choiceId: sideOf("犬派") }],
+      [b, majority.gameId, { choiceId: sideOf("犬派") }],
+      [c, majority.gameId, { choiceId: sideOf("猫派") }],
+      // 差は 2 と 8。見る人が 1 位
+      [a, number.gameId, { value: 40 }],
+      [b, number.gameId, { value: 50 }],
+      // 二郎が 2 票で 1 位、見る人は 1 票で 2 位
+      [a, vote.gameId, { targetUserId: b.user.userId }],
+      [c, vote.gameId, { targetUserId: b.user.userId }],
+      [b, vote.gameId, { targetUserId: a.user.userId }],
+    ] as const) {
+      expect((await p.page.request.put(`/api/game/${gameId}/answer`, { data })).ok()).toBe(true);
+    }
     await updateSettings(admin, { gameResultsVisible: true });
 
     // 開催中のラウンドは出ない
@@ -319,9 +361,7 @@ test.describe("参加者への公開", () => {
     // ラウンドの名前の下に、ラウンドに入れた順に並ぶ
     await expect(roundBlock.locator(".round-result-name")).toHaveText(round.name);
     const names = await roundBlock.locator(".game-result h4").allTextContents();
-    expect(
-      names.map((n) => [quiz.name, result, dobon.name, keyword.name, lottery.name].find((x) => n.startsWith(x))),
-    ).toEqual([quiz.name, result, dobon.name, keyword.name, lottery.name]);
+    expect(names.map((n) => allNames.find((x) => n.startsWith(x)))).toEqual(allNames);
     // ラウンドに入っていないゲームは出ない
     await expect(a.page.locator(".game-result", { hasText: single })).toHaveCount(0);
 
@@ -335,7 +375,21 @@ test.describe("参加者への公開", () => {
       "正解パーティーあなた正解できませんでした",
     );
     await expect(card(lottery.name).locator(".game-result-rows")).toHaveText("あなた参加していません");
-    for (const name of [quiz.name, result, dobon.name, keyword.name, lottery.name]) {
+    // 多数決は多数派・少数派と自分の側（誰がどちらかは出ない）。数値予想・投票は、自分の順位と、点数が入った順位の人
+    await expect(card(majority.name).locator(".game-result-rows")).toHaveText(
+      /^結果多数派: 犬派 \/ 少数派: 猫派あなた犬派\s*多数派（犬派）$/,
+    );
+    await expect(card(majority.name).locator(".game-result-awards")).toHaveCount(0);
+    await expect(card(number.name).locator(".game-result-rows")).toHaveText(/^正解42あなた40\s*1 位（予想 40）$/);
+    await expect(card(number.name).locator(".game-result-awards li")).toHaveCount(1);
+    await expect(card(number.name).locator(".game-result-awards")).toContainText(a.user.name);
+    const voteRows = card(vote.name).locator(".game-result-rows");
+    await expect(voteRows).toContainText(b.user.name);
+    await expect(voteRows).toContainText("2 位（1 票）");
+    await expect(card(vote.name).locator(".game-result-awards li")).toHaveCount(1);
+    await expect(card(vote.name).locator(".game-result-awards")).toContainText("1 位（2 票）");
+    await expect(card(vote.name).locator(".game-result-awards")).toContainText(b.user.name);
+    for (const name of allNames) {
       await expect(card(name)).not.toContainText(/\+\s*\d|\d+\s*点/);
       await expect(card(name)).not.toContainText("ポイントには数えていません");
     }

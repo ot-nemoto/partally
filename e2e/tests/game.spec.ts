@@ -730,6 +730,9 @@ test.describe("ラウンド", () => {
     await a.page.locator("li.round-game").nth(0).getByRole("button", { name: "北海道", exact: true }).click();
     await a.page.locator("li.round-game").nth(0).getByRole("button", { name: "決定" }).click();
     await expect(a.page.locator(".game-done-stamp")).toHaveCount(1);
+    // 2 問目は、選ぶだけで「決定」しない（#431）
+    await a.page.locator("li.round-game").nth(1).getByRole("button", { name: "北海道", exact: true }).click();
+    await expect(a.page.locator("main")).toContainText("未決定 1 問");
 
     // 時間になると、どちらの画面も開いたまま終わりに変わる（幹事は何も押さない）
     await expect(a.page.getByText("時間になったので終わりました")).toBeVisible({ timeout: 90_000 });
@@ -739,7 +742,55 @@ test.describe("ラウンド", () => {
     // 終了の時刻は、押した時刻ではなく制限時間になった時刻
     expect(Date.parse(round.confirmedAt) - Date.parse(round.openedAt)).toBe(60_000);
     expect((await getGame(q1.gameId)).confirmedAt).toBe(round.confirmedAt);
+    // 決定していない 2 問目の答えは送られず、点も入らない
+    expect((await getGame(q1.gameId)).storedAnswerCount).toBe(1);
+    expect((await getGame(q2.gameId)).storedAnswerCount).toBe(0);
     expect(await homePoints(a.page)).toBe(10);
+  });
+
+  test("P2 開始中のラウンドの制限時間を編集すると、管理画面と、開いたままの参加者の画面の残り時間が変わり、外すと消える（#431）", async ({
+    browser,
+  }) => {
+    const a = await participant(browser, admin, "時間 九郎");
+    const q = await createQuiz("時間を直す問題");
+    const { round } = await admin.post("/admin/rounds", {
+      name: unique("時間を直すラウンド"),
+      gameIds: [q.gameId],
+      timeLimitMinutes: 5,
+    });
+    await admin.post(`/admin/rounds/${round.roundId}/open`);
+    await a.page.goto("/game");
+    await expect(a.page.getByRole("timer")).toContainText(/残り (5:00|4:\d\d)/);
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/games/rounds");
+    const rCard = roundCard(adm, round.name);
+    await expect(rCard.getByRole("timer")).toContainText(/残り (5:00|4:\d\d)/);
+
+    const dialog = adm.locator("dialog[open]");
+    const setLimit = async (minutes: string) => {
+      await rCard.getByRole("button", { name: "編集", exact: true }).first().click();
+      await dialog.getByLabel("制限時間（分）").fill(minutes);
+      await dialog.getByRole("button", { name: "保存" }).click();
+      await expect(dialog).toHaveCount(0);
+    };
+    // 延ばすと、開始した時刻から数え直す（参加者は画面を開いたまま）
+    await setLimit("30");
+    await expect(rCard.getByRole("timer")).toContainText(/残り (30:00|2[89]:\d\d)/);
+    await expect(a.page.getByRole("timer")).toContainText(/残り (30:00|2[89]:\d\d)/, { timeout: 15_000 });
+    // 終わる時刻は、編集した時刻ではなく開始した時刻の 30 分後
+    const minutesFromOpen = async () => {
+      const live = (await admin.get("/admin/rounds")).rounds.find(
+        (r: { roundId: string }) => r.roundId === round.roundId,
+      );
+      return (Date.parse(live.endsAt) - Date.parse(live.openedAt)) / 60_000;
+    };
+    await expect.poll(minutesFromOpen).toBe(30);
+    // 空欄にすると制限時間が無くなり、ラウンドは開催中のまま
+    await setLimit("");
+    await expect(rCard.getByRole("timer")).toHaveCount(0);
+    await expect(a.page.getByRole("timer")).toHaveCount(0, { timeout: 15_000 });
+    await expect(a.page.getByRole("heading", { name: q.name })).toBeVisible();
+    await expect(rCard.locator("header .status")).toHaveText("開催中");
   });
 
   test("P1 1 問ずつ出すラウンドの制限時間は 1 問ごとで、時間になると参加者と管理画面が次の問題に自動で切り替わり、最後の問題で終わる。終了の取り消しで全部戻る（#421）", async ({
@@ -1649,6 +1700,8 @@ test.describe("形式別", () => {
   test("P1 代表チャレンジ：押すとすぐ参加でき、承認するまで問題は見えない。幹事が「正解」「不正解」で判定すると、回答者か観客に点数が入る（#427・#429）", async ({
     browser,
   }) => {
+    // 5 人の画面の自動の読み直しを何度も待つので、遅い環境でも足りるようにする
+    test.setTimeout(120_000);
     const a = await participant(browser, admin, unique("代表 一郎"));
     const b = await participant(browser, admin, unique("代表 二郎"));
     const c = await participant(browser, admin, unique("代表 三郎"));
@@ -1683,6 +1736,11 @@ test.describe("形式別", () => {
     await expect(preview).toContainText(question);
     await preview.getByRole("button", { name: "閉じる" }).click();
 
+    // 一郎は、開始の前からホームを開いておく
+    await a.page.goto("/");
+    await expect(a.page.locator(".profile .name")).toBeVisible();
+    await expect(a.page.locator(".quiz-banner")).toHaveCount(0);
+
     await card.getByRole("button", { name: "開始" }).click();
     await expect(card.locator(".status")).toHaveText("開催中");
     // 終了は、カードの「正解」「不正解」で行う
@@ -1690,6 +1748,10 @@ test.describe("形式別", () => {
 
     // 押すとすぐ参加になる（「決定」は無い）。問題はまだ見えない
     const join = (page: Page, label: string) => page.getByRole("button", { name: label });
+    // ほかの画面を開いたままの人には、お知らせが出て参加を案内する（#431）
+    const banner = (page: Page) => page.locator(".quiz-banner");
+    await expect(banner(a.page)).toContainText("代表チャレンジ開催中", { timeout: 15_000 });
+    await expect(banner(a.page)).toContainText("タップして参加する");
     for (const p of [a, b, c, d]) await p.page.goto("/game");
     await join(a.page, "回答者として参加").click();
     await expect(a.page.getByRole("status")).toContainText("承認を待っています");
@@ -1737,6 +1799,10 @@ test.describe("形式別", () => {
       await expect(join(p.page, "観客として参加")).toHaveCount(0);
     }
     await expect(c.page.locator(".game-challenge-responder")).toContainText(nameA);
+    // ほかの画面のお知らせにも、回答者の名前が出る
+    await d.page.goto("/");
+    await expect(banner(d.page)).toContainText("代表チャレンジ開催中");
+    await expect(banner(d.page)).toContainText(nameA);
 
     // 判定の確認を出している間に、ほかの幹事が回答者を替えると、判定は断られて今の回答者が出る（#429）
     const { games } = await admin.get("/admin/games");
