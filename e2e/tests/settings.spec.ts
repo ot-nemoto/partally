@@ -1070,26 +1070,30 @@ test.describe("ポイントの設定", () => {
     await expect(accept).not.toBeChecked();
   });
 
-  test("P2 管理画面の「↻ 更新」で、開いたままの画面に、ほかで足されたユーザ・ゲーム・景品が出る（#433）", async ({
+  test("P2 管理画面の上部に「更新」は無く、ブラウザで読み込み直すと、ログインしたまま、ほかで足されたユーザ・ゲーム・景品が出る（#433・#437）", async ({
     browser,
   }) => {
     const { page: adm } = await adminPage(browser);
-    const refresh = adm.getByRole("button", { name: "↻ 更新" });
-    /** 開いた画面に無いものを足してから「更新」を押すと、画面を開き直さなくても出る */
+    const header = adm.locator(".admin-header");
+    /** 開いた画面に無いものを足してから読み込み直すと、同じ画面に出る */
     const appears = async (path: string, name: string, add: () => Promise<unknown>) => {
       await adm.goto(path);
       await adm.waitForLoadState("networkidle");
-      await add();
+      await expect(header.getByRole("button", { name: "ログアウト" })).toBeVisible();
+      await expect(header.getByRole("button", { name: /更新|Refresh/ })).toHaveCount(0);
+      // 足す前に確かめる（Game は開いた少し後にもう一度読むので、足した後では出ることがある）
       const added = adm.locator("main, section").first().getByText(name);
       await expect(added).toHaveCount(0);
-      await refresh.click();
+      await add();
+      await adm.reload();
+      await expect(adm).toHaveURL(new RegExp(`${path}$`));
       await expect(added.first()).toBeVisible();
     };
-    const user = unique("更新 一郎").normalize("NFKC");
+    const user = unique("再読込 一郎").normalize("NFKC");
     await appears("/admin/users", user, () => participant(browser, admin, user));
-    const game = unique("更新で出るゲーム").normalize("NFKC");
+    const game = unique("再読込で出るゲーム").normalize("NFKC");
     await appears("/admin/games", game, () => admin.post("/admin/games", { format: "quiz", name: game }));
-    const prize = unique("更新で出る景品").normalize("NFKC");
+    const prize = unique("再読込で出る景品").normalize("NFKC");
     await appears("/admin/prizes", prize, () =>
       admin.post("/admin/prizes", { name: prize, quantity: 1, positions: [] }),
     );
@@ -1523,7 +1527,7 @@ test.describe("景品", () => {
   });
 });
 
-test("P2 管理画面の Trend は、初めは上位 10 人に色が付き、表で選び替えられ、10 人を超えては選べない", async ({
+test("P2 管理画面の Trend は、初めは上位 10 人に色が付き、表で選び替えられ、10 人を超えては選べない。読み込み直しても選んだ人のまま（#437）", async ({
   browser,
 }) => {
   // 11 人以上いないと、選べなくなることを確かめられない
@@ -1548,6 +1552,13 @@ test("P2 管理画面の Trend は、初めは上位 10 人に色が付き、表
   await boxes.nth(10).check();
   await expect(legend).toHaveCount(10);
   await expect(boxes.nth(0)).toBeDisabled();
+
+  // 読み込み直しても、上位 10 人には戻らない
+  const chosen = await legend.allTextContents();
+  await adm.reload();
+  await expect(boxes.nth(10)).toBeChecked();
+  await expect(boxes.nth(0)).not.toBeChecked();
+  expect(await legend.allTextContents()).toEqual(chosen);
 });
 
 test("P2 管理画面の Trend のグラフにカーソルを合わせると、その時点の名前と点数が出て、離すと消える（#433）", async ({

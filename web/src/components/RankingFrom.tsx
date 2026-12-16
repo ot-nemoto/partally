@@ -14,7 +14,7 @@ export function RankingFrom(props: { time: string; onChange: (time: string) => v
   const editing = useRef(false);
   /** 最後に確定した値（Enter の後に入力欄から離れても、同じ値を 2 回保存しない） */
   const committed = useRef(props.time);
-  // 保存した値や、ほかの幹事が変えた値（「更新」で読み直したもの）は、入力中でなければ入力欄に映す
+  // 開いたときに読んだ値や、保存した値は、入力中でなければ入力欄に映す
   useEffect(() => {
     if (editing.current) return;
     committed.current = props.time;

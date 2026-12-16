@@ -3,7 +3,6 @@ import { useCallback, useEffect, useState } from "react";
 import { api, errorMessage } from "../../../api";
 import { confirmDialog } from "../../../components/ConfirmDialog";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
-import { useOnReload } from "../../../hooks/useReload";
 import { people, pts, tr, useT } from "../../../i18n";
 
 /** 開催中に参加した人を読み直す間隔（参加者の画面の確認と同じくらい） */
@@ -12,7 +11,7 @@ const REFRESH_MS = 3_000;
 /**
  * 代表チャレンジのカードの中身（#427）。募集中は回答者の希望者を押した順に出して 1 人を承認し、
  * 承認した後は「正解」「不正解」で判定して終了する。終了した後は判定を直せる。
- * 参加した人は開催中だけ自動で読み直す（幹事が「更新」を押さなくても希望者が並び、承認した後に 1 度読めなくても判定できるように。#429）
+ * 参加した人は開催中だけ自動で読み直す（幹事が画面を読み込み直さなくても希望者が並び、承認した後に 1 度読めなくても判定できるように。#429）
  */
 export function ChallengePanel(props: {
   game: GameDto;
@@ -43,11 +42,6 @@ export function ChallengePanel(props: {
     if (status === "open") void load();
   }, [status, load]);
   useAutoRefresh(refresh, REFRESH_MS);
-  useOnReload(
-    useCallback(() => {
-      if (status !== "draft") void load();
-    }, [status, load]),
-  );
 
   const nameOf = (a: { displayName?: string }) => a.displayName ?? t("（不明なユーザ）", "(unknown user)");
   const joined = data?.answers.filter((a) => a.role === "responder" || a.role === "audience") ?? [];

@@ -18,7 +18,7 @@ export function AdminRanking() {
   const rankingFrom = useRankingFrom();
   const { data, error: rankingError } = useRanking(rankingFrom.from, rankingFrom.loaded);
   const error = rankingFrom.error ?? rankingError;
-  /** 再生中のデータ。押した時点のものを使い、途中で「更新」しても再生を止めない */
+  /** 再生中のデータ。押した時点のものを使い、直前に変えた開始時刻の結果が後から届いても再生を止めない */
   const [race, setRace] = useState<RankingResponse>();
   // 各行にその順位の景品を添える。読めなくてもランキングは出す
   const { prizes } = usePrizes("/admin/prizes");
