@@ -734,6 +734,41 @@ describe("API", () => {
           });
         });
 
+        it("答えを受け付ける途中で次の問題へ進んでいたら、前の問題への答えは断って保存しない", async () => {
+          await withClock(async (advance) => {
+            const admin = await t.adminClient();
+            const a = await participant("途中 人");
+            const games = [await quiz(admin, "N1"), await quiz(admin, "N2")];
+            await sequentialRound(admin, games);
+            const [staleGame, staleState] = [await t.repo.getGame(games[0].gameId), await t.repo.getOpenState()];
+            advance(MIN);
+            await a.request("GET", "/api/game/current");
+            // ゲームと印は切り替わる前、ラウンドは切り替わった後のものを読む
+            const spies = [
+              vi.spyOn(t.repo, "getGame").mockResolvedValueOnce(staleGame),
+              vi.spyOn(t.repo, "getOpenState").mockResolvedValueOnce(staleState),
+            ];
+            const late = await a.request("PUT", `/api/game/${games[0].gameId}/answer`, {
+              choiceId: games[0].choices[0].choiceId,
+            });
+            for (const spy of spies) spy.mockRestore();
+            expect(late.status).toBe(409);
+            expect(late.body.error).toBe("game_closed");
+            expect(await t.repo.getGameAnswer(a.userId, games[0].gameId)).toBeUndefined();
+          });
+        });
+
+        it("問題を出した時刻を持たない、前の版で開始したラウンドの問題にも答えられる", async () => {
+          const admin = await t.adminClient();
+          const a = await participant("前の版 人");
+          const games = [await quiz(admin, "O1"), await quiz(admin, "O2")];
+          const { id } = await sequentialRound(admin, games);
+          const { questionOpenedAt: _, ...old } = (await t.repo.getRound(id))!;
+          const spy = vi.spyOn(t.repo, "getRound").mockResolvedValue(old);
+          expect((await answerFirst(a)).status).toBe(200);
+          spy.mockRestore();
+        });
+
         it("時間を過ぎた答えは断って次の問題に切り替える。時間を過ぎてから「次の問題へ」「中断」を押しても、自動の 1 問分だけ進んで知らせる", async () => {
           await withClock(async (advance) => {
             const admin = await t.adminClient();
