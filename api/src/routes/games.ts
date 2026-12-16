@@ -95,6 +95,9 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     if (game.responderId !== undefined) return closed();
     for (let tries = 0; ; tries++) {
       const existing = await repo.getGameAnswer(userId, game.gameId, { consistent: true });
+      // 前の参加を読んだ後でも確かめる。承認の後に保存された参加（同じ人のもう 1 つの操作が、これから元に戻すもの）を
+      // 「前の参加」として上書きし、元に戻すときに残してしまわないように（#429）
+      if ((await repo.getGame(game.gameId))?.responderId !== undefined) return closed();
       if ((existing?.role ?? "none") === role) {
         return c.json({ game: toCurrentGameDto(game, existing, imageUrlOf) } satisfies GameAnswerResponse);
       }
@@ -856,18 +859,22 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     const game = await repo.getGame(c.req.param("gameId"));
     if (!game) return fail(c, 404, "not_found");
     if (game.format !== "challenge") return fail(c, 400, "bad_request", NOT_CHALLENGE_MESSAGE);
-    const { verdict } = body.data;
-    if (game.status === "confirmed") {
-      return challengeResponse(c, CHALLENGE_CHANGED_MESSAGE, () =>
-        repo.setVerdict(game.gameId, verdict, now().toISOString()),
-      );
-    }
-    if (game.status !== "open" || game.responderId === undefined) {
+    const { verdict, responderId, currentVerdict } = body.data;
+    if (game.status === "draft" || game.responderId === undefined) {
       return fail(c, 409, "invalid_state", "回答者を承認してから判定してください");
+    }
+    // 画面が見ている回答者・判定と違えば断る（確認に出ていた人と違う人に点数が入らないように。#429）
+    if (game.responderId !== responderId || (game.verdict ?? null) !== currentVerdict) {
+      return fail(c, 409, "invalid_state", CHALLENGE_CHANGED_MESSAGE);
+    }
+    if (currentVerdict !== null) {
+      return challengeResponse(c, CHALLENGE_CHANGED_MESSAGE, () =>
+        repo.setVerdict(game.gameId, { responderId, verdict: currentVerdict }, verdict, now().toISOString()),
+      );
     }
     return changeGameStatus(c, game, "confirmed", CHALLENGE_CHANGED_MESSAGE, {
       verdict,
-      responderId: game.responderId,
+      responderId,
     });
   });
 

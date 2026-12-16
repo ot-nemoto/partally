@@ -28,8 +28,19 @@ describe("API", () => {
       who.request("PUT", `/api/game/${gameId}/answer`, { role });
     const approve = (admin: Client, gameId: string, userId: string) =>
       admin("POST", `/api/admin/games/${gameId}/responder`, { userId });
-    const judge = (admin: Client, gameId: string, verdict: string) =>
-      admin("POST", `/api/admin/games/${gameId}/judge`, { verdict });
+    /** 今の回答者と判定を見ている画面から判定する */
+    const judge = async (admin: Client, gameId: string, verdict: string) => {
+      const game = await t.repo.getGame(gameId);
+      return judgeAs(admin, gameId, verdict, game?.responderId ?? "none", game?.verdict ?? null);
+    };
+    /** 画面が見ている回答者と判定（まだなら null）を決めて判定する */
+    const judgeAs = (
+      admin: Client,
+      gameId: string,
+      verdict: string,
+      responderId: string,
+      currentVerdict: string | null,
+    ) => admin("POST", `/api/admin/games/${gameId}/judge`, { verdict, responderId, currentVerdict });
 
     /** 一郎・二郎が回答者を希望し、三郎が観客、四郎は参加しない開催中のゲーム */
     async function recruiting(extra: Record<string, unknown> = {}) {
@@ -190,6 +201,81 @@ describe("API", () => {
 
       await judge(admin, gameId, "wrong");
       expect(await Promise.all([a, b, c, d].map(gamePoints))).toEqual([3, 0, 3, 0]);
+    });
+
+    it("古い画面からの判定は断り、ポイントを変えない（回答者が替わった・もう判定されていた。#429）", async () => {
+      const { admin, gameId, a, b, c } = await recruiting();
+      await approve(admin, gameId, a.userId);
+      // 一郎を見ている間に、ほかの幹事が二郎に替えた
+      await admin("DELETE", `/api/admin/games/${gameId}/responder`);
+      await approve(admin, gameId, b.userId);
+      expect((await judgeAs(admin, gameId, "correct", a.userId, null)).status).toBe(409);
+      expect((await t.repo.getGame(gameId))?.status).toBe("open");
+      // ほかの幹事が先に「正解」で終了した後、開催中のつもりで「不正解」を押した
+      expect((await judgeAs(admin, gameId, "correct", b.userId, null)).status).toBe(200);
+      expect((await judgeAs(admin, gameId, "wrong", b.userId, null)).status).toBe(409);
+      expect(await Promise.all([a, b, c].map(gamePoints))).toEqual([0, 10, 0]);
+      // 今の判定を見ていれば直せる。直した後に、直す前の画面から押すと断る
+      expect((await judgeAs(admin, gameId, "wrong", b.userId, "correct")).status).toBe(200);
+      expect((await judgeAs(admin, gameId, "wrong", b.userId, "correct")).status).toBe(409);
+      expect(await Promise.all([a, b, c].map(gamePoints))).toEqual([3, 0, 3]);
+      // 終了を取り消した後に、終了済みのつもりで押しても断る
+      await admin("POST", `/api/admin/games/${gameId}/unconfirm`);
+      expect((await judgeAs(admin, gameId, "correct", b.userId, "wrong")).status).toBe(409);
+      // 見ているものを送らない判定は受け付けない
+      expect((await admin("POST", `/api/admin/games/${gameId}/judge`, { verdict: "correct" })).status).toBe(400);
+    });
+
+    it("同じ人の 2 つの操作が承認と重なっても、締め切った後の参加を残さない（#429）", async () => {
+      const { admin, gameId, a, d } = await recruiting();
+      const put = t.repo.putGameAnswer.bind(t.repo);
+      const signal = () => {
+        let done = () => {};
+        const wait = new Promise<void>((resolve) => {
+          done = resolve;
+        });
+        return { wait, done };
+      };
+      const secondSaved = signal();
+      const firstReverted = signal();
+      let second: ReturnType<typeof join> | undefined;
+      let count = 0;
+      t.repo.putGameAnswer = async (...args) => {
+        if (++count === 1) {
+          // 1 つ目の操作が保存する直前に承認され、保存した後（元に戻す前）に 2 つ目の操作が来る
+          await approve(admin, gameId, a.userId);
+          await put(...args);
+          // 2 つ目が読むゲームは、承認の前に読んだもの（同時に処理されている）
+          const getGame = t.repo.getGame.bind(t.repo);
+          let stale = true;
+          t.repo.getGame = async (id) => {
+            const game = await getGame(id);
+            if (!stale || !game) return game;
+            stale = false;
+            return { ...game, responderId: undefined };
+          };
+          second = join(d, gameId, "responder");
+          await Promise.race([secondSaved.wait, second]);
+          return;
+        }
+        // 2 つ目の操作の保存（保存の前に断られれば来ない）。1 つ目が元に戻すのを待つ
+        if (args[0].role === "responder") {
+          await put(...args);
+          secondSaved.done();
+          await firstReverted.wait;
+          return;
+        }
+        try {
+          await put(...args);
+        } finally {
+          firstReverted.done();
+        }
+      };
+      expect((await join(d, gameId, "audience")).status).toBe(409);
+      expect((await second!).status).toBe(409);
+      expect((await t.repo.getGameAnswer(d.userId, gameId))?.role).toBe("none");
+      await judge(admin, gameId, "wrong");
+      expect(await gamePoints(d)).toBe(0);
     });
 
     it("承認を取り消すと募集に戻り、別の人を承認できる。紐づけを解除した人は承認できない", async () => {

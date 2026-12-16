@@ -1080,7 +1080,7 @@ describe("DynamoRepository", () => {
       const updated = await repo.setResponder("G1", undefined, "u1", "t2");
       expect(updated).toMatchObject({ format: "challenge", responderId: "u1", verdict: "wrong" });
       await repo.setResponder("G1", "u1", undefined, "t3");
-      await repo.setVerdict("G1", "correct", "t4");
+      await repo.setVerdict("G1", { responderId: "u1", verdict: "wrong" }, "correct", "t4");
       const inputs = ddb.commandCalls(UpdateCommand).map((c) => c.args[0].input);
       expect(inputs).toMatchObject([
         {
@@ -1095,15 +1095,23 @@ describe("DynamoRepository", () => {
         },
         {
           UpdateExpression: "SET updatedAt = :at, verdict = :verdict",
-          ConditionExpression: "#status = :confirmed AND attribute_exists(verdict)",
-          ExpressionAttributeValues: { ":at": "t4", ":verdict": "correct", ":confirmed": "confirmed" },
+          ConditionExpression: "#status = :confirmed AND responderId = :responderId AND verdict = :from",
+          ExpressionAttributeValues: {
+            ":at": "t4",
+            ":verdict": "correct",
+            ":confirmed": "confirmed",
+            ":responderId": "u1",
+            ":from": "wrong",
+          },
         },
       ]);
 
       ddb.on(UpdateCommand).rejects(new ConditionalCheckFailedException({ message: "failed", $metadata: {} }));
       await expect(repo.setResponder("G1", undefined, "u2", "t5")).rejects.toBeInstanceOf(InvalidStateError);
       ddb.on(GetCommand).resolves({});
-      await expect(repo.setVerdict("G1", "wrong", "t6")).rejects.toBeInstanceOf(NotFoundError);
+      await expect(
+        repo.setVerdict("G1", { responderId: "u1", verdict: "correct" }, "wrong", "t6"),
+      ).rejects.toBeInstanceOf(NotFoundError);
     });
 
     it("開催中の印は、ラウンドならラウンドと全問、1 問なら gameId だけ（前の版の印）でも読める", async () => {

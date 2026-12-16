@@ -432,10 +432,11 @@ export class MemoryRepository implements Repository {
     return clone(game);
   }
 
-  async setVerdict(gameId: string, verdict: ChallengeVerdict, at: string) {
+  async setVerdict(gameId: string, from: ChallengeJudgement, verdict: ChallengeVerdict, at: string) {
     const game = this.games.get(gameId);
     if (!game) throw new NotFoundError();
-    if (game.status !== "confirmed" || game.verdict === undefined) throw new InvalidStateError();
+    const same = game.responderId === from.responderId && game.verdict === from.verdict;
+    if (game.status !== "confirmed" || !same) throw new InvalidStateError();
     Object.assign(game, { verdict, updatedAt: at });
     return clone(game);
   }

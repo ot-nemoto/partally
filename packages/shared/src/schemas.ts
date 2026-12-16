@@ -652,8 +652,15 @@ export type GameAnswerRequest = z.infer<typeof gameAnswerRequestSchema>;
 
 /** 代表チャレンジで、回答者に選ぶ人 */
 export const approveResponderRequestSchema = z.object({ userId: idSchema });
-/** 代表チャレンジの判定。開催中なら判定して終了し、終了した後なら判定を直す */
-export const judgeChallengeRequestSchema = z.object({ verdict: z.enum(CHALLENGE_VERDICTS) });
+/**
+ * 代表チャレンジの判定。開催中なら判定して終了し、終了した後なら判定を直す。
+ * 古い画面から別の人や判定済みのゲームを判定しないよう、画面が見ている回答者と今の判定（まだなら null）も送る（#429）
+ */
+export const judgeChallengeRequestSchema = z.object({
+  verdict: z.enum(CHALLENGE_VERDICTS),
+  responderId: idSchema,
+  currentVerdict: z.enum(CHALLENGE_VERDICTS).nullable(),
+});
 
 export const ROUND_NAME_MAX_LENGTH = 50;
 /** 1 ラウンドに入れられるゲームの数 */
