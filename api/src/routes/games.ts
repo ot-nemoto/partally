@@ -144,8 +144,16 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     const state = await repo.getOpenState();
     const round = state?.roundId ? await repo.getRound(state.roundId) : undefined;
     const inRound = round?.gameIds.includes(game.gameId);
-    // ゲームを読んだ後に次の問題へ進んでいたら、前の問題への答えは受け付けない（次の問題の制限時間では確かめられない。#421）
-    if (inRound && !state?.gameIds.includes(game.gameId)) return fail(c, 409, "game_closed");
+    // ゲームを読んだ後に終わった・次の問題へ進んでいたら、答えは受け付けない（終わったラウンドや次の問題の制限時間では確かめられない。
+    // 受け付けると、決定済みと見えるのにポイントが入らない。#421・#424）
+    if (!state?.gameIds.includes(game.gameId) || (round && round.status !== "open")) return fail(c, 409, "game_closed");
+    // 印を読んだ後、ラウンドを読む前に進んでいたときも同じ（今の問題を出した時刻が、読んだゲームの開始の時刻と違う）
+    const movedOn =
+      inRound &&
+      round?.mode === "sequential" &&
+      round.questionOpenedAt !== undefined &&
+      round.questionOpenedAt !== game.openedAt;
+    if (movedOn) return fail(c, 409, "game_closed");
     const endsAt = inRound ? roundEndsAt(round!) : undefined;
     if (endsAt && now().toISOString() >= endsAt) {
       await expireRound(round);
