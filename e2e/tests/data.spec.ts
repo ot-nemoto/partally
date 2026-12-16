@@ -905,3 +905,45 @@ test("P2 取り込みが途中で止まると、どこで止まったかと理�
     "QR コードのカードの画像の保存で止まりました（設定は取り込み済み）。",
   );
 });
+
+test("P2 取り込んでいる間にタブを閉じようとすると、ブラウザが確かめる。やめれば取り込みは続き、終わった後は確かめない（#431）", async ({
+  browser,
+}) => {
+  const name = unique("E2E 取り込み中に閉じる景品");
+  const zip = buildDataArchive({ prizes: [{ name, quantity: 1, positions: [] }] }, new Date().toISOString());
+  const { page: adm } = await adminPage(browser);
+  // 景品を作る通信を止めておき、取り込み中のままにする
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await adm.route("**/api/admin/prizes", async (route) => {
+    if (route.request().method() === "POST") await held;
+    await route.continue();
+  });
+  const asked: string[] = [];
+  adm.on("dialog", (d) => {
+    asked.push(d.type());
+    void d.dismiss();
+  });
+  await adm.goto("/admin/data");
+  await chooseFile(adm, { name: "leave.zip", mimeType: "application/zip", buffer: Buffer.from(zip) });
+  const dialog = adm.locator("dialog[open]");
+  await dialog.getByRole("button", { name: "取り込む" }).click();
+  await expect(dialog).toContainText("景品を取り込み中… 1 / 1");
+
+  // 閉じようとすると確かめ、やめると画面が残る
+  await adm.close({ runBeforeUnload: true });
+  await expect.poll(() => asked).toEqual(["beforeunload"]);
+  await expect(dialog).toContainText("景品を取り込み中… 1 / 1");
+
+  // 続きを取り込めて、終わった後は確かめずに閉じる
+  release();
+  await expect(adm.getByText("取り込みました。", { exact: true })).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  expect(await prizesNamed(name)).toHaveLength(1);
+  const closed = adm.waitForEvent("close");
+  await adm.close({ runBeforeUnload: true });
+  await closed;
+  expect(asked).toEqual(["beforeunload"]);
+});
