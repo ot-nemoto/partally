@@ -6,6 +6,7 @@ import {
   hasGameAnswers,
   type PhotoDto,
   type PrizeDto,
+  prizePositions,
   type RandomInt,
   type Settings,
 } from "@partally/shared";
@@ -44,6 +45,12 @@ import {
   verify,
 } from "../session.js";
 import type { UrlSigner } from "../url-signer.js";
+
+/** 発表する順位の計算の結果。userIds は計算のときに登録されていた人 */
+interface Standings {
+  userIds: Set<string>;
+  positions: Map<string, number>;
+}
 
 export interface AppDeps {
   repo: Repository;
@@ -84,6 +91,8 @@ const SETTLE_MS = 1000;
 const RANKING_PHOTO_PAGE_SIZE = 100;
 /** ランキングで写真ごとのお気に入りを同時に読む数 */
 const RANKING_FAVORITE_CONCURRENCY = 10;
+/** ホームの発表の順位を使い回す時間（#435） */
+const STANDING_CACHE_MS = 10_000;
 
 /** API の処理の間で共有する依存と部品 */
 export function createContext(deps: AppDeps) {
@@ -348,6 +357,42 @@ export function createContext(deps: AppDeps) {
     return buildRanking({ users, settings, photos, favorites, games, eventEnd, now: now().toISOString(), from });
   }
 
+  /** 使い回している発表の順位。key は計算に使った設定と終了の時刻 */
+  let standings: { key: string; loadedAt: number; value: Promise<Standings> } | undefined;
+
+  /**
+   * ホームで発表する順位（userId → 景品の順位。対象外の人は無い）。発表すると参加者の画面が一斉に取りに来るが、
+   * ランキングの計算は全員の写真・ゲームの答えを読むので重い（develop で 1 秒以上）。終了した後の順位はほとんど変わらないので、
+   * 少しの間だけ使い回す（#435）。設定と終了の時刻が変わったとき・計算の後に登録した人のときは、計算し直す
+   */
+  async function loadStandings(settings: Settings, endedAt: string, userId: string): Promise<Standings["positions"]> {
+    const key = JSON.stringify([settings, endedAt]);
+    const load = () => {
+      const value = loadRanking(settings).then(({ ranking }) => ({
+        userIds: new Set(ranking.map((e) => e.userId)),
+        positions: prizePositions(ranking),
+      }));
+      const entry = { key, loadedAt: now().getTime(), value };
+      standings = entry;
+      // 失敗は使い回さない（呼び出し元には、そのまま投げる）
+      value.catch(() => {
+        if (standings === entry) standings = undefined;
+      });
+      return value;
+    };
+    if (standings?.key !== key || now().getTime() - standings.loadedAt >= STANDING_CACHE_MS) {
+      return (await load()).positions;
+    }
+    const cached = await standings.value;
+    return (cached.userIds.has(userId) ? cached : await load()).positions;
+  }
+
+  /** 管理画面で何かを変えたら、使い回している順位を捨てる（紐づけの解除・対象外などで順位が変わるため） */
+  const dropStandingsOnChange = async (c: Context<Env>, next: () => Promise<void>) => {
+    await next();
+    if (c.req.method !== "GET") standings = undefined;
+  };
+
   /** 景品・ゲームの画像の受け口（署名付き POST）を作る */
   const createImageUpload = async (c: Context) => {
     const imageId = newId();
@@ -414,6 +459,8 @@ export function createContext(deps: AppDeps) {
     participantUser,
     adminUser,
     loadRanking,
+    loadStandings,
+    dropStandingsOnChange,
     requireUser,
     userSessionOf,
     requireAdmin,

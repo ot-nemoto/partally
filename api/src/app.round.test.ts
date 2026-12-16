@@ -76,7 +76,7 @@ describe("API", () => {
         .map((g: any) => g.confirmedAt);
       expect(new Set(times).size).toBe(1);
       expect((await a.request("GET", "/api/me")).body.user.gamePoints).toBe(20);
-      expect((await a.request("GET", "/api/game/current")).body).toEqual({ game: null, games: [] });
+      expect((await a.request("GET", "/api/game/current")).body).toEqual({ game: null, games: [], event: {} });
 
       // 終了の取り消しもまとめて下書きに戻す（ポイントも消える）
       expect((await admin("POST", `/api/admin/rounds/${round.roundId}/unconfirm`)).body.round.status).toBe("draft");
@@ -221,7 +221,7 @@ describe("API", () => {
         await answerFirst(a);
         await toBetween(id, q2.gameId);
         expect(await statuses(admin)).toMatchObject({ S1: "confirmed", S2: "draft", S3: "draft" });
-        expect((await a.request("GET", "/api/game/current")).body).toEqual({ game: null, games: [] });
+        expect((await a.request("GET", "/api/game/current")).body).toEqual({ game: null, games: [], event: {} });
         expect((await step(admin, id, "confirm")).status).toBe(409);
         await next(admin, id, null);
         const again = (await a.request("GET", "/api/game/current")).body.games[0];
@@ -293,7 +293,7 @@ describe("API", () => {
         expect((await step(admin, id, "stop")).body.round.status).toBe("draft");
         expect(await statuses(admin)).toMatchObject({ R1: "draft", R2: "draft", R3: "draft" });
         expect((await a.request("GET", "/api/me")).body.user.gamePoints).toBe(0);
-        expect((await a.request("GET", "/api/game/current")).body).toEqual({ game: null, games: [] });
+        expect((await a.request("GET", "/api/game/current")).body).toEqual({ game: null, games: [], event: {} });
         expect((await step(admin, id, "stop")).status).toBe(409);
         // ほかのゲームを開始できる
         const solo = await quiz(admin, "中断の後");
@@ -589,7 +589,7 @@ describe("API", () => {
           expect((await t.repo.getGame(q1.gameId))?.confirmedAt).toBe(endsAt);
           expect((await a.request("GET", "/api/me")).body.user.gamePoints).toBe(10);
           expect((await b.request("GET", "/api/me")).body.user.gamePoints).toBe(0);
-          expect((await a.request("GET", "/api/game/current")).body).toEqual({ game: null, games: [] });
+          expect((await a.request("GET", "/api/game/current")).body).toEqual({ game: null, games: [], event: {} });
           // 終了した後は、終了の時刻を返さない
           expect(await roundOf(admin, round.roundId)).not.toHaveProperty("endsAt");
         });
@@ -871,7 +871,7 @@ describe("API", () => {
             const result = (await admin("POST", "/api/admin/games", { format: "result", name: "止まる 3" })).body.game;
             const { id } = await sequentialRound(admin, [q, half, result]);
             advance(2 * MIN);
-            expect((await a.request("GET", "/api/game/current")).body).toEqual({ game: null, games: [] });
+            expect((await a.request("GET", "/api/game/current")).body).toEqual({ game: null, games: [], event: {} });
             expect(await statuses(admin)).toMatchObject({ "止まる 1": "open", "止まる 2": "draft" });
             const late = await a.request("PUT", `/api/game/${q.gameId}/answer`, { choiceId: q.choices[0].choiceId });
             expect(late.status).toBe(409);
@@ -1051,7 +1051,7 @@ describe("API", () => {
           advance(2 * MIN);
           expect((await roundOf(admin, id)).status).toBe("open");
           // 参加者には、時間になって終わったように見せる（答えは受け付けない）
-          expect((await a.request("GET", "/api/game/current")).body).toEqual({ game: null, games: [] });
+          expect((await a.request("GET", "/api/game/current")).body).toEqual({ game: null, games: [], event: {} });
           const late = await a.request("PUT", `/api/game/${q.gameId}/answer`, { choiceId: q.choices[0].choiceId });
           expect(late.status).toBe(409);
           expect((await admin("POST", `/api/admin/rounds/${id}/stop`)).body.round.status).toBe("draft");

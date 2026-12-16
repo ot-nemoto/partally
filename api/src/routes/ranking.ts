@@ -1,4 +1,4 @@
-import { prizePositions, prizesByPosition, type StandingResponse } from "@partally/shared";
+import { prizesByPosition, type StandingResponse } from "@partally/shared";
 import type { Hono } from "hono";
 import { type Env, fail } from "../http.js";
 import { toParticipantRanking } from "../scoring.js";
@@ -8,7 +8,7 @@ import type { AppContext } from "./context.js";
 const ISO_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 
 export function registerRankingRoutes(app: Hono<Env>, ctx: AppContext) {
-  const { repo, loadRanking, requireUser, toPrizeDto } = ctx;
+  const { repo, loadRanking, loadStandings, requireUser, toPrizeDto } = ctx;
 
   // 参加者に見せるランキング・推移。見せない設定のときは無いものとして扱う。
   // 合計・順位は写真・お気に入り・ゲームのすべてのポイントで出す（ホーム画面の表示設定とは別）
@@ -34,11 +34,12 @@ export function registerRankingRoutes(app: Hono<Env>, ctx: AppContext) {
   app.get("/me/standing", requireUser, async (c) => {
     const [settings, end] = await Promise.all([repo.getSettings(), repo.getEventEnd()]);
     if (!end || !(settings.homeRankVisible || settings.homePrizeVisible)) return fail(c, 404, "not_found");
-    const [ranking, prizes] = await Promise.all([
-      loadRanking(settings),
+    const { userId } = c.get("user");
+    const [positions, prizes] = await Promise.all([
+      loadStandings(settings, end.endedAt, userId),
       settings.homePrizeVisible ? repo.listPrizes() : Promise.resolve([]),
     ]);
-    const rank = prizePositions(ranking.ranking).get(c.get("user").userId);
+    const rank = positions.get(userId);
     const mine = rank === undefined ? [] : (prizesByPosition(prizes.map(toPrizeDto)).get(rank) ?? []);
     return c.json({
       ...(settings.homeRankVisible && rank !== undefined ? { rank } : {}),

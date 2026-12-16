@@ -55,6 +55,7 @@ export function createApp(deps: AppDeps) {
 
   // 管理者の認証。どの領域の /admin/* の処理よりも先に付ける（Hono は登録した順に通す）
   app.use("/admin/*", ctx.requireAdmin);
+  app.use("/admin/*", ctx.dropStandingsOnChange);
 
   registerAuthRoutes(app, ctx);
   registerAdminRoutes(app, ctx);

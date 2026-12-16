@@ -550,6 +550,16 @@ export interface GameCandidatesResponse {
   candidates: GameCandidateDto[];
 }
 
+/**
+ * イベントの終了と、ホームでの順位・景品の発表の状態（#435）。参加者の画面が、開いたままでも発表に気づくためのもの。
+ * 順位・景品そのものは含めない。終了していなければ空
+ */
+export interface EventAnnouncement {
+  endedAt?: string;
+  homeRankVisible?: boolean;
+  homePrizeVisible?: boolean;
+}
+
 export interface CurrentGameResponse {
   /** 開催中のゲーム（ラウンドなら 1 問目）。無ければ null */
   game: CurrentGameDto | null;
@@ -559,6 +569,8 @@ export interface CurrentGameResponse {
   round?: { roundId: string; name: string };
   /** 開催中のラウンドに制限時間があれば、その時刻（#380。1 問ずつ出すラウンドでは、今の問題が終わる時刻。#421） */
   endsAt?: string;
+  /** 発表の状態。開催中のゲームがある間は付けない（読み込みを増やさないため） */
+  event?: EventAnnouncement;
 }
 
 /** ラウンド（複数のゲームをまとめて開始・終了する単位） */

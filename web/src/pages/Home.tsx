@@ -8,6 +8,9 @@ import { PrizeImage } from "../components/PrizeChips";
 import { useLang, useT } from "../i18n";
 import { subscribeQueue } from "../photos/queue";
 
+/** 自分の順位・景品を読めなかったときに、取り直すまでの間（この回数だけ取り直す） */
+const STANDING_RETRY_MS = [3_000, 6_000, 12_000];
+
 export function Home() {
   const { user, rules, reloadUser } = useParticipant();
   const t = useT();
@@ -138,12 +141,19 @@ function HomeStanding({ rules, userId }: { rules: Rules; userId: string }) {
     setStanding(undefined);
     if (!requestKey) return;
     let active = true;
-    // 読めなかったとき（設定が変わった直後の 404 など）は出さない
-    api<StandingResponse>("GET", "/me/standing")
-      .then((res) => active && setStanding(res))
-      .catch(() => {});
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // 読めなかったとき（混み合っている・設定が変わった直後の 404 など）は出さず、間をあけて取り直す
+    const load = (attempt: number) =>
+      api<StandingResponse>("GET", "/me/standing")
+        .then((res) => active && setStanding(res))
+        .catch(() => {
+          const delay = STANDING_RETRY_MS[attempt];
+          if (active && delay !== undefined) timer = setTimeout(() => void load(attempt + 1), delay);
+        });
+    void load(0);
     return () => {
       active = false;
+      clearTimeout(timer);
     };
   }, [requestKey]);
 
