@@ -168,6 +168,17 @@ describe("API", () => {
       const next = async (admin: Client, roundId: string, currentGameId: string | null) =>
         admin("POST", `/api/admin/rounds/${roundId}/next`, { currentGameId });
 
+      /** 問題と問題の間にする（前の版で、出している問題だけを中断した状態。今は新しくはできない。#417） */
+      const toBetween = async (roundId: string, currentGameId: string) =>
+        t.repo.stepRound(
+          (await t.repo.getRound(roundId))!,
+          {
+            games: [{ gameId: currentGameId, from: "open", to: "draft" }],
+            marker: { kind: "set", gameIds: [], expect: [currentGameId] },
+          },
+          new Date().toISOString(),
+        );
+
       it("開始で 1 問目だけを出し、次の問題への 1 回で今の問題の終了と次の開始を行い、最後の終了でラウンドも終了する", async () => {
         const admin = await t.adminClient();
         const a = await participant("鈴木");
@@ -206,9 +217,9 @@ describe("API", () => {
         expect(await statuses(admin)).toMatchObject({ S1: "confirmed", S2: "open", S3: "draft" });
         expect((await admin("POST", `/api/admin/rounds/${id}/next`, {})).status).toBe(400);
 
-        // 中断するとその問題だけが下書きに戻る（答えは残り、問題の間は何も出ない。次の問題へでもう一度出る）
+        // 前の版で問題だけを中断した状態（問題と問題の間）からも、次の問題へで続けられる（答えは残る）
         await answerFirst(a);
-        expect((await step(admin, id, "stop")).body.round.status).toBe("open");
+        await toBetween(id, q2.gameId);
         expect(await statuses(admin)).toMatchObject({ S1: "confirmed", S2: "draft", S3: "draft" });
         expect((await a.request("GET", "/api/game/current")).body).toEqual({ game: null, games: [] });
         expect((await step(admin, id, "confirm")).status).toBe(409);
@@ -259,10 +270,52 @@ describe("API", () => {
         expect((await t.repo.getGame(lottery.gameId))?.drawOrder).toEqual([a.userId]);
         expect((await a.request("GET", "/api/me")).body.user.gamePoints).toBe(30);
         await step(admin, id, "stop");
-        await step(admin, id, "stop");
       });
 
-      it("問題の間の中断で、ラウンドと全問が下書きに戻り、終了した問題のポイントも消える", async () => {
+      it("問題を出している間の中断で、ラウンドと全問が下書きに戻り、終了した問題のポイントは消えて答えは残る。1 問目から開始し直せる（#417）", async () => {
+        const admin = await t.adminClient();
+        const a = await participant("田中");
+        const games = [await quiz(admin, "R1"), await quiz(admin, "R2"), await quiz(admin, "R3")];
+        const [q1, q2] = games as [any, any, any];
+        const id = (
+          await admin("POST", "/api/admin/rounds", {
+            name: "途中で中断",
+            mode: "sequential",
+            gameIds: games.map((g) => g.gameId),
+          })
+        ).body.round.roundId;
+        await step(admin, id, "open");
+        await answerFirst(a);
+        await next(admin, id, q1.gameId);
+        await answerFirst(a);
+        expect((await a.request("GET", "/api/me")).body.user.gamePoints).toBe(10);
+
+        expect((await step(admin, id, "stop")).body.round.status).toBe("draft");
+        expect(await statuses(admin)).toMatchObject({ R1: "draft", R2: "draft", R3: "draft" });
+        expect((await a.request("GET", "/api/me")).body.user.gamePoints).toBe(0);
+        expect((await a.request("GET", "/api/game/current")).body).toEqual({ game: null, games: [] });
+        expect((await step(admin, id, "stop")).status).toBe(409);
+        // ほかのゲームを開始できる
+        const solo = await quiz(admin, "中断の後");
+        expect((await admin("POST", `/api/admin/games/${solo.gameId}/open`)).status).toBe(200);
+        await admin("POST", `/api/admin/games/${solo.gameId}/stop`);
+
+        // 開始し直すと 1 問目から出る。答えは残っていて、終了すればポイントが入り直す
+        await step(admin, id, "open");
+        expect(await statuses(admin)).toMatchObject({ R1: "open", R2: "draft", R3: "draft" });
+        expect((await a.request("GET", "/api/game/current")).body.games[0].myChoiceId).toBeDefined();
+        await next(admin, id, q1.gameId);
+        expect((await a.request("GET", "/api/me")).body.user.gamePoints).toBe(10);
+        expect((await a.request("GET", "/api/game/current")).body.games[0]).toMatchObject({ gameId: q2.gameId });
+        expect((await a.request("GET", "/api/game/current")).body.games[0].myChoiceId).toBeDefined();
+        // 1 問目だけを出している間の中断
+        await step(admin, id, "stop");
+        await step(admin, id, "open");
+        expect((await step(admin, id, "stop")).body.round.status).toBe("draft");
+        expect(await t.repo.getOpenState()).toBeUndefined();
+      });
+
+      it("問題と問題の間（前の版で問題だけを中断した状態）の中断でも、ラウンドと全問が下書きに戻り、終了した問題のポイントも消える", async () => {
         const admin = await t.adminClient();
         const a = await participant("佐藤");
         const [q1, q2] = [await quiz(admin, "T1"), await quiz(admin, "T2")];
@@ -277,8 +330,7 @@ describe("API", () => {
         await answerFirst(a);
         await next(admin, id, q1.gameId);
         expect((await a.request("GET", "/api/me")).body.user.gamePoints).toBe(10);
-        // 2 問目を中断して問題の間にしてから、ラウンドを中断する
-        await step(admin, id, "stop");
+        await toBetween(id, q2.gameId);
         expect(await statuses(admin)).toMatchObject({ T1: "confirmed", T2: "draft" });
 
         expect((await step(admin, id, "stop")).body.round.status).toBe("draft");
@@ -301,7 +353,7 @@ describe("API", () => {
         ).body.round.roundId;
         await step(admin, id, "open");
         await next(admin, id, q1.gameId);
-        await step(admin, id, "stop");
+        await toBetween(id, q2.gameId);
         // 問題の間の、下書きの問題も終了した問題も、開始中のラウンドにあるうちは消せない
         expect((await admin("DELETE", `/api/admin/games/${q2.gameId}`)).status).toBe(409);
         expect((await admin("DELETE", `/api/admin/games/${q1.gameId}`)).status).toBe(409);

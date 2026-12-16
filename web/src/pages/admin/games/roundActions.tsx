@@ -35,7 +35,7 @@ export interface RoundView {
   sequential: boolean;
   /** 1 問ずつ出すときの位置（出している問題・次に出す問題・終了した数） */
   progress: ReturnType<typeof roundProgress<GameDto>>;
-  /** 1 問ずつ出すラウンドの、問題と問題の間 */
+  /** 1 問ずつ出すラウンドの、問題と問題の間（前の版で問題だけを中断した状態。#417） */
   between: boolean;
   /** 開始・終了できないゲームと理由（次の操作で開始・終了するゲームだけ） */
   problems: { gameId: string; text: string }[];
@@ -128,11 +128,6 @@ export function roundProblemTitle(r: RoundDto, view: RoundView): string {
         );
 }
 
-/** 中断のボタンの文言（1 問ずつ出すラウンドの、問題と問題の間は「ラウンドを中断」） */
-export function roundPauseLabel(view: RoundView): string {
-  return view.between ? tr("ラウンドを中断", "Pause round") : tr("中断", "Pause");
-}
-
 /**
  * ラウンドの操作。どれも確認してから送り、保存したラウンドを onSaved に渡し、最後に onChanged で読み直す。
  * 送っている間は busy。失敗は alert で知らせる
@@ -206,27 +201,14 @@ export function useRoundActions(props: { onSaved: (round: RoundDto) => void; onC
       () => post(r, "next", { currentGameId: current?.gameId ?? null } satisfies NextQuestionRequest),
     );
   };
-  /**
-   * 中断。まとめて出すラウンドは全問を下書きに戻す。1 問ずつ出すラウンドは、問題を出していればその問題だけを戻し、
-   * 問題と問題の間ならラウンドごと戻す（終了した問題のポイントも消える）
-   */
+  /** 中断。ラウンドと全問を下書きに戻す。1 問ずつ出すラウンドで終了した問題があれば、そのポイントも消える（#417） */
   const pause = (r: RoundDto, view: RoundView) => {
-    const { current, done } = view.progress;
+    const done = view.sequential ? view.progress.done : 0;
     return confirmed(
-      !view.sequential
-        ? tr(
-            `「${r.name}」を中断して、全問を下書きに戻します。答えは残ります。よろしいですか？`,
-            `Pause “${r.name}” and return all questions to draft? Answers are kept.`,
-          )
-        : current
-          ? tr(
-              `「${current.name}」を中断して下書きに戻します。答えは残り、「次の問題へ」でもう一度出せます。よろしいですか？`,
-              `Pause “${current.name}” and return it to draft? Answers are kept, and “Next question” shows it again.`,
-            )
-          : tr(
-              `「${r.name}」を中断して、全問を下書きに戻します。${done > 0 ? `終了した ${done} 問で入ったポイントも消えます。` : ""}よろしいですか？`,
-              `Pause “${r.name}” and return all questions to draft?${done > 0 ? ` The points from the ${done} ended ${done === 1 ? "question" : "questions"} are removed.` : ""}`,
-            ),
+      tr(
+        `「${r.name}」を中断して、全問を下書きに戻します。答えは残ります。${done > 0 ? `終了した ${done} 問で入ったポイントは消えます。` : ""}よろしいですか？`,
+        `Pause “${r.name}” and return all questions to draft? Answers are kept.${done > 0 ? ` The points from the ${done} ended ${done === 1 ? "question" : "questions"} are removed.` : ""}`,
+      ),
       () => post(r, "stop"),
     );
   };

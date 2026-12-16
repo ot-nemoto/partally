@@ -580,7 +580,7 @@ test.describe("ラウンド", () => {
     expect(g1.confirmedAt).not.toBe(g2.confirmedAt);
   });
 
-  test("P1 1 問ずつ出すラウンドは、問題の途中の中断でその問題だけが戻り、問題の間の「ラウンドを中断」で全問とポイントが戻る（#367）", async ({
+  test("P1 1 問ずつ出すラウンドを問題の途中で中断すると、ラウンドと全問が下書きに戻ってポイントも消え、開始し直すと 1 問目から出て答えは残る（#417）", async ({
     browser,
   }) => {
     const a = await participant(browser, admin, "順番 六郎");
@@ -601,32 +601,32 @@ test.describe("ラウンド", () => {
     await adm.goto("/admin/games/rounds");
     const rCard = roundCard(adm, round.name);
     const header = rCard.locator("header");
-    // 問題の途中の中断: その問題だけが下書きに戻り、ラウンドは開催中のまま。「次の問題へ」で同じ問題がもう一度出る
-    await rCard.getByRole("button", { name: "中断" }).click();
+    const confirm = adm.locator("dialog.confirm-dialog[open]");
+    const pause = rCard.getByRole("button", { name: "中断" });
+    // 1 問目の途中の中断: 終了した問題が無いので、ポイントのことは出ない
+    await expect(header).toContainText("2 問中 1 問目を出しています");
+    await pause.click();
+    await expect(confirm).toContainText(`「${round.name}」を中断して、全問を下書きに戻します。答えは残ります。`);
+    await expect(confirm).not.toContainText("ポイント");
     await acceptConfirm(adm);
-    await expect(header).toContainText("2 問中 0 問を終了");
-    await expect(header.locator(".status")).toHaveText("開催中");
+    await expect(header.locator(".status")).toHaveText("下書き");
     expect((await getGame(q1.gameId)).status).toBe("draft");
-    await rCard.getByRole("button", { name: "次の問題へ" }).click();
-    await expect(adm.locator("dialog.confirm-dialog[open]")).toContainText(
-      `次の問題「${q1.name}」を参加者に出します。`,
-    );
+
+    // 開始し直すと 1 問目から出て、答えは残っている
+    await rCard.getByRole("button", { name: "開始" }).click();
     await acceptConfirm(adm);
     await expect(header).toContainText("2 問中 1 問目を出しています");
     await rCard.getByRole("button", { name: "次の問題へ" }).click();
     await acceptConfirm(adm);
     await expect(header).toContainText("2 問中 2 問目を出しています");
     expect(await homePoints(a.page)).toBe(10);
-    // 2 問目を中断して問題の間にする
-    await rCard.getByRole("button", { name: "中断" }).click();
-    await acceptConfirm(adm);
-    await expect(header).toContainText("2 問中 1 問を終了");
 
-    // 問題の間の「ラウンドを中断」: ラウンドと全問が下書きに戻り、終了した問題のポイントも消える（確認で知らせる）
-    await rCard.getByRole("button", { name: "ラウンドを中断" }).click();
-    await expect(adm.locator("dialog.confirm-dialog[open]")).toContainText("終了した 1 問で入ったポイントも消えます");
+    // 2 問目の途中の中断: 1 回でラウンドと全問が下書きに戻り、終了した 1 問目のポイントも消える（確認で知らせる）
+    await pause.click();
+    await expect(confirm).toContainText("終了した 1 問で入ったポイントは消えます。");
     await acceptConfirm(adm);
     await expect(header.locator(".status")).toHaveText("下書き");
+    await expect(rCard.getByRole("button", { name: "開始" })).toBeVisible();
     expect([(await getGame(q1.gameId)).status, (await getGame(q2.gameId)).status]).toEqual(["draft", "draft"]);
     expect(await homePoints(a.page)).toBe(0);
   });

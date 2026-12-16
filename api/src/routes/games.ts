@@ -911,7 +911,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
 
   /**
    * 1 問ずつ出すラウンドを 1 歩進める。to は押した操作（open: 開始、next: 今の問題を終了して次の問題を開始（問題の間なら開始だけ）、confirmed: 最後の問題とラウンドの終了、draft: 中断）。
-   * 中断は、問題を出しているならその問題だけを下書きに戻し、問題と問題の間ならラウンドと全問を下書きに戻す（終了した問題のポイントも消える）
+   * 中断は、ラウンドと全問を下書きに戻す（終了した問題のポイントも消える。#417）。問題と問題の間（前の版で問題だけを中断した状態）からも、次の問題へと中断はできる
    */
   const sequentialStep = async (
     c: Context,
@@ -981,16 +981,14 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
         games: confirmed.map((g) => ({ gameId: g.gameId, from: "confirmed" as const, to: "draft" as const })),
         marker: { kind: "keep" },
       };
-    } else if (current) {
-      step = {
-        games: [{ gameId: current.gameId, from: "open", to: "draft" }],
-        marker: { kind: "set", gameIds: [], expect: [current.gameId] },
-      };
     } else {
       step = {
         round: { from: "open", to: "draft" },
-        games: confirmed.map((g) => ({ gameId: g.gameId, from: "confirmed" as const, to: "draft" as const })),
-        marker: { kind: "delete", expect: [] },
+        games: [
+          ...confirmed.map((g) => ({ gameId: g.gameId, from: "confirmed" as const, to: "draft" as const })),
+          ...(current ? [{ gameId: current.gameId, from: "open" as const, to: "draft" as const }] : []),
+        ],
+        marker: { kind: "delete", expect: current ? [current.gameId] : [] },
       };
     }
     try {

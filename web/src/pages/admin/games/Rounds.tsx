@@ -17,7 +17,7 @@ import { Modal } from "../../../components/Modal";
 import { NumberField } from "../../../components/NumberField";
 import { tr, useLang, useT } from "../../../i18n";
 import { FORMAT_ICON } from "./formats";
-import { RoundControls, roundPauseLabel, roundView, useRoundActions } from "./roundActions";
+import { RoundControls, roundView, useRoundActions } from "./roundActions";
 
 /** ラウンドの出し方の選択肢 */
 const ROUND_MODE_OPTIONS: { value: RoundMode; label: [string, string]; description: [string, string] }[] = [
@@ -180,7 +180,7 @@ export function RoundsSection(props: {
             <div className="actions game-actions">
               {r.status === "open" ? (
                 <button type="button" className="game-actions-left" onClick={() => pause(r, view)} disabled={busy}>
-                  {roundPauseLabel(view)}
+                  {t("中断", "Pause")}
                 </button>
               ) : (
                 <button type="button" className="danger game-actions-left" onClick={() => remove(r)} disabled={busy}>

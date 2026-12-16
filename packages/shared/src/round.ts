@@ -8,7 +8,7 @@ export interface RoundStepGame {
 
 /** 1 問ずつ出すラウンドの、今の位置 */
 export interface RoundProgress<G extends RoundStepGame> {
-  /** 今出している問題（無ければ問題と問題の間か、まだ始めていない） */
+  /** 今出している問題（無ければ、まだ始めていないか、問題と問題の間。問題と問題の間は、前の版で問題だけを中断した状態で、新しくはできない。#417） */
   current?: G;
   /** 次に出す問題（出す順で最初の下書き） */
   next?: G;
@@ -20,7 +20,7 @@ export interface RoundProgress<G extends RoundStepGame> {
 
 /**
  * 1 問ずつ出すラウンドの進み具合。games は出す順に並べた中のゲーム（見つからないものは除く）。
- * 下書きの問題は出す順に出すので、次に出すのは最初の下書き（中断して下書きに戻した問題も、もう一度ここから出す）
+ * 下書きの問題は出す順に出すので、次に出すのは最初の下書き
  */
 export function roundProgress<G extends RoundStepGame>(games: G[]): RoundProgress<G> {
   return {

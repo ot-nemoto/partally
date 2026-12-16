@@ -510,7 +510,7 @@ test.describe("管理画面のタイムライン", () => {
         ?.status;
     expect(await statusOf(q1.gameId)).toBe("open");
 
-    // 次の問題へ → 問題の途中の中断 → 次の問題へ（同じ問題がもう一度出る）→ 終了
+    // 次の問題へ → 中断（ラウンドと全問が下書きに戻る。#417）→ 開始し直して最後まで → 終了
     await ops.getByRole("button", { name: "次の問題へ" }).click();
     await expect(adm.locator("dialog.confirm-dialog[open]")).toContainText(
       `次の問題「${q2.name}」を参加者に出します。`,
@@ -519,12 +519,17 @@ test.describe("管理画面のタイムライン", () => {
     await expect(ops.locator("header")).toContainText("2 問中 2 問目を出しています");
     await ops.getByRole("button", { name: "中断" }).click();
     await expect(adm.locator("dialog.confirm-dialog[open]")).toContainText(
-      `「${q2.name}」を中断して下書きに戻します。`,
+      `「${roundName}」を中断して、全問を下書きに戻します。答えは残ります。終了した 1 問で入ったポイントは消えます。`,
     );
     await acceptConfirm(adm);
-    await expect(ops.locator("header")).toContainText("2 問中 1 問を終了");
+    await expect(ops.locator("header .status")).toHaveText("下書き");
+    expect([await statusOf(q1.gameId), await statusOf(q2.gameId)]).toEqual(["draft", "draft"]);
+    await ops.getByRole("button", { name: "開始" }).click();
+    await acceptConfirm(adm);
+    await expect(ops.locator("header")).toContainText("2 問中 1 問目を出しています");
     await ops.getByRole("button", { name: "次の問題へ" }).click();
     await acceptConfirm(adm);
+    await expect(ops.locator("header")).toContainText("2 問中 2 問目を出しています");
     await ops.getByRole("button", { name: "終了" }).click();
     await expect(adm.locator("dialog.confirm-dialog[open]")).toContainText(`ラウンド「${roundName}」を終了します`);
     await acceptConfirm(adm);

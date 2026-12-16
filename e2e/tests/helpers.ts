@@ -158,14 +158,11 @@ export function useNoQrImage() {
 /**
  * 開始中のラウンドを止め、ラウンドに入っていない開催中のゲームも止める（後のテストがゲームを開始できるように）。
  * E2E は 1 つずつ順に流すので、残すと後のテストの開始が「別のゲームが開催中です」になる。前のテストや、検証用の環境で
- * 手で開始したものも止める（#374）。1 問ずつ出すラウンドは、問題の途中の中断ではその問題だけが戻ってラウンドは開始中の
- * ままなので、もう一度中断して（問題の間の「ラウンドを中断」）下書きに戻す
+ * 手で開始したものも止める（#374）
  */
 export async function stopOpenGamesAndRounds(admin: AdminApi) {
   for (const r of (await admin.get("/admin/rounds")).rounds) {
-    if (r.status !== "open") continue;
-    const { round } = await admin.post(`/admin/rounds/${r.roundId}/stop`);
-    if (round.status === "open") await admin.post(`/admin/rounds/${r.roundId}/stop`);
+    if (r.status === "open") await admin.post(`/admin/rounds/${r.roundId}/stop`);
   }
   for (const g of (await admin.get("/admin/games")).games) {
     if (g.status === "open" && !g.roundId) await admin.post(`/admin/games/${g.gameId}/stop`);

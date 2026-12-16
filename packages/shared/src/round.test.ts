@@ -17,7 +17,7 @@ describe("roundProgress", () => {
     });
   });
 
-  it("中断して下書きに戻した問題は、後ろの問題より先に次に出す", () => {
+  it("問題と問題の間では、最初の下書きを次に出す", () => {
     expect(roundProgress([g("a", "confirmed"), g("b", "draft"), g("c", "draft")]).next).toEqual(g("b", "draft"));
   });
 
