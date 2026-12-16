@@ -1312,21 +1312,24 @@ describe("DynamoRepository", () => {
 
     it("ラウンドの制限時間は SET で入れ、null なら REMOVE で消す。読むときは数のときだけ持つ（#380）", async () => {
       const item = { PK: "ROUND#R1", SK: "META", roundId: "R1", name: "R", gameIds: [], status: "open", position: 0 };
-      ddb.on(UpdateCommand).resolves({ Attributes: { ...item, timeLimitMinutes: 5 } });
-      expect((await repo.updateRound("R1", { timeLimitMinutes: 5 }, "t1")).timeLimitMinutes).toBe(5);
+      ddb.on(UpdateCommand).resolves({ Attributes: { ...item, timeLimitSeconds: 300 } });
+      expect((await repo.updateRound("R1", { timeLimitSeconds: 300 }, "t1")).timeLimitSeconds).toBe(300);
       const set = ddb.commandCalls(UpdateCommand)[0]!.args[0].input;
-      expect(set.UpdateExpression).toBe("SET updatedAt = :at, timeLimitMinutes = :limit");
+      expect(set.UpdateExpression).toBe("SET updatedAt = :at, timeLimitSeconds = :limit REMOVE timeLimitMinutes");
       // 制限時間は開始中でも直せる（下書きの条件を付けない）
       expect(set.ConditionExpression).toBe("attribute_exists(PK)");
-      expect(set.ExpressionAttributeValues).toMatchObject({ ":limit": 5 });
+      expect(set.ExpressionAttributeValues).toMatchObject({ ":limit": 300 });
 
       ddb.on(UpdateCommand).resolves({ Attributes: item });
-      expect(await repo.updateRound("R1", { name: "R", timeLimitMinutes: null }, "t2")).not.toHaveProperty(
-        "timeLimitMinutes",
+      expect(await repo.updateRound("R1", { name: "R", timeLimitSeconds: null }, "t2")).not.toHaveProperty(
+        "timeLimitSeconds",
       );
       expect(ddb.commandCalls(UpdateCommand)[1]!.args[0].input.UpdateExpression).toBe(
-        "SET updatedAt = :at, #name = :name REMOVE timeLimitMinutes",
+        "SET updatedAt = :at, #name = :name REMOVE timeLimitSeconds, timeLimitMinutes",
       );
+      // 前の版が「分」で保存したラウンドは、秒にして読む（#444）
+      ddb.on(GetCommand).resolves({ Item: { ...item, timeLimitMinutes: 3 } });
+      expect((await repo.getRound("R1"))?.timeLimitSeconds).toBe(180);
     });
 
     it("終了した 1 問ずつのラウンドの取り消しは、開催中の印に触れない（#380）", async () => {

@@ -24,6 +24,7 @@ import {
   type GameStatus,
   isScheduleColor,
   type PhotoStatus,
+  readTimeLimitSeconds,
   type Settings,
   TIE_BREAK_KEYS,
   type TieBreakKey,
@@ -1254,12 +1255,17 @@ export class DynamoRepository implements Repository {
       set.push("#position = :position");
       values[":position"] = changes.position;
     }
-    // 制限時間は、null なら項目ごと消す
-    if (typeof changes.timeLimitMinutes === "number") {
-      set.push("timeLimitMinutes = :limit");
-      values[":limit"] = changes.timeLimitMinutes;
+    // 制限時間は、null なら項目ごと消す。変えるときは、前の版が「分」で保存した項目も消す（#444）
+    if (typeof changes.timeLimitSeconds === "number") {
+      set.push("timeLimitSeconds = :limit");
+      values[":limit"] = changes.timeLimitSeconds;
     }
-    const remove = changes.timeLimitMinutes === null ? " REMOVE timeLimitMinutes" : "";
+    const remove =
+      changes.timeLimitSeconds === null
+        ? " REMOVE timeLimitSeconds, timeLimitMinutes"
+        : changes.timeLimitSeconds !== undefined
+          ? " REMOVE timeLimitMinutes"
+          : "";
     try {
       const { Attributes } = await this.client.send(
         new UpdateCommand({
@@ -1732,6 +1738,7 @@ function toPrizeRecord(item: Record<string, unknown>): PrizeRecord {
 }
 
 function toRoundRecord(item: Record<string, unknown>): RoundRecord {
+  const timeLimitSeconds = readTimeLimitSeconds(item);
   return {
     roundId: item.roundId as string,
     name: item.name as string,
@@ -1743,7 +1750,7 @@ function toRoundRecord(item: Record<string, unknown>): RoundRecord {
     openedAt: item.openedAt as string | undefined,
     confirmedAt: item.confirmedAt as string | undefined,
     ...(item.mode === "sequential" ? { mode: "sequential" as const } : {}),
-    ...(typeof item.timeLimitMinutes === "number" ? { timeLimitMinutes: item.timeLimitMinutes } : {}),
+    ...(timeLimitSeconds !== undefined ? { timeLimitSeconds } : {}),
     ...(typeof item.questionOpenedAt === "string" ? { questionOpenedAt: item.questionOpenedAt } : {}),
   };
 }

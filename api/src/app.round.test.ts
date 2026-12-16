@@ -524,28 +524,32 @@ describe("API", () => {
       const roundOf = async (admin: Client, roundId: string) =>
         (await admin("GET", "/api/admin/rounds")).body.rounds.find((r: any) => r.roundId === roundId);
 
-      it("制限時間は 1〜180 分の整数で、省くと無し・更新で省くと今のまま・null で無しにする", async () => {
+      it("制限時間は 30 秒〜180 分の整数の秒で、省くと無し・更新で省くと今のまま・null で無しにする", async () => {
         const admin = await t.adminClient();
         const q = await quiz(admin, "時間 Q");
         const body = { name: "時間", gameIds: [q.gameId] };
-        for (const bad of [0, 181, 1.5, "5"]) {
-          expect((await admin("POST", "/api/admin/rounds", { ...body, timeLimitMinutes: bad })).status).toBe(400);
+        for (const bad of [0, 29, 10801, 30.5, "60"]) {
+          expect((await admin("POST", "/api/admin/rounds", { ...body, timeLimitSeconds: bad })).status).toBe(400);
         }
         const plain = (await admin("POST", "/api/admin/rounds", { name: "無し", gameIds: [] })).body.round;
-        expect(plain).not.toHaveProperty("timeLimitMinutes");
-        const round = (await admin("POST", "/api/admin/rounds", { ...body, timeLimitMinutes: 5 })).body.round;
-        expect(round).toMatchObject({ timeLimitMinutes: 5 });
+        expect(plain).not.toHaveProperty("timeLimitSeconds");
+        const round = (await admin("POST", "/api/admin/rounds", { ...body, timeLimitSeconds: 300 })).body.round;
+        expect(round).toMatchObject({ timeLimitSeconds: 300 });
         // 開始していなければ、終了の時刻は無い
         expect(round).not.toHaveProperty("endsAt");
         const id = round.roundId;
-        expect((await admin("PUT", `/api/admin/rounds/${id}`, body)).body.round.timeLimitMinutes).toBe(5);
+        expect((await admin("PUT", `/api/admin/rounds/${id}`, body)).body.round.timeLimitSeconds).toBe(300);
         expect(
-          (await admin("PUT", `/api/admin/rounds/${id}`, { ...body, timeLimitMinutes: 180 })).body.round
-            .timeLimitMinutes,
-        ).toBe(180);
-        const cleared = (await admin("PUT", `/api/admin/rounds/${id}`, { ...body, timeLimitMinutes: null })).body.round;
-        expect(cleared).not.toHaveProperty("timeLimitMinutes");
-        expect((await t.repo.getRound(id))?.timeLimitMinutes).toBeUndefined();
+          (await admin("PUT", `/api/admin/rounds/${id}`, { ...body, timeLimitSeconds: 10800 })).body.round
+            .timeLimitSeconds,
+        ).toBe(10800);
+        expect(
+          (await admin("PUT", `/api/admin/rounds/${id}`, { ...body, timeLimitSeconds: 30 })).body.round
+            .timeLimitSeconds,
+        ).toBe(30);
+        const cleared = (await admin("PUT", `/api/admin/rounds/${id}`, { ...body, timeLimitSeconds: null })).body.round;
+        expect(cleared).not.toHaveProperty("timeLimitSeconds");
+        expect((await t.repo.getRound(id))?.timeLimitSeconds).toBeUndefined();
       });
 
       it("まとめて出すラウンドは、時間になると全問とラウンドが終了の時刻で終了し、時間を過ぎた答えは断る", async () => {
@@ -558,7 +562,7 @@ describe("API", () => {
             await admin("POST", "/api/admin/rounds", {
               name: "時間あり",
               gameIds: [q1.gameId, q2.gameId],
-              timeLimitMinutes: 3,
+              timeLimitSeconds: 180,
             })
           ).body.round;
           const opened = (await admin("POST", `/api/admin/rounds/${round.roundId}/open`)).body.round;
@@ -601,7 +605,7 @@ describe("API", () => {
           const a = await participant("読む 人");
           const q = await quiz(admin, "読む Q");
           const round = (
-            await admin("POST", "/api/admin/rounds", { name: "読む", gameIds: [q.gameId], timeLimitMinutes: 1 })
+            await admin("POST", "/api/admin/rounds", { name: "読む", gameIds: [q.gameId], timeLimitSeconds: 60 })
           ).body.round;
           await admin("POST", `/api/admin/rounds/${round.roundId}/open`);
           advance(MIN);
@@ -617,12 +621,12 @@ describe("API", () => {
       });
 
       describe("1 問ずつ出すラウンドは、1 問ごとの制限時間（#421）", () => {
-        const sequentialRound = async (admin: Client, games: { gameId: string }[], timeLimitMinutes = 1) => {
+        const sequentialRound = async (admin: Client, games: { gameId: string }[], timeLimitSeconds = 60) => {
           const created = await admin("POST", "/api/admin/rounds", {
             name: "1 問ずつ時間",
             mode: "sequential",
             gameIds: games.map((g) => g.gameId),
-            timeLimitMinutes,
+            timeLimitSeconds,
           });
           const id = created.body.round.roundId;
           const opened = await admin("POST", `/api/admin/rounds/${id}/open`);
@@ -640,7 +644,7 @@ describe("API", () => {
             const admin = await t.adminClient();
             const a = await participant("切替 内");
             const [s1, s2, s3] = [await quiz(admin, "U1"), await quiz(admin, "U2"), await quiz(admin, "U3")];
-            const { id, opened } = await sequentialRound(admin, [s1, s2, s3], 10);
+            const { id, opened } = await sequentialRound(admin, [s1, s2, s3], 600);
             expect(opened.endsAt).toBe(iso(10 * MIN));
             expect((await answerFirst(a)).status).toBe(200);
 
@@ -770,7 +774,7 @@ describe("API", () => {
               const admin = await t.adminClient();
               const a = await participant("終わり 人");
               const q = await quiz(admin, "E1");
-              const body = { name: "終わる", mode, gameIds: [q.gameId], timeLimitMinutes: 1 };
+              const body = { name: "終わる", mode, gameIds: [q.gameId], timeLimitSeconds: 60 };
               const { roundId } = (await admin("POST", "/api/admin/rounds", body)).body.round;
               await admin("POST", `/api/admin/rounds/${roundId}/open`);
               const [staleGame, staleState] = [await t.repo.getGame(q.gameId), await t.repo.getOpenState()];
@@ -843,15 +847,15 @@ describe("API", () => {
           await withClock(async (advance) => {
             const admin = await t.adminClient();
             const games = [await quiz(admin, "Z1"), await quiz(admin, "Z2")];
-            const { id } = await sequentialRound(admin, games, 5);
+            const { id } = await sequentialRound(admin, games, 300);
             advance(4 * MIN);
             await admin("POST", `/api/admin/rounds/${id}/next`, { currentGameId: games[0].gameId });
             advance(2 * MIN);
             const body = { name: "直す", gameIds: games.map((g) => g.gameId) };
-            const short = await admin("PUT", `/api/admin/rounds/${id}`, { ...body, timeLimitMinutes: 2 });
+            const short = await admin("PUT", `/api/admin/rounds/${id}`, { ...body, timeLimitSeconds: 120 });
             expect(short.status).toBe(409);
             expect(short.body.message).toContain("今の問題を出してから");
-            const longer = await admin("PUT", `/api/admin/rounds/${id}`, { ...body, timeLimitMinutes: 3 });
+            const longer = await admin("PUT", `/api/admin/rounds/${id}`, { ...body, timeLimitSeconds: 180 });
             expect(longer.body.round.endsAt).toBe(iso(MIN));
           });
         });
@@ -947,7 +951,7 @@ describe("API", () => {
           const admin = await t.adminClient();
           const q = await quiz(admin, "前 Q");
           const body = { name: "前", gameIds: [q.gameId] };
-          const id = (await admin("POST", "/api/admin/rounds", { ...body, timeLimitMinutes: 5 })).body.round.roundId;
+          const id = (await admin("POST", "/api/admin/rounds", { ...body, timeLimitSeconds: 300 })).body.round.roundId;
           // 中断して開始し直すと、開始の時刻から数え直す
           await admin("POST", `/api/admin/rounds/${id}/open`);
           advance(4 * MIN);
@@ -956,9 +960,9 @@ describe("API", () => {
           expect(reopened.endsAt).toBe(new Date(Date.parse(reopened.openedAt) + 5 * MIN).toISOString());
           advance(2 * MIN);
           // 開始からもう過ぎている時間にはできない。長くはできる
-          const short = await admin("PUT", `/api/admin/rounds/${id}`, { ...body, timeLimitMinutes: 2 });
+          const short = await admin("PUT", `/api/admin/rounds/${id}`, { ...body, timeLimitSeconds: 120 });
           expect(short.status).toBe(409);
-          const longer = (await admin("PUT", `/api/admin/rounds/${id}`, { ...body, timeLimitMinutes: 8 })).body.round;
+          const longer = (await admin("PUT", `/api/admin/rounds/${id}`, { ...body, timeLimitSeconds: 480 })).body.round;
           expect(longer.endsAt).toBe(new Date(Date.parse(reopened.openedAt) + 8 * MIN).toISOString());
           // 時間の前の終了は、今までどおり押した時刻
           const confirmed = (await admin("POST", `/api/admin/rounds/${id}/confirm`)).body.round;
@@ -989,7 +993,7 @@ describe("API", () => {
             })
           ).body.game;
           const id = (
-            await admin("POST", "/api/admin/rounds", { name: "抽選", gameIds: [lottery.gameId], timeLimitMinutes: 1 })
+            await admin("POST", "/api/admin/rounds", { name: "抽選", gameIds: [lottery.gameId], timeLimitSeconds: 60 })
           ).body.round.roundId;
           await admin("POST", `/api/admin/rounds/${id}/open`);
           expect((await a.request("PUT", `/api/game/${lottery.gameId}/answer`, { entry: true })).status).toBe(200);
@@ -1024,7 +1028,7 @@ describe("API", () => {
           const admin = await t.adminClient();
           const [q1, q2] = [await quiz(admin, "残り Q"), await quiz(admin, "次の Q")];
           const id = (
-            await admin("POST", "/api/admin/rounds", { name: "残る", gameIds: [q1.gameId], timeLimitMinutes: 1 })
+            await admin("POST", "/api/admin/rounds", { name: "残る", gameIds: [q1.gameId], timeLimitSeconds: 60 })
           ).body.round.roundId;
           await admin("POST", `/api/admin/rounds/${id}/open`);
           advance(MIN);
@@ -1044,7 +1048,7 @@ describe("API", () => {
             await admin("POST", "/api/admin/rounds", {
               name: "終われない",
               gameIds: [q.gameId, result.gameId],
-              timeLimitMinutes: 1,
+              timeLimitSeconds: 60,
             })
           ).body.round.roundId;
           expect((await admin("POST", `/api/admin/rounds/${id}/open`)).status).toBe(200);

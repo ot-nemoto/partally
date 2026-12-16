@@ -1,4 +1,5 @@
 import {
+  formatTimeLimit,
   type GameDto,
   type GameStatus,
   gameConfirmProblem,
@@ -14,7 +15,7 @@ import { api, errorMessage } from "../../../api";
 import { confirmDialog } from "../../../components/ConfirmDialog";
 import { RoundTimer } from "../../../components/RoundTimer";
 import { formatRecentTime } from "../../../format";
-import { type Lang, tr, useT } from "../../../i18n";
+import { type Lang, tr, useLang, useT } from "../../../i18n";
 import { ChallengePanel } from "./ChallengePanel";
 
 /**
@@ -298,6 +299,8 @@ export function RoundControls(props: {
   const { round: r, view, actions } = props;
   const t = useT();
   const { busy } = actions;
+  const lang = useLang();
+  const limitText = (seconds: number) => formatTimeLimit(seconds, lang);
   const { problems } = view;
   const problemId = `round-problem-${r.roundId}`;
   const describedBy = problems.length > 0 ? problemId : undefined;
@@ -311,11 +314,14 @@ export function RoundControls(props: {
             {t(`${formatRecentTime(r.confirmedAt)} に終了`, `Ended at ${formatRecentTime(r.confirmedAt)}`)}
           </span>
         )}
-        {r.timeLimitMinutes !== undefined && r.status !== "open" && (
+        {r.timeLimitSeconds !== undefined && r.status !== "open" && (
           <span className="muted small round-time-limit">
             {view.sequential
-              ? t(`1 問ごとの制限時間 ${r.timeLimitMinutes} 分`, `${r.timeLimitMinutes} min limit per question`)
-              : t(`制限時間 ${r.timeLimitMinutes} 分`, `${r.timeLimitMinutes} min limit`)}
+              ? t(
+                  `1 問ごとの制限時間 ${limitText(r.timeLimitSeconds)}`,
+                  `${limitText(r.timeLimitSeconds)} limit per question`,
+                )
+              : t(`制限時間 ${limitText(r.timeLimitSeconds)}`, `${limitText(r.timeLimitSeconds)} limit`)}
           </span>
         )}
         {view.showStart && (

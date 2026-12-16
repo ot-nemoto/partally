@@ -895,7 +895,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
   };
 
   /** 代表チャレンジの入ったラウンドを、入れられない出し方・制限時間にしようとしていれば、409 のレスポンス（#441） */
-  const checkRoundChallenge = async (c: Context, round: Pick<RoundRecord, "gameIds" | "mode" | "timeLimitMinutes">) => {
+  const checkRoundChallenge = async (c: Context, round: Pick<RoundRecord, "gameIds" | "mode" | "timeLimitSeconds">) => {
     if (allowsChallengeInRound(round)) return undefined;
     const games = await Promise.all(round.gameIds.map((id) => repo.getGame(id)));
     const challenge = games.find((g) => g?.format === "challenge");
@@ -919,10 +919,10 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
   app.post("/admin/rounds", async (c) => {
     const body = await parseBody(c, roundRequestSchema);
     if (!body.ok) return body.response;
-    const { gameIds, mode, timeLimitMinutes } = body.data;
+    const { gameIds, mode, timeLimitSeconds } = body.data;
     const problem =
       (await checkRoundGames(c, gameIds)) ??
-      (await checkRoundChallenge(c, { gameIds, mode, timeLimitMinutes: timeLimitMinutes ?? undefined }));
+      (await checkRoundChallenge(c, { gameIds, mode, timeLimitSeconds: timeLimitSeconds ?? undefined }));
     if (problem) return problem;
     const rounds = await repo.listRounds();
     const at = now().toISOString();
@@ -936,7 +936,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       createdAt: at,
       updatedAt: at,
       ...(body.data.mode === "sequential" ? { mode: "sequential" as const } : {}),
-      ...(body.data.timeLimitMinutes ? { timeLimitMinutes: body.data.timeLimitMinutes } : {}),
+      ...(body.data.timeLimitSeconds ? { timeLimitSeconds: body.data.timeLimitSeconds } : {}),
     };
     await repo.createRound(round);
     return c.json({ round: toRoundDto(round) } satisfies RoundResponse, 201);
@@ -974,12 +974,12 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       return fail(c, 409, "invalid_state", "開始中・終了済みのラウンドは、出し方を変えられません（名前は直せます）");
     }
     // 制限時間は、省くか今と同じなら変えない。開始中に直すときは、開始（1 問ずつ出すなら今の問題を出した）時刻から数えてまだ過ぎていない時間だけ
-    const limit = body.data.timeLimitMinutes;
-    const timeLimitMinutes = limit !== undefined && limit !== (round.timeLimitMinutes ?? null) ? limit : undefined;
-    if (timeLimitMinutes && round.status === "open") {
+    const limit = body.data.timeLimitSeconds;
+    const timeLimitSeconds = limit !== undefined && limit !== (round.timeLimitSeconds ?? null) ? limit : undefined;
+    if (timeLimitSeconds && round.status === "open") {
       const expired = await expireRound(round);
       if (expired) return fail(c, 409, "invalid_state", ROUND_TIME_UP_MESSAGE[expired]);
-      const endsAt = roundEndsAt({ ...round, timeLimitMinutes });
+      const endsAt = roundEndsAt({ ...round, timeLimitSeconds });
       if (endsAt && endsAt <= now().toISOString()) {
         const from = round.mode === "sequential" ? "今の問題を出してから" : "開始から";
         return fail(c, 409, "invalid_state", `${from}もう過ぎている時間です。もっと長い制限時間にしてください`);
@@ -1000,7 +1000,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     const challengeProblem = await checkRoundChallenge(c, {
       gameIds: body.data.gameIds,
       mode: mode ?? round.mode,
-      timeLimitMinutes: (timeLimitMinutes === undefined ? round.timeLimitMinutes : timeLimitMinutes) ?? undefined,
+      timeLimitSeconds: (timeLimitSeconds === undefined ? round.timeLimitSeconds : timeLimitSeconds) ?? undefined,
     });
     if (challengeProblem) return challengeProblem;
     try {
@@ -1010,12 +1010,12 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
           name: body.data.name,
           ...(sameGames ? {} : { gameIds: body.data.gameIds }),
           ...(mode !== undefined ? { mode } : {}),
-          ...(timeLimitMinutes !== undefined ? { timeLimitMinutes } : {}),
+          ...(timeLimitSeconds !== undefined ? { timeLimitSeconds } : {}),
         },
         now().toISOString(),
       );
       // 開始中に制限時間を付けた・変えたら、新しい時間で見張りを始める（前の見張りは、時間が違うことに気づいて止まる。#443）
-      if (timeLimitMinutes) await startRoundTimer(updated);
+      if (timeLimitSeconds) await startRoundTimer(updated);
       return c.json({ round: toRoundDto(updated) } satisfies RoundResponse);
     } catch (e) {
       if (e instanceof NotFoundError) return fail(c, 404, "not_found");

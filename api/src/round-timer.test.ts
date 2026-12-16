@@ -53,7 +53,7 @@ describe("制限時間のあるラウンドの見張り（#443）", () => {
     for (let i = 1; i <= count; i++) games.push(await quiz(admin, `Q${i}`));
     const body = { name: "見張る", gameIds: games.map((g) => g.gameId) };
     const { round } = (
-      await admin("POST", "/api/admin/rounds", { ...body, mode: "sequential", timeLimitMinutes: 3, ...extra })
+      await admin("POST", "/api/admin/rounds", { ...body, mode: "sequential", timeLimitSeconds: 180, ...extra })
     ).body;
     const post = (action: string, data?: unknown) =>
       admin("POST", `/api/admin/rounds/${round.roundId}/${action}`, data);
@@ -73,7 +73,7 @@ describe("制限時間のあるラウンドの見張り（#443）", () => {
 
   it("画面からの確認が無くても、返された時刻ごとに確かめると 1 問ずつ進み、最後の問題でラウンドも終わる", async () => {
     const { games, roundId, openedAt } = await open();
-    expect(started).toEqual([{ roundId, openedAt, timeLimitMinutes: 3 }]);
+    expect(started).toEqual([{ roundId, openedAt, timeLimitSeconds: 180 }]);
     const input = started[0]!;
     const ends: string[] = [];
     let result = await check(input);
@@ -123,12 +123,12 @@ describe("制限時間のあるラウンドの見張り（#443）", () => {
   });
 
   it("制限時間の無いラウンドは見張らず、開始中に付けると始める", async () => {
-    const { put, roundId } = await open({ timeLimitMinutes: null });
+    const { put, roundId } = await open({ timeLimitSeconds: null });
     expect(started).toEqual([]);
     await put({ name: "名前だけ" });
     expect(started).toEqual([]);
-    expect((await put({ timeLimitMinutes: 5 })).status).toBe(200);
-    expect(started).toMatchObject([{ roundId, timeLimitMinutes: 5 }]);
+    expect((await put({ timeLimitSeconds: 300 })).status).toBe(200);
+    expect(started).toMatchObject([{ roundId, timeLimitSeconds: 300 }]);
   });
 
   it("手で次の問題へ進めたら待ち直し、画面からの確認と重なっても 1 問しか進まない", async () => {
@@ -147,7 +147,7 @@ describe("制限時間のあるラウンドの見張り（#443）", () => {
 
   it("中断・開始し直し・制限時間の変更・消したラウンドでは、前の見張りは何もせずに止まる", async () => {
     const { admin, games, post, put, roundId } = await open();
-    await put({ timeLimitMinutes: 1 });
+    await put({ timeLimitSeconds: 60 });
     expect(started).toHaveLength(2);
     advance(MIN);
     expect((await check(started[0]!)).done).toBe(true);
@@ -176,7 +176,7 @@ describe("制限時間のあるラウンドの見張り（#443）", () => {
     const admin = await t.adminClient();
     const number = (await admin("POST", "/api/admin/games", { format: "number", name: "予想" })).body.game;
     const { round } = (
-      await admin("POST", "/api/admin/rounds", { name: "止まる", gameIds: [number.gameId], timeLimitMinutes: 1 })
+      await admin("POST", "/api/admin/rounds", { name: "止まる", gameIds: [number.gameId], timeLimitSeconds: 60 })
     ).body;
     await admin("POST", `/api/admin/rounds/${round.roundId}/open`);
     advance(MIN);
@@ -193,7 +193,7 @@ describe("制限時間のあるラウンドの見張り（#443）", () => {
 
     const blocked = (await admin("POST", "/api/admin/games", { format: "number", name: "直さない" })).body.game;
     const next = (
-      await admin("POST", "/api/admin/rounds", { name: "止まる 2", gameIds: [blocked.gameId], timeLimitMinutes: 1 })
+      await admin("POST", "/api/admin/rounds", { name: "止まる 2", gameIds: [blocked.gameId], timeLimitSeconds: 60 })
     ).body.round;
     await admin("POST", `/api/admin/rounds/${next.roundId}/open`);
     advance(6 * 60 * MIN);
@@ -208,7 +208,7 @@ describe("制限時間のあるラウンドの見張り（#443）", () => {
     failStart = true;
     const { games, put } = await open();
     expect(await statusesOf(games)).toEqual(["open", "draft", "draft"]);
-    expect((await put({ timeLimitMinutes: 5 })).status).toBe(200);
+    expect((await put({ timeLimitSeconds: 300 })).status).toBe(200);
     expect(error).toHaveBeenCalledTimes(2);
   });
 });

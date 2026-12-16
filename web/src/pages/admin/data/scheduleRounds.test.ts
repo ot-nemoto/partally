@@ -27,14 +27,14 @@ const item = (name: string, position: number, startMinute: number, durationMinut
 describe("ファイルのゲームが入っていたラウンド", () => {
   it("名前と並びが同じものを 1 つにまとめ、ラウンドの並びの順・中の順にする。ラウンドに入っていないゲームは除く", () => {
     const rounds = fileRounds([
-      game("B2", { name: "後半", position: 1, index: 1, mode: "sequential", timeLimitMinutes: 3 }),
+      game("B2", { name: "後半", position: 1, index: 1, mode: "sequential", timeLimitSeconds: 180 }),
       game("単独"),
-      game("B1", { name: "後半", position: 1, index: 0, mode: "sequential", timeLimitMinutes: 3 }),
+      game("B1", { name: "後半", position: 1, index: 0, mode: "sequential", timeLimitSeconds: 180 }),
       game("A1", { name: "前半", position: 0, index: 0 }),
     ]);
     expect(rounds).toEqual([
       { name: "前半", position: 0, games: [3] },
-      { name: "後半", position: 1, mode: "sequential", timeLimitMinutes: 3, games: [2, 0] },
+      { name: "後半", position: 1, mode: "sequential", timeLimitSeconds: 180, games: [2, 0] },
     ]);
   });
 });

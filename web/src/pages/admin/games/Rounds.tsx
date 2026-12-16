@@ -5,7 +5,8 @@ import {
   gameFormatLabel,
   ROUND_GAMES_MAX,
   ROUND_NAME_MAX_LENGTH,
-  ROUND_TIME_LIMIT_MAX,
+  ROUND_TIME_LIMIT_MAX_SECONDS,
+  ROUND_TIME_LIMIT_MIN_SECONDS,
   type RoundDto,
   type RoundMode,
   type RoundResponse,
@@ -247,8 +248,16 @@ function RoundDialog(props: {
   const [name, setName] = useState(props.round?.name ?? "");
   const [gameIds, setGameIds] = useState<string[]>(props.round?.gameIds ?? []);
   const [mode, setMode] = useState<RoundMode>(props.round?.mode ?? "all");
-  // 制限時間（分）。空欄（NaN）は無し
-  const [timeLimit, setTimeLimit] = useState(props.round?.timeLimitMinutes ?? Number.NaN);
+  // 制限時間（分と秒。#444）。両方が空欄（NaN）なら無し。0 の側は空欄で出す（「5 分」なら、分を消すだけで無しにできるように）
+  const savedLimit = props.round?.timeLimitSeconds;
+  const [limitMinutes, setLimitMinutes] = useState(Math.floor((savedLimit ?? 0) / 60) || Number.NaN);
+  const [limitSeconds, setLimitSeconds] = useState((savedLimit ?? 0) % 60 || Number.NaN);
+  const timeLimit =
+    Number.isNaN(limitMinutes) && Number.isNaN(limitSeconds)
+      ? undefined
+      : (limitMinutes || 0) * 60 + (limitSeconds || 0);
+  const limitOutOfRange =
+    timeLimit !== undefined && (timeLimit < ROUND_TIME_LIMIT_MIN_SECONDS || timeLimit > ROUND_TIME_LIMIT_MAX_SECONDS);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const editable = (props.round?.status ?? "draft") === "draft";
@@ -259,7 +268,7 @@ function RoundDialog(props: {
     (g) => g.status === "draft" && !inOthers.has(g.gameId) && !gameIds.includes(g.gameId),
   );
 
-  const challengeAllowed = allowsChallengeInRound({ mode, timeLimitMinutes: timeLimit || undefined });
+  const challengeAllowed = allowsChallengeInRound({ mode, timeLimitSeconds: timeLimit });
   const challengeRule = t(
     "代表チャレンジは、承認と判定を待つので、「1 問ずつ出す」で制限時間の無いラウンドにだけ入れられます。",
     "Challenge games wait for you to approve and judge, so they can only be in a one-at-a-time round without a time limit.",
@@ -280,7 +289,7 @@ function RoundDialog(props: {
     setSaving(true);
     setError(undefined);
     try {
-      const body = { name, gameIds, mode, timeLimitMinutes: Number.isNaN(timeLimit) ? null : timeLimit };
+      const body = { name, gameIds, mode, timeLimitSeconds: timeLimit ?? null };
       const res = props.round
         ? await api<RoundResponse>("PUT", `/admin/rounds/${props.round.roundId}`, body)
         : await api<RoundResponse>("POST", "/admin/rounds", body);
@@ -324,18 +333,34 @@ function RoundDialog(props: {
             </label>
           ))}
         </fieldset>
-        <NumberField
-          label={
-            mode === "sequential"
-              ? t("1 問ごとの制限時間（分）", "Time limit per question (minutes)")
-              : t("制限時間（分）", "Time limit (minutes)")
-          }
-          value={timeLimit}
-          min={1}
-          max={ROUND_TIME_LIMIT_MAX}
-          onChange={setTimeLimit}
-          optional
-        />
+        <div className="round-time-limit-fields">
+          <NumberField
+            label={
+              mode === "sequential"
+                ? t("1 問ごとの制限時間（分）", "Time limit per question (minutes)")
+                : t("制限時間（分）", "Time limit (minutes)")
+            }
+            value={limitMinutes}
+            max={ROUND_TIME_LIMIT_MAX_SECONDS / 60}
+            onChange={setLimitMinutes}
+            optional
+          />
+          <NumberField
+            label={t("（秒）", "(seconds)")}
+            value={limitSeconds}
+            max={59}
+            onChange={setLimitSeconds}
+            optional
+          />
+        </div>
+        {limitOutOfRange && (
+          <p className="error">
+            {t(
+              `制限時間は ${ROUND_TIME_LIMIT_MIN_SECONDS} 秒〜${ROUND_TIME_LIMIT_MAX_SECONDS / 60} 分にしてください（無しにするなら、分も秒も空欄にします）。`,
+              `Use ${ROUND_TIME_LIMIT_MIN_SECONDS} seconds to ${ROUND_TIME_LIMIT_MAX_SECONDS / 60} minutes, or leave both empty for no limit.`,
+            )}
+          </p>
+        )}
         <p className="muted small round-time-limit-note">
           {mode === "sequential"
             ? t(
@@ -449,7 +474,7 @@ function RoundDialog(props: {
           <button type="button" onClick={props.onClose} disabled={saving}>
             {t("キャンセル", "Cancel")}
           </button>
-          <button type="submit" className="primary" disabled={saving || challengeConflict}>
+          <button type="submit" className="primary" disabled={saving || challengeConflict || limitOutOfRange}>
             {t("保存", "Save")}
           </button>
         </div>

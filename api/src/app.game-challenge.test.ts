@@ -356,7 +356,7 @@ describe("API", () => {
       it("「1 問ずつ出す」で制限時間の無いラウンドにだけ入れられる。入れた後に出し方・制限時間を変えるのも断る", async () => {
         const admin = await t.adminClient();
         const { gameId } = await createChallenge(admin);
-        for (const extra of [{ mode: "all" }, { mode: undefined }, { timeLimitMinutes: 3 }]) {
+        for (const extra of [{ mode: "all" }, { mode: undefined }, { timeLimitSeconds: 180 }]) {
           const res = await createRound(admin, [gameId], extra);
           expect(res.status).toBe(409);
           expect(res.body.message).toContain("「第 1 問」は代表チャレンジなので");
@@ -366,16 +366,16 @@ describe("API", () => {
         const put = (roundId: string, body: Record<string, unknown>) =>
           admin("PUT", `/api/admin/rounds/${roundId}`, { name: "第 1 部", gameIds: [gameId], ...body });
         expect((await put(all.roundId, {})).status).toBe(409);
-        expect((await put(all.roundId, { mode: "sequential", timeLimitMinutes: 3 })).status).toBe(409);
+        expect((await put(all.roundId, { mode: "sequential", timeLimitSeconds: 180 })).status).toBe(409);
         // 出し方を一緒に変えれば入れられる
         expect((await put(all.roundId, { mode: "sequential" })).status).toBe(200);
         expect((await put(all.roundId, { mode: "all" })).status).toBe(409);
-        expect((await put(all.roundId, { timeLimitMinutes: 3 })).status).toBe(409);
+        expect((await put(all.roundId, { timeLimitSeconds: 180 })).status).toBe(409);
         // 開催中に制限時間を付けるのも断り、名前だけなら直せる
         expect((await rounds(admin, `${all.roundId}/open`)).status).toBe(200);
-        expect((await put(all.roundId, { timeLimitMinutes: 3 })).status).toBe(409);
+        expect((await put(all.roundId, { timeLimitSeconds: 180 })).status).toBe(409);
         expect((await put(all.roundId, { name: "前半" })).status).toBe(200);
-        expect((await t.repo.getRound(all.roundId))?.timeLimitMinutes).toBeUndefined();
+        expect((await t.repo.getRound(all.roundId))?.timeLimitSeconds).toBeUndefined();
       });
 
       it("同時の編集で、入れられないラウンドに入っていれば、開始を断る", async () => {
@@ -386,7 +386,7 @@ describe("API", () => {
         // 確認を通った後の保存が重なった状態
         await t.repo.updateRound(roundId, { mode: "all" }, at);
         expect((await rounds(admin, `${roundId}/open`)).status).toBe(409);
-        await t.repo.updateRound(roundId, { mode: "sequential", timeLimitMinutes: 3 }, at);
+        await t.repo.updateRound(roundId, { mode: "sequential", timeLimitSeconds: 180 }, at);
         expect((await rounds(admin, `${roundId}/open`)).status).toBe(409);
         expect((await t.repo.getGame(gameId))?.status).toBe("draft");
       });

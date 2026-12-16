@@ -11,7 +11,7 @@ export interface RoundTimerInput {
   roundId: string;
   /** 見張りを始めたときの開始の時刻と制限時間。違っていれば、開始し直したか時間を変えていて、新しい見張りがいる */
   openedAt: string;
-  timeLimitMinutes: number;
+  timeLimitSeconds: number;
 }
 
 export type RoundTimerResult = RoundTimerInput & ({ done: true } | { done: false; waitUntil: string });
@@ -27,9 +27,9 @@ const toWaitUntil = (ms: number) => new Date(Math.ceil(ms / 1000) * 1000).toISOS
 
 /** 見張りに渡すもの。開始中でないか、制限時間が無ければ undefined */
 export function roundTimerInput(round: RoundRecord): RoundTimerInput | undefined {
-  const { roundId, openedAt, timeLimitMinutes } = round;
-  if (round.status !== "open" || !openedAt || !timeLimitMinutes) return undefined;
-  return { roundId, openedAt, timeLimitMinutes };
+  const { roundId, openedAt, timeLimitSeconds } = round;
+  if (round.status !== "open" || !openedAt || !timeLimitSeconds) return undefined;
+  return { roundId, openedAt, timeLimitSeconds };
 }
 
 /** 1 回の確認。時間を過ぎていれば進め、次に確かめる時刻を返す */
@@ -39,12 +39,12 @@ export async function checkRoundTimer(
     now: () => Date;
     expireRound: ReturnType<typeof createRoundExpiry>["expireRound"];
   },
-  { roundId, openedAt, timeLimitMinutes }: RoundTimerInput,
+  { roundId, openedAt, timeLimitSeconds }: RoundTimerInput,
 ): Promise<RoundTimerResult> {
-  const input = { roundId, openedAt, timeLimitMinutes };
+  const input = { roundId, openedAt, timeLimitSeconds };
   /** 見張っているラウンドのままなら、今の問題（まとめて出すならラウンド）が終わる時刻 */
   const endsAtOf = (round: RoundRecord | undefined) =>
-    round?.openedAt === openedAt && round.timeLimitMinutes === timeLimitMinutes ? roundEndsAt(round) : undefined;
+    round?.openedAt === openedAt && round.timeLimitSeconds === timeLimitSeconds ? roundEndsAt(round) : undefined;
 
   const round = await deps.repo.getRound(roundId);
   if (!endsAtOf(round)) return { ...input, done: true };

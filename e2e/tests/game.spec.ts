@@ -699,7 +699,7 @@ test.describe("ラウンド", () => {
   test("P1 制限時間を決めたラウンドは、参加者と管理画面に残り時間が出て、時間になると幹事が押さなくても終了の時刻で終わり、参加者に時間切れが出る（#380）", async ({
     browser,
   }) => {
-    // 制限時間は分で決めるので、1 分待つ
+    // 制限時間を 1 分にして待つ
     test.setTimeout(180_000);
     const a = await participant(browser, admin, "時間 七郎");
     const q1 = await createQuiz("時間の 1 問目", 10);
@@ -756,7 +756,7 @@ test.describe("ラウンド", () => {
     const { round } = await admin.post("/admin/rounds", {
       name: unique("時間を直すラウンド"),
       gameIds: [q.gameId],
-      timeLimitMinutes: 5,
+      timeLimitSeconds: 300,
     });
     await admin.post(`/admin/rounds/${round.roundId}/open`);
     await a.page.goto("/game");
@@ -793,11 +793,11 @@ test.describe("ラウンド", () => {
     await expect(rCard.locator("header .status")).toHaveText("開催中");
   });
 
-  test("P1 1 問ずつ出すラウンドの制限時間は 1 問ごとで、時間になると参加者と管理画面が次の問題に自動で切り替わり、最後の問題で終わる。終了の取り消しで全部戻る（#421）", async ({
+  test("P1 1 問ずつ出すラウンドの制限時間は 1 問ごとで、時間になると参加者と管理画面が次の問題に自動で切り替わり、最後の問題で終わる。終了の取り消しで全部戻る。30 秒から決められる（#421・#444）", async ({
     browser,
   }) => {
-    // 1 問ごとに 1 分、2 問分待つ
-    test.setTimeout(240_000);
+    // 1 問ごとに 30 秒、2 問分待つ
+    test.setTimeout(180_000);
     const a = await participant(browser, admin, "時間 八郎");
     const [q1, q2] = [await createQuiz("時間順 1", 10), await createQuiz("時間順 2", 5)];
     const name = unique("時間 1 問ずつ");
@@ -811,19 +811,29 @@ test.describe("ラウンド", () => {
     await expect(dialog.getByLabel("制限時間（分）")).toBeVisible();
     await expect(dialog.getByLabel("1 問ごとの制限時間（分）")).toHaveCount(0);
     await dialog.getByRole("radio", { name: /1 問ずつ出す/ }).check();
-    await dialog.getByLabel("1 問ごとの制限時間（分）").fill("1");
+    // 短すぎる時間は、理由が出て保存できない
+    await dialog.getByLabel("（秒）").fill("29");
+    await expect(dialog.locator(".error")).toContainText("30 秒〜180 分にしてください");
+    await expect(dialog.getByRole("button", { name: "保存" })).toBeDisabled();
+    await dialog.getByLabel("（秒）").fill("30");
+    await expect(dialog.locator(".error")).toHaveCount(0);
     for (const g of [q1, q2]) {
       await dialog.locator("li", { hasText: g.name }).getByRole("button", { name: "追加" }).click();
     }
     await dialog.getByRole("button", { name: "保存" }).click();
     await expect(dialog).toHaveCount(0);
     const rCard = roundCard(adm, name);
-    await expect(rCard.locator("header")).toContainText("1 問ごとの制限時間 1 分");
+    await expect(rCard.locator("header")).toContainText("1 問ごとの制限時間 30 秒");
+    // 編集で開き直しても、同じ時間が入っている
+    await rCard.getByRole("button", { name: "編集", exact: true }).click();
+    await expect(dialog.getByLabel("1 問ごとの制限時間（分）")).toHaveValue("");
+    await expect(dialog.getByLabel("（秒）")).toHaveValue("30");
+    await dialog.getByRole("button", { name: "キャンセル" }).click();
 
     await rCard.getByRole("button", { name: "開始" }).click();
     await acceptConfirm(adm);
     await expect(rCard.locator("header")).toContainText("2 問中 1 問目を出しています");
-    await expect(rCard.getByRole("timer")).toContainText(/残り 0:[0-5]\d（\d+:\d\d に次の問題へ）/);
+    await expect(rCard.getByRole("timer")).toContainText(/残り 0:[0-3]\d（\d+:\d\d に次の問題へ）/);
     await a.page.goto("/game");
     await expect(a.page.getByRole("heading", { name: q1.name })).toBeVisible();
     await a.page.getByRole("button", { name: "北海道", exact: true }).click();
@@ -834,9 +844,9 @@ test.describe("ラウンド", () => {
     // 時間になると、どちらの画面も開いたまま次の問題に変わり、残り時間を数え直す（幹事は何も押さない）
     await expect(a.page.getByRole("heading", { name: q2.name })).toBeVisible({ timeout: 90_000 });
     await expect(a.page.locator(".game-done-stamp")).toHaveCount(0);
-    await expect(a.page.getByRole("timer")).toContainText(/残り (0:[0-5]\d|1:00)/);
+    await expect(a.page.getByRole("timer")).toContainText(/残り 0:[0-3]\d/);
     await expect(rCard.locator("header")).toContainText("2 問中 2 問目を出しています", { timeout: 30_000 });
-    await expect(rCard.getByRole("timer")).toContainText(/残り (0:[0-5]\d|1:00)（\d+:\d\d に終了）/);
+    await expect(rCard.getByRole("timer")).toContainText(/残り 0:[0-3]\d（\d+:\d\d に終了）/);
     const [g1, g2] = [await getGame(q1.gameId), await getGame(q2.gameId)];
     expect([g1.status, g2.status]).toEqual(["confirmed", "open"]);
     const roundOf = async () =>
@@ -844,7 +854,7 @@ test.describe("ラウンド", () => {
     const live = await roundOf();
     expect(live.status).toBe("open");
     // 1 問目は制限時間になった時刻で終わっている
-    expect(Date.parse(g1.confirmedAt!) - Date.parse(live.openedAt)).toBe(60_000);
+    expect(Date.parse(g1.confirmedAt!) - Date.parse(live.openedAt)).toBe(30_000);
     const late = await a.page.request.put(`/api/game/${q1.gameId}/answer`, { data: body });
     expect(late.status()).toBe(409);
 
