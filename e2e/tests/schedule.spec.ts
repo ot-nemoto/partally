@@ -214,6 +214,26 @@ test.describe("管理画面のタイムライン", () => {
     expect(await getItem(first)).toBeUndefined();
   });
 
+  test("P2 項目の長さが 5 分に満たないと、理由が出て保存できず、5 分にすると保存できる（#433）", async ({
+    browser,
+  }) => {
+    const name = title("E2E 短い項目");
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/schedule");
+    await adm.getByRole("button", { name: "項目を追加", exact: true }).click();
+    const dialog = adm.locator("dialog[open]");
+    await dialog.getByLabel("タイトル", { exact: true }).fill(name);
+    const length = dialog.getByLabel("長さ（分）");
+    await length.fill("4");
+    await expect(dialog.locator(".error")).toHaveText("長さは 5 分以上にしてください。");
+    await expect(dialog.getByRole("button", { name: "保存" })).toBeDisabled();
+    await length.fill("5");
+    await expect(dialog.locator(".error")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "保存" }).click();
+    await expect(dialog).toHaveCount(0);
+    expect((await mustGetItem(name)).durationMinutes).toBe(5);
+  });
+
   test("P2 「前に／後ろに 1 時間広げる」で、時間軸が 1 時間ずつ広がる", async ({ browser }) => {
     const { page: adm } = await adminPage(browser);
     await adm.goto("/admin/schedule");

@@ -282,7 +282,10 @@ test("P0-9 ランキングを公開すると参加者に出て、幹事の推移
   // 同じ名前の人がいても 1 人に決まるよう、二つ名付きの表示名（二つ名は全員で重ならない）で探す
   const top = adm.locator(".race-row").filter({ has: adm.getByTitle(ranking[0].displayName, { exact: true }) });
   await expect(top.locator(".race-rank")).toHaveText("1");
-  await adm.getByRole("button", { name: "表に戻る" }).click();
+  // 「もう一度」で始めから再生し直し、途中で「停止」を押すと表に戻る（#433）
+  await adm.getByRole("button", { name: "もう一度" }).click();
+  await expect(adm.getByRole("button", { name: "表に戻る" })).toHaveCount(0);
+  await adm.getByRole("button", { name: "停止" }).click();
   await expect(adm.locator(".ranking-table")).toContainText(ranking[0].name);
 });
 

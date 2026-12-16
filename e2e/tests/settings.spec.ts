@@ -10,6 +10,7 @@ import {
   issueToken,
   jpeg,
   participant,
+  postPhoto,
   stopOpenGamesAndRounds,
   unique,
   updateSettings,
@@ -936,9 +937,115 @@ test.describe("ポイントの設定", () => {
     await page.reload();
     expect(await rankOf(page, first.user.name)).toBeLessThan(await rankOf(page, second.user.name));
   });
+
+  test("P2 同じポイントのときの優先順は「⋮⋮」のドラッグでも並べ替えられ、途中で Esc を押すと元のまま（#433）", async ({
+    browser,
+  }) => {
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/settings");
+    const list = adm.locator(".sortable-list li");
+    const order = adm.locator(".sortable-label");
+    const initial = [
+      "1. 写真のアップロード",
+      "2. お気に入りを選んだ",
+      "3. お気に入りに選ばれた",
+      "4. ゲーム",
+      "5. 登録順",
+    ];
+    await expect(order).toHaveText(initial);
+
+    /** i 行目の「⋮⋮」をつかみ、to 行目の真ん中まで動かす（離さない） */
+    const grab = async (i: number, to: number) => {
+      await list.nth(i).evaluate((el) => el.scrollIntoView({ block: "center" }));
+      const from = (await list.nth(i).locator(".drag-handle").boundingBox())!;
+      const target = (await list.nth(to).boundingBox())!;
+      const x = from.x + from.width / 2;
+      await adm.mouse.move(x, from.y + from.height / 2);
+      await adm.mouse.down();
+      await adm.mouse.move(x, target.y + target.height / 2, { steps: 8 });
+      await expect(list.nth(i)).toHaveClass(/dragging/);
+    };
+
+    await grab(3, 0);
+    await adm.keyboard.press("Escape");
+    await expect(list.nth(3)).not.toHaveClass(/dragging/);
+    await adm.mouse.up();
+    await expect(order).toHaveText(initial);
+
+    // 4 番目の「ゲーム」をいちばん上へ動かし、続けて 2 番目を 1 つ下へ動かす
+    await grab(3, 0);
+    await adm.mouse.up();
+    await expect(order.first()).toHaveText("1. ゲーム");
+    await grab(1, 2);
+    await adm.mouse.up();
+    const moved = [
+      "1. ゲーム",
+      "2. お気に入りを選んだ",
+      "3. 写真のアップロード",
+      "4. お気に入りに選ばれた",
+      "5. 登録順",
+    ];
+    await expect(order).toHaveText(moved);
+    await saveSettings(adm);
+    await adm.reload();
+    await expect(order).toHaveText(moved);
+  });
+
+  test("P2 ユーザ管理で列を選ぶと、ポイントの内訳（写真・お気に入り・ゲーム）が出て、選んだ列はこのブラウザに残る（#433）", async ({
+    browser,
+  }) => {
+    const a = await participant(browser, admin, unique("内訳 一郎"));
+    const b = await participant(browser, admin, unique("内訳 二郎"));
+    await award(a.user.userId, 30);
+    const photoId = await postPhoto(a.page);
+    await postPhoto(a.page);
+    await admin.post(`/admin/photos/${photoId}/approve`);
+    expect((await b.page.request.put(`/api/photos/${photoId}/favorite`, { data: {} })).ok()).toBe(true);
+
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/users");
+    const headers = adm.locator("thead th.num");
+    const values = (name: string) => adm.locator("tbody tr", { hasText: name }).locator("td.num");
+    await expect(adm.locator("tbody tr", { hasText: a.user.name })).toBeVisible();
+    await expect(headers).toHaveText(["ポイント"]);
+    const show = adm.getByRole("group", { name: "表示" });
+    const columns = ["アップロード", "公開", "選ばれた", "選んだ", "ゲーム点"];
+    for (const column of columns) await show.getByRole("button", { name: column, exact: true }).click();
+    await expect(headers).toHaveText(["ポイント", ...columns]);
+    await expect(values(a.user.name)).toHaveText([/^\d+$/, "2", "1", "1", "0", "30"]);
+    await expect(values(b.user.name)).toHaveText([/^\d+$/, "0", "0", "0", "1", "0"]);
+
+    // 押し直すと隠れ、開き直しても選んだ列のまま
+    await show.getByRole("button", { name: "公開", exact: true }).click();
+    await adm.reload();
+    await expect(headers).toHaveText(["ポイント", "アップロード", "選ばれた", "選んだ", "ゲーム点"]);
+  });
 });
 
 test.describe("景品", () => {
+  test("P2 渡す順位の数が数量を超えると、理由が出て保存できず、数量を増やすと保存できる（#433）", async ({
+    browser,
+  }) => {
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/prizes");
+    await adm.getByRole("button", { name: "景品を登録" }).click();
+    const dialog = adm.locator("dialog[open]");
+    const name = unique("E2E 数量を超える景品");
+    await dialog.getByLabel("名前").fill(name);
+    await dialog.getByLabel(/^渡す順位/).fill("901-903");
+    await expect(dialog.locator(".error")).toHaveText("割り当てた順位（3 個）が数量（1）を超えています。");
+    await expect(dialog).toContainText("割り当て 3 / 数量 1");
+    await expect(dialog.getByRole("button", { name: "保存" })).toBeDisabled();
+    await dialog.getByLabel(/^数量/).fill("3");
+    await expect(dialog.locator(".error")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "保存" }).click();
+    await expect(dialog).toHaveCount(0);
+    const { prizes } = await admin.get("/admin/prizes");
+    const prize = prizes.find((p: { name: string }) => p.name === name.normalize("NFKC"));
+    expect([prize?.quantity, prize?.positions]).toEqual([3, [901, 902, 903]]);
+    await admin.del(`/admin/prizes/${prize.prizeId}`);
+  });
+
   test("P1 景品の名前・説明・幹事メモ・画像を変え、画像を外し、削除できる。参加者には上位の景品から並び（説明も出るが幹事メモは出ない）、順位の無い景品は出ない", async ({
     browser,
   }) => {
@@ -1284,6 +1391,34 @@ test("P2 管理画面の Trend は、初めは上位 10 人に色が付き、表
   await boxes.nth(10).check();
   await expect(legend).toHaveCount(10);
   await expect(boxes.nth(0)).toBeDisabled();
+});
+
+test("P2 管理画面の Trend のグラフにカーソルを合わせると、その時点の名前と点数が出て、離すと消える（#433）", async ({
+  browser,
+}) => {
+  const a = await participant(browser, admin, unique("グラフ 一郎"));
+  await award(a.user.userId, 100, "E2E のグラフ");
+  const { page: adm } = await adminPage(browser);
+  await adm.goto("/admin/trend");
+  // 上位 10 人に入っていなければ、1 人外して色付きにする
+  const row = adm.locator("tbody tr", { hasText: a.user.name });
+  await expect(row).toBeVisible();
+  const box = row.getByRole("checkbox");
+  if (!(await box.isChecked())) {
+    if (await box.isDisabled()) await adm.locator("tbody").getByRole("checkbox", { checked: true }).last().uncheck();
+    await box.check();
+  }
+
+  const chart = adm.getByRole("img", { name: "累計ポイントの推移" });
+  await chart.scrollIntoViewIfNeeded();
+  const size = (await chart.boundingBox())!;
+  const tooltip = adm.locator(".chart-tooltip");
+  await expect(tooltip).toHaveCount(0);
+  // 右の端（今）は今の点数と同じ
+  await chart.hover({ position: { x: size.width - 2, y: size.height / 2 } });
+  await expect(tooltip.locator(".row", { hasText: a.user.name }).locator("strong")).toHaveText("100");
+  await adm.mouse.move(0, 0);
+  await expect(tooltip).toHaveCount(0);
 });
 
 test("P1 管理画面の Ranking に開始時刻（時刻だけ。日付はイベントの日付）を入れると、その日時から後のポイントで順位が出て景品を添えず、設定に保存されてほかの幹事の Trend でも同じ開始時刻で出て、「全期間に戻す」で戻る（#400・#403）", async ({

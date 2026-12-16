@@ -308,6 +308,49 @@ test.describe("写真の投稿と公開", () => {
     await expect(galleryTile(b.page, removed)).toHaveCount(0);
   });
 
+  test("P1 幹事は、拡大した写真からも承認・却下・削除ができ、終わると拡大が閉じて一覧から消える（#433）", async ({
+    browser,
+  }) => {
+    const a = await participant(browser, admin, "拡大 投稿");
+    const approved = await postPhoto(a.page, "#16a085");
+    const rejected = await postPhoto(a.page, "#c0392b");
+    const statusOf = async (photoId: string) => (await myPhotos(a.page)).find((p) => p.photoId === photoId)?.status;
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/photos");
+    const lightbox = adm.locator("dialog.lightbox[open]");
+    const enlarge = async (photoId: string) => {
+      await adminCard(adm, photoId).locator("button.photo-tile").click();
+      await expect(lightbox).toContainText(a.user.name);
+    };
+
+    await enlarge(approved);
+    await lightbox.getByRole("button", { name: "承認" }).click();
+    await expect(lightbox).toHaveCount(0);
+    await expect(adminCard(adm, approved)).toHaveCount(0);
+    expect(await statusOf(approved)).toBe("approved");
+
+    await enlarge(rejected);
+    await lightbox.getByRole("button", { name: "却下" }).click();
+    await expect(lightbox).toHaveCount(0);
+    await expect(adminCard(adm, rejected)).toHaveCount(0);
+    expect(await statusOf(rejected)).toBe("rejected");
+
+    // 公開中の写真は、確かめてから削除する。キャンセルすると拡大のまま残る
+    await adm.getByRole("button", { name: "公開中" }).click();
+    await enlarge(approved);
+    const confirm = adm.locator("dialog.confirm-dialog[open]");
+    await lightbox.getByRole("button", { name: "削除" }).click();
+    await confirm.getByRole("button", { name: "キャンセル" }).click();
+    await expect(confirm).toHaveCount(0);
+    await expect(lightbox).toBeVisible();
+    expect(await statusOf(approved)).toBe("approved");
+    await lightbox.getByRole("button", { name: "削除" }).click();
+    await acceptConfirm(adm);
+    await expect(lightbox).toHaveCount(0);
+    await expect(adminCard(adm, approved)).toHaveCount(0);
+    expect(await statusOf(approved)).toBeUndefined();
+  });
+
   test("P2 みんなの写真と管理画面の写真で、「もっと見る」で続きが出る", async ({ browser }) => {
     test.setTimeout(240_000);
     await updateSettings(admin, { moderation: "post" });
