@@ -1165,8 +1165,9 @@ describe("DynamoRepository", () => {
       });
       expect(items[1]!.Update).toMatchObject({
         Key: { PK: "ROUND#R1", SK: "META" },
-        UpdateExpression: "SET updatedAt = :at",
-        ConditionExpression: "#status = :from AND gameIds = :gameIds",
+        // 問題を出した時刻も変える。読んだときに無ければ、今も無いことを条件にする（#421）
+        UpdateExpression: "SET updatedAt = :at, questionOpenedAt = :at",
+        ConditionExpression: "#status = :from AND gameIds = :gameIds AND attribute_not_exists(questionOpenedAt)",
         ExpressionAttributeValues: { ":from": "open", ":gameIds": ["G1", "G2"] },
       });
       expect(items[2]!.Update).toMatchObject({ Key: { PK: "GAME#G2", SK: "META" } });
@@ -1204,6 +1205,48 @@ describe("DynamoRepository", () => {
           "t4",
         ),
       ).rejects.toBeInstanceOf(GameAlreadyOpenError);
+    });
+
+    it("時間になったときの切り替えは、最後に問題を出した時刻が読んだときのままであることを条件に、終了は時間になった時刻・開始は今の時刻にする（#421）", async () => {
+      const round = {
+        roundId: "R1",
+        name: "R",
+        mode: "sequential" as const,
+        gameIds: ["G1", "G2"],
+        status: "open" as const,
+        position: 0,
+        createdAt: "t0",
+        updatedAt: "t0",
+        questionOpenedAt: "t1",
+      };
+      ddb.on(TransactWriteCommand).resolves({});
+      ddb.on(GetCommand).resolves({ Item: { PK: "ROUND#R1", SK: "META", ...round, questionOpenedAt: "t3" } });
+      const updated = await repo.stepRound(
+        round,
+        {
+          games: [
+            { gameId: "G1", from: "open", to: "confirmed" },
+            { gameId: "G2", from: "draft", to: "open" },
+          ],
+          confirmedAt: "t2",
+          marker: { kind: "set", gameIds: ["G2"], expect: ["G1"] },
+        },
+        "t3",
+      );
+      expect(updated.questionOpenedAt).toBe("t3");
+      const items = ddb.commandCalls(TransactWriteCommand)[0]!.args[0].input.TransactItems!;
+      expect(items[1]!.Update).toMatchObject({
+        UpdateExpression: "SET updatedAt = :at, questionOpenedAt = :at",
+        ConditionExpression: "#status = :from AND gameIds = :gameIds AND questionOpenedAt = :questionOpenedAt",
+        ExpressionAttributeValues: { ":at": "t3", ":questionOpenedAt": "t1" },
+      });
+      expect(items[2]!.Update).toMatchObject({
+        UpdateExpression: "SET #status = :to, updatedAt = :at, confirmedAt = :confirmedAt",
+        ExpressionAttributeValues: { ":at": "t3", ":confirmedAt": "t2" },
+      });
+      // 使わない値を渡すと DynamoDB が断るので、開始するゲームには終了の時刻を渡さない
+      expect(items[3]!.Update!.UpdateExpression).toBe("SET #status = :to, updatedAt = :at, openedAt = :at");
+      expect(items[3]!.Update!.ExpressionAttributeValues).not.toHaveProperty(":confirmedAt");
     });
 
     it("ラウンドの制限時間は SET で入れ、null なら REMOVE で消す。読むときは数のときだけ持つ（#380）", async () => {

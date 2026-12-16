@@ -1,3 +1,4 @@
+import type { RoundMode } from "./schemas.js";
 import type { GameStatus } from "./types.js";
 
 /** 1 問ずつ出すラウンドの進み具合を読むのに要る、ゲームの項目 */
@@ -34,15 +35,21 @@ export function roundProgress<G extends RoundStepGame>(games: G[]): RoundProgres
 /** 制限時間を読むのに要る、ラウンドの項目 */
 export interface RoundDeadlineSource {
   status: GameStatus;
+  mode?: RoundMode;
   openedAt?: string;
+  /** 1 問ずつ出すラウンドで、今の問題を出した時刻（#421） */
+  questionOpenedAt?: string;
   timeLimitMinutes?: number;
 }
 
 /**
- * 開始中のラウンドの終了の時刻（開始の時刻＋制限時間）。制限時間が無いか、開始中でなければ undefined（#380）。
- * 終了の時刻は保存せず、ここで決める（開始し直すと数え直し、開始中に制限時間を直すと変わる）
+ * 開始中のラウンドの、制限時間になる時刻。制限時間が無いか、開始中でなければ undefined（#380）。
+ * まとめて出すラウンドは開始の時刻から、1 問ずつ出すラウンドは今の問題を出した時刻から数える（1 問ごとの制限時間。#421）。
+ * この時刻は保存せず、ここで決める（開始し直す・次の問題を出すと数え直し、開始中に制限時間を直すと変わる）
  */
 export function roundEndsAt(round: RoundDeadlineSource): string | undefined {
-  if (round.status !== "open" || !round.openedAt || !round.timeLimitMinutes) return undefined;
-  return new Date(Date.parse(round.openedAt) + round.timeLimitMinutes * 60_000).toISOString();
+  // 問題を出した時刻を持つ前の版で開始したラウンドは、開始の時刻から数える
+  const from = (round.mode === "sequential" ? round.questionOpenedAt : undefined) ?? round.openedAt;
+  if (round.status !== "open" || !from || !round.timeLimitMinutes) return undefined;
+  return new Date(Date.parse(from) + round.timeLimitMinutes * 60_000).toISOString();
 }

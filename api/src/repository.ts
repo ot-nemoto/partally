@@ -190,8 +190,10 @@ export interface RoundRecord {
   /** 入っているゲーム（参加者に出す順） */
   gameIds: string[];
   status: GameStatus;
-  /** 制限時間（開始からの分）。無ければ自動では終了しない（#380） */
+  /** 制限時間（分）。1 問ずつ出すなら 1 問ごと（#421）、まとめて出すなら開始から。無ければ自動では終了しない（#380） */
   timeLimitMinutes?: number;
+  /** 1 問ずつ出すラウンドで、最後に問題を出した時刻（1 問ごとの制限時間を数える。#421）。この項目を足す前に開始したラウンドには無い */
+  questionOpenedAt?: string;
   /** ラウンドの並び（小さい順） */
   position: number;
   createdAt: string;
@@ -210,11 +212,14 @@ export interface OpenState {
 /**
  * 1 問ずつ出すラウンドを 1 歩進めるときに変えるもの。ラウンド・ゲーム・開催中の印を 1 回でまとめて変える。
  * 印は put（無いことを条件に作る）・set（このラウンドの印で、出しているゲームが expect のときだけ gameIds を変える）・
- * delete（同じ条件で消す）・keep（印に触れない。開始中でないラウンドの、終了の取り消しに使う）のどれか
+ * delete（同じ条件で消す）・keep（印に触れない。開始中でないラウンドの、終了の取り消しに使う）のどれか。
+ * 問題を出すと、ラウンドの questionOpenedAt も変える
  */
 export interface RoundStep {
   round?: { from: GameStatus; to: GameStatus };
   games: { gameId: string; from: GameStatus; to: GameStatus; drawOrder?: string[] }[];
+  /** 終了の時刻（confirmedAt）。制限時間で終えるときの、時間になった時刻（#421）。省くと操作の時刻 */
+  confirmedAt?: string;
   marker:
     | { kind: "put"; gameIds: string[] }
     | { kind: "set"; gameIds: string[]; expect: string[] }
@@ -628,7 +633,8 @@ export interface Repository {
     drawOrders?: Record<string, string[]>,
   ): Promise<RoundRecord>;
   /**
-   * 1 問ずつ出すラウンドを 1 歩進める（step の変更を同じ時刻でまとめて行う）。ラウンドの中身（gameIds）が読んだときのままであることも条件にする
+   * 1 問ずつ出すラウンドを 1 歩進める（step の変更をまとめて行う）。ラウンドの中身（gameIds）と、最後に問題を出した時刻（questionOpenedAt）が
+   * 読んだときのままであることも条件にする（時間になったときに同時に呼ばれても、2 問進めないように）
    * @throws NotFoundError / InvalidStateError 状態か印が違う / GameAlreadyOpenError 印を作るときにほかが開催中
    */
   stepRound(round: RoundRecord, step: RoundStep, at: string): Promise<RoundRecord>;

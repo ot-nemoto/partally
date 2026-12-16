@@ -315,7 +315,11 @@ function RoundDialog(props: {
           ))}
         </fieldset>
         <NumberField
-          label={t("制限時間（分）", "Time limit (minutes)")}
+          label={
+            mode === "sequential"
+              ? t("1 問ごとの制限時間（分）", "Time limit per question (minutes)")
+              : t("制限時間（分）", "Time limit (minutes)")
+          }
           value={timeLimit}
           min={1}
           max={ROUND_TIME_LIMIT_MAX}
@@ -323,10 +327,15 @@ function RoundDialog(props: {
           optional
         />
         <p className="muted small round-time-limit-note">
-          {t(
-            "開始からこの時間がたつと、自動で終了してポイントが入ります（1 問ずつ出すときは、出している問題で終わり、残りの問題は出しません）。空欄なら自動では終了しません。開始中にも直せます。",
-            "When this much time has passed since the start, the round ends automatically and points are awarded (one at a time: it ends on the current question, and the rest aren’t shown). Leave it empty to never end automatically. You can change it while the round is live.",
-          )}
+          {mode === "sequential"
+            ? t(
+                "問題を出してからこの時間がたつと、自動でその問題を終了してポイントを入れ、次の問題に切り替わります（最後の問題なら、ラウンドも終わります）。時間は問題ごとに数え直します。空欄なら自動では切り替わりません。開始中にも直せます。",
+                "When this much time has passed since a question was shown, it ends automatically, points are awarded, and the next question is shown (the last question also ends the round). The time restarts for each question. Leave it empty to never switch automatically. You can change it while the round is live.",
+              )
+            : t(
+                "開始からこの時間がたつと、自動で終了してポイントが入ります。空欄なら自動では終了しません。開始中にも直せます。",
+                "When this much time has passed since the start, the round ends automatically and points are awarded. Leave it empty to never end automatically. You can change it while the round is live.",
+              )}
         </p>
         <h3 className="small">
           {t(`入れるゲーム（出す順。${ROUND_GAMES_MAX} 問まで）`, `Games (in order, up to ${ROUND_GAMES_MAX})`)}

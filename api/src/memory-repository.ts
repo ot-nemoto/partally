@@ -472,6 +472,7 @@ export class MemoryRepository implements Repository {
     const saved = this.rounds.get(round.roundId);
     if (!saved) throw new NotFoundError();
     if (JSON.stringify(saved.gameIds) !== JSON.stringify(round.gameIds)) throw new InvalidStateError();
+    if (saved.questionOpenedAt !== round.questionOpenedAt) throw new InvalidStateError();
     if (step.round && (saved.status !== step.round.from || step.round.from === step.round.to)) {
       throw new InvalidStateError();
     }
@@ -490,9 +491,10 @@ export class MemoryRepository implements Repository {
     }
     if (marker.kind === "delete") this.openState = undefined;
     else if (marker.kind !== "keep") this.openState = { gameIds: [...marker.gameIds], roundId: round.roundId };
-    for (const { s, game } of games) applyStatus(game!, s.from, s.to, at, s.drawOrder);
-    if (step.round) applyStatus(saved, step.round.from, step.round.to, at);
+    for (const { s, game } of games) applyStatus(game!, s.from, s.to, at, s.drawOrder, step.confirmedAt);
+    if (step.round) applyStatus(saved, step.round.from, step.round.to, at, undefined, step.confirmedAt);
     else saved.updatedAt = at;
+    if (step.games.some((s) => s.to === "open")) saved.questionOpenedAt = at;
     return clone(saved);
   }
 
@@ -604,10 +606,11 @@ function applyStatus(
   to: GameStatus,
   at: string,
   drawOrder?: string[],
+  confirmedAt = at,
 ) {
   if (to === "open") target.openedAt = at;
   if (to === "confirmed") {
-    target.confirmedAt = at;
+    target.confirmedAt = confirmedAt;
     if (drawOrder) target.drawOrder = [...drawOrder];
   }
   if (from === "confirmed") {

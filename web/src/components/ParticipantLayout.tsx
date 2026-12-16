@@ -31,12 +31,10 @@ export interface ParticipantContext {
   games: CurrentGameDto[] | undefined;
   /** 開催中のラウンド（1 問だけのときは無い） */
   round?: { roundId: string; name: string };
-  /** 開催中のラウンドに制限時間があれば、終了の時刻（#380） */
+  /** 開催中のラウンドに制限時間があれば、その時刻（#380。1 問ずつ出すラウンドでは、今の問題が終わる時刻） */
   endsAt?: string;
   /** 答えの応答で受け取った最新のゲームに差し替える */
   setGame: (game: CurrentGameDto) => void;
-  /** 終わったことが分かったとき、開催中のゲームを無くす */
-  closeGames: () => void;
   /** 開催中のゲームを読み直す */
   refreshGames: () => Promise<void>;
 }
@@ -108,10 +106,6 @@ export function ParticipantLayout() {
   const setGame = useCallback((next: CurrentGameDto) => {
     gameVersion.current++;
     setCurrent((prev) => prev && { ...prev, games: prev.games.map((g) => (g.gameId === next.gameId ? next : g)) });
-  }, []);
-  const closeGames = useCallback(() => {
-    gameVersion.current++;
-    setCurrent({ games: [] });
   }, []);
   const refreshGame = useCallback(async () => {
     if (!loggedIn.current) return;
@@ -213,7 +207,6 @@ export function ParticipantLayout() {
               round: current?.round,
               endsAt: current?.endsAt,
               setGame,
-              closeGames,
               refreshGames: refreshGame,
             } satisfies ParticipantContext
           }

@@ -1038,10 +1038,12 @@ export class DynamoRepository implements Repository {
     to: GameStatus,
     at: string,
     drawOrder?: string[],
+    confirmedAt = at,
   ) {
     const set = ["#status = :to", "updatedAt = :at"];
     if (to === "open") set.push("openedAt = :at");
-    if (to === "confirmed") set.push("confirmedAt = :at");
+    const ownTime = to === "confirmed" && confirmedAt !== at;
+    if (to === "confirmed") set.push(ownTime ? "confirmedAt = :confirmedAt" : "confirmedAt = :at");
     const withDraw = to === "confirmed" && drawOrder !== undefined;
     if (withDraw) set.push("drawOrder = :drawOrder");
     return {
@@ -1055,6 +1057,7 @@ export class DynamoRepository implements Repository {
         ":to": to,
         ":from": from,
         ":at": at,
+        ...(ownTime ? { ":confirmedAt": confirmedAt } : {}),
         ...(withDraw ? { ":drawOrder": drawOrder } : {}),
       },
     };
@@ -1317,7 +1320,7 @@ export class DynamoRepository implements Repository {
             : { Delete: { TableName: this.tableName, Key: keys.openGame, ...expectMarker } };
     // ラウンドは、状態を変えないときも、中身と状態が読んだときのままであることを条件に更新の時刻を変える
     const roundUpdate = step.round
-      ? this.statusUpdate(keys.round(round.roundId), step.round.from, step.round.to, at)
+      ? this.statusUpdate(keys.round(round.roundId), step.round.from, step.round.to, at, undefined, step.confirmedAt)
       : {
           TableName: this.tableName,
           Key: keys.round(round.roundId),
@@ -1326,8 +1329,16 @@ export class DynamoRepository implements Repository {
           ExpressionAttributeNames: { "#status": "status" },
           ExpressionAttributeValues: { ":at": at, ":from": round.status } as Record<string, unknown>,
         };
-    roundUpdate.ConditionExpression = "#status = :from AND gameIds = :gameIds";
-    (roundUpdate.ExpressionAttributeValues as Record<string, unknown>)[":gameIds"] = round.gameIds;
+    const values = roundUpdate.ExpressionAttributeValues as Record<string, unknown>;
+    values[":gameIds"] = round.gameIds;
+    // 最後に問題を出した時刻も、読んだときのままであること（先に次の問題へ進んでいたら、その問題を終えない）
+    const { questionOpenedAt } = round;
+    roundUpdate.ConditionExpression = `#status = :from AND gameIds = :gameIds AND ${
+      questionOpenedAt ? "questionOpenedAt = :questionOpenedAt" : "attribute_not_exists(questionOpenedAt)"
+    }`;
+    if (questionOpenedAt) values[":questionOpenedAt"] = questionOpenedAt;
+    // 問題を出すとき（REMOVE は付かない）は、その時刻も変える
+    if (step.games.some((g) => g.to === "open")) roundUpdate.UpdateExpression += ", questionOpenedAt = :at";
     try {
       await this.transactWithRetry(
         new TransactWriteCommand({
@@ -1335,7 +1346,7 @@ export class DynamoRepository implements Repository {
             ...(markerItem ? [markerItem] : []),
             { Update: roundUpdate },
             ...step.games.map((g) => ({
-              Update: this.statusUpdate(keys.game(g.gameId), g.from, g.to, at, g.drawOrder),
+              Update: this.statusUpdate(keys.game(g.gameId), g.from, g.to, at, g.drawOrder, step.confirmedAt),
             })),
           ],
         }),
@@ -1656,6 +1667,7 @@ function toRoundRecord(item: Record<string, unknown>): RoundRecord {
     confirmedAt: item.confirmedAt as string | undefined,
     ...(item.mode === "sequential" ? { mode: "sequential" as const } : {}),
     ...(typeof item.timeLimitMinutes === "number" ? { timeLimitMinutes: item.timeLimitMinutes } : {}),
+    ...(typeof item.questionOpenedAt === "string" ? { questionOpenedAt: item.questionOpenedAt } : {}),
   };
 }
 

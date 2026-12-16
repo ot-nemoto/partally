@@ -636,8 +636,9 @@ export const roundRequestSchema = z.object({
   name: normalized(ROUND_NAME_MAX_LENGTH),
   mode: z.enum(ROUND_MODES).optional(),
   /**
-   * 制限時間（開始からの分）。時間になると自動で終了する（#380）。省くと作成では無し、更新では今のまま。null で無しにする。
-   * 開始中でも直せる（終了の時刻は開始の時刻から数え直す）
+   * 制限時間（分）。まとめて出すなら開始からの時間で、時間になるとラウンドを自動で終了する（#380）。
+   * 1 問ずつ出すなら 1 問ごとの時間で、時間になると次の問題に自動で切り替える（最後の問題なら終了。#421）。
+   * 省くと作成では無し、更新では今のまま。null で無しにする。開始中でも直せる（同じ時刻から数え直す）
    */
   timeLimitMinutes: z
     .number()

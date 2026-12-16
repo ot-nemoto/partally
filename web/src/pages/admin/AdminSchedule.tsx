@@ -164,10 +164,13 @@ export function AdminSchedule() {
 
   const load = useCallback(async () => {
     try {
-      const [res, roundList, gameList] = await Promise.all([
+      // ゲームはラウンドの後に読む。間に自動で次の問題へ切り替わっても、ラウンドだけが新しくなって前の問題の表示が残らないように
+      // （ラウンドのほうが古いだけなら、時間を過ぎているのでもう一度読み直す。#421）
+      const [res, [roundList, gameList]] = await Promise.all([
         api<ScheduleResponse>("GET", "/admin/schedule"),
-        api<RoundsResponse>("GET", "/admin/rounds"),
-        api<GamesResponse>("GET", "/admin/games"),
+        api<RoundsResponse>("GET", "/admin/rounds").then(
+          async (rounds) => [rounds, await api<GamesResponse>("GET", "/admin/games")] as const,
+        ),
       ]);
       setItems(merge(allItemsOf(res)));
       setDate(res.date);
@@ -183,7 +186,7 @@ export function AdminSchedule() {
     void load();
   }, [load]);
   useOnReload(load);
-  // 紐づけたラウンドが開催中で制限時間があれば、時間になったら読み直す（一覧を読むとサーバが終了する。#381）。
+  // 紐づけたラウンドが開催中で制限時間があれば、時間になったら読み直す（一覧を読むとサーバが終了する・次の問題に切り替える。#381）。
   // 開催中にできるのは 1 つだけなので、同じラウンドを複数の項目に紐づけても、読み直しは 1 つにまとめる
   const linkedEndsAt = rounds.find((r) => r.status === "open" && items?.some((i) => i.roundId === r.roundId))?.endsAt;
   // ラウンドの列の項目（#388）と、ふつうの列の項目

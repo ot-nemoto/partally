@@ -690,6 +690,8 @@ test.describe("ラウンド", () => {
     await expect(header.locator(".status")).toHaveText("終了");
     await rCard.getByRole("button", { name: "終了を取り消す" }).click();
     await expect(confirm).toContainText("引き直しになります（発表した後は取り消さないでください）");
+    // 差し替えの途中でテストが終わって失敗しないよう、終わるのを待ってやめる
+    await adm.unrouteAll({ behavior: "wait" });
     await acceptConfirm(adm);
     await expect(header.locator(".status")).toHaveText("下書き");
   });
@@ -740,36 +742,66 @@ test.describe("ラウンド", () => {
     expect(await homePoints(a.page)).toBe(10);
   });
 
-  test("P1 制限時間を決めた 1 問ずつ出すラウンドは、時間になると出している問題で終わり、残りの問題は下書きのまま。時間を過ぎた答えは断り、終了の取り消しで全部戻る（#380）", async ({
+  test("P1 1 問ずつ出すラウンドの制限時間は 1 問ごとで、時間になると参加者と管理画面が次の問題に自動で切り替わり、最後の問題で終わる。終了の取り消しで全部戻る（#421）", async ({
     browser,
   }) => {
-    test.setTimeout(180_000);
+    // 1 問ごとに 1 分、2 問分待つ
+    test.setTimeout(240_000);
     const a = await participant(browser, admin, "時間 八郎");
-    const [q1, q2, q3] = [await createQuiz("時間順 1"), await createQuiz("時間順 2"), await createQuiz("時間順 3")];
-    const { round } = await admin.post("/admin/rounds", {
-      name: unique("時間 1 問ずつ"),
-      mode: "sequential",
-      gameIds: [q1.gameId, q2.gameId, q3.gameId],
-      timeLimitMinutes: 1,
-    });
-    const opened = (await admin.post(`/admin/rounds/${round.roundId}/open`)).round;
-    await admin.post(`/admin/rounds/${round.roundId}/next`, { currentGameId: q1.gameId });
+    const [q1, q2] = [await createQuiz("時間順 1", 10), await createQuiz("時間順 2", 5)];
+    const name = unique("時間 1 問ずつ");
     const { page: adm } = await adminPage(browser);
     await adm.goto("/admin/games/rounds");
-    const rCard = roundCard(adm, round.name);
-    await expect(rCard.locator("header")).toContainText("3 問中 2 問目を出しています");
-    const body = await choiceOf(q2.gameId, "北海道");
 
-    // 時間になるのを待つ（管理画面は開いたまま、時間になると読み直して終了に変わる）
-    await expect(rCard.locator("header .status")).toHaveText("終了", { timeout: 90_000 });
-    expect(Date.now()).toBeGreaterThanOrEqual(Date.parse(opened.endsAt));
-    const late = await a.page.request.put(`/api/game/${q2.gameId}/answer`, { data: body });
+    // 出し方を「1 問ずつ出す」にすると、制限時間は 1 問ごとになる
+    await adm.getByRole("button", { name: "ラウンドを作る" }).click();
+    const dialog = adm.locator("dialog[open]");
+    await dialog.getByLabel("名前").fill(name);
+    await expect(dialog.getByLabel("制限時間（分）")).toBeVisible();
+    await expect(dialog.getByLabel("1 問ごとの制限時間（分）")).toHaveCount(0);
+    await dialog.getByRole("radio", { name: /1 問ずつ出す/ }).check();
+    await dialog.getByLabel("1 問ごとの制限時間（分）").fill("1");
+    for (const g of [q1, q2]) {
+      await dialog.locator("li", { hasText: g.name }).getByRole("button", { name: "追加" }).click();
+    }
+    await dialog.getByRole("button", { name: "保存" }).click();
+    await expect(dialog).toHaveCount(0);
+    const rCard = roundCard(adm, name);
+    await expect(rCard.locator("header")).toContainText("1 問ごとの制限時間 1 分");
+
+    await rCard.getByRole("button", { name: "開始" }).click();
+    await acceptConfirm(adm);
+    await expect(rCard.locator("header")).toContainText("2 問中 1 問目を出しています");
+    await expect(rCard.getByRole("timer")).toContainText(/残り 0:[0-5]\d（\d+:\d\d に次の問題へ）/);
+    await a.page.goto("/game");
+    await expect(a.page.getByRole("heading", { name: q1.name })).toBeVisible();
+    await a.page.getByRole("button", { name: "北海道", exact: true }).click();
+    await a.page.getByRole("button", { name: "決定" }).click();
+    await expect(a.page.locator(".game-done-stamp")).toHaveCount(1);
+    const body = await choiceOf(q1.gameId, "北海道");
+
+    // 時間になると、どちらの画面も開いたまま次の問題に変わり、残り時間を数え直す（幹事は何も押さない）
+    await expect(a.page.getByRole("heading", { name: q2.name })).toBeVisible({ timeout: 90_000 });
+    await expect(a.page.locator(".game-done-stamp")).toHaveCount(0);
+    await expect(a.page.getByRole("timer")).toContainText(/残り (0:[0-5]\d|1:00)/);
+    await expect(rCard.locator("header")).toContainText("2 問中 2 問目を出しています", { timeout: 30_000 });
+    await expect(rCard.getByRole("timer")).toContainText(/残り (0:[0-5]\d|1:00)（\d+:\d\d に終了）/);
+    const [g1, g2] = [await getGame(q1.gameId), await getGame(q2.gameId)];
+    expect([g1.status, g2.status]).toEqual(["confirmed", "open"]);
+    const roundOf = async () =>
+      (await admin.get("/admin/rounds")).rounds.find((r: { name: string }) => r.name === name);
+    const live = await roundOf();
+    expect(live.status).toBe("open");
+    // 1 問目は制限時間になった時刻で終わっている
+    expect(Date.parse(g1.confirmedAt!) - Date.parse(live.openedAt)).toBe(60_000);
+    const late = await a.page.request.put(`/api/game/${q1.gameId}/answer`, { data: body });
     expect(late.status()).toBe(409);
-    expect([
-      (await getGame(q1.gameId)).status,
-      (await getGame(q2.gameId)).status,
-      (await getGame(q3.gameId)).status,
-    ]).toEqual(["confirmed", "confirmed", "draft"]);
+
+    // 最後の問題の時間になると、ラウンドも終わる
+    await expect(a.page.getByText("時間になったので終わりました")).toBeVisible({ timeout: 90_000 });
+    await expect(rCard.locator("header .status")).toHaveText("終了", { timeout: 30_000 });
+    expect((await roundOf()).confirmedAt).toBe(live.endsAt);
+    expect(await homePoints(a.page)).toBe(10);
     // ほかのゲームを開始できる（開催中の印が残っていない）
     const other = await createQuiz("時間の後の単独");
     await admin.post(`/admin/games/${other.gameId}/open`);
@@ -779,11 +811,7 @@ test.describe("ラウンド", () => {
     await rCard.getByRole("button", { name: "終了を取り消す" }).click();
     await acceptConfirm(adm);
     await expect(rCard.locator("header .status")).toHaveText("下書き");
-    expect([
-      (await getGame(q1.gameId)).status,
-      (await getGame(q2.gameId)).status,
-      (await getGame(q3.gameId)).status,
-    ]).toEqual(["draft", "draft", "draft"]);
+    expect([(await getGame(q1.gameId)).status, (await getGame(q2.gameId)).status]).toEqual(["draft", "draft"]);
   });
 
   test("P2 テストの後片付け（stopOpenGamesAndRounds）は、問題を出している途中の 1 問ずつ出すラウンドも下書きに戻す（#374）", async () => {

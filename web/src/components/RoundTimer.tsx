@@ -60,10 +60,16 @@ export function useTimeUpRetry(endsAt: string | undefined, onTimeUp: () => unkno
 }
 
 /**
- * ラウンドの残り時間（#380）。時間になったら onTimeUp を呼び（サーバが終了する）、終わったことが分かるまで間を空けながら呼び直す。
- * 終わると、呼び出し側がこの部品を外す
+ * ラウンドの残り時間（#380）。1 問ずつ出すラウンドでは、今の問題の残り時間（#421）。時間になったら onTimeUp を呼び
+ * （サーバが終了する・次の問題に切り替える）、終わったことが分かるまで間を空けながら呼び直す。終わると、呼び出し側がこの部品を外す
  */
-export function RoundTimer(props: { endsAt: string; onTimeUp: () => void; className?: string }) {
+export function RoundTimer(props: {
+  endsAt: string;
+  onTimeUp: () => void;
+  className?: string;
+  /** 時間になると、終了ではなく次の問題に切り替わる（幹事の画面で出す。#421） */
+  toNext?: boolean;
+}) {
   const t = useT();
   const remaining = useTimeUpRetry(props.endsAt, props.onTimeUp) ?? 0;
   const timeUp = remaining === 0;
@@ -76,7 +82,9 @@ export function RoundTimer(props: { endsAt: string; onTimeUp: () => void; classN
         <>
           {t("残り ", "")}
           <strong className="round-timer-left">{formatRemaining(remaining)}</strong>
-          {t(`（${end} に終了）`, ` left (ends at ${end})`)}
+          {props.toNext
+            ? t(`（${end} に次の問題へ）`, ` left (next question at ${end})`)
+            : t(`（${end} に終了）`, ` left (ends at ${end})`)}
         </>
       )}
     </p>
