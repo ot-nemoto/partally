@@ -65,6 +65,50 @@ describe("スケジュールの JSON", () => {
     expect(read.ok && read.items[0]).not.toHaveProperty("roundId");
   });
 
+  describe("ラウンドの項目（#418）", () => {
+    const roundItems = [
+      { startMinute: 1200, durationMinutes: 20, detail: "", round: { name: "第 2 部", position: 1 } },
+      {
+        startMinute: 1140,
+        durationMinutes: 30,
+        detail: "司会: 田中",
+        color: "blue" as const,
+        round: { name: "第 1 部", position: 0 },
+      },
+    ];
+    const sorted = [roundItems[1], roundItems[0]];
+
+    it("ラウンドの名前・並びと一緒に書き出して読むと、開始時刻の早い順に戻る。ID は書かない", () => {
+      const linked = roundItems.map((i) => ({ ...i, roundId: "R1", itemId: "I1" }));
+      const text = buildScheduleFile({ items, roundItems: linked }, "t");
+      expect(JSON.parse(text).roundItems).toEqual(sorted);
+      expect(readScheduleFile(text)).toEqual({ ok: true, items: [items[1], items[0]], roundItems: sorted });
+    });
+
+    it("ラウンドの項目だけでも読める。どちらも無ければ読めない", () => {
+      expect(readScheduleFile(buildScheduleFile({ items: [], roundItems }, "t"))).toEqual({
+        ok: true,
+        items: [],
+        roundItems: sorted,
+      });
+      expect(errorOf(buildScheduleFile({ items: [], roundItems: [] }, "t"))).toContain("1 つも入っていません");
+    });
+
+    it("一覧が無い以前のファイルと、1 件も無いファイルを見分ける", () => {
+      expect(readScheduleFile(file({}))).not.toHaveProperty("roundItems");
+      expect(readScheduleFile(buildScheduleFile({ items, roundItems: [] }, "t"))).toMatchObject({ roundItems: [] });
+    });
+
+    it("決まりに合わなければ、どの項目かを出して全体を読まない", () => {
+      const bad = (item: unknown) => errorOf(file({ roundItems: [item] }));
+      expect(errorOf(file({ roundItems: {} }))).toContain("roundItems");
+      expect(bad({ ...roundItems[0], round: undefined })).toContain("ラウンドの項目の 1 件目");
+      expect(bad({ ...roundItems[0], round: { name: "", position: 0 } })).toContain("round.name");
+      expect(bad({ ...roundItems[0], round: { name: "第 2 部", position: -1 } })).toContain("round.position");
+      expect(bad({ ...roundItems[0], startMinute: 1430 })).toContain("24:00 を越えています");
+    });
+  });
+
   it("形の違うファイルや、項目の決まりに合わない中身は、理由を出して何も取り込まない", () => {
     expect(errorOf("{")).toContain("JSON の形になっていません");
     expect(errorOf(file({ format: "partally-prizes" }))).toContain("スケジュールのエクスポートの形ではありません");

@@ -102,7 +102,7 @@ export function readDataArchive(bytes: Uint8Array): DataArchiveResult {
       };
     }
     const schedule = readScheduleFile(text);
-    if (schedule.ok) return { ok: true, data: { schedule: { date: schedule.date, items: schedule.items } } };
+    if (schedule.ok) return { ok: true, data: { schedule: scheduleOf(schedule) } };
     return {
       ok: false,
       error: json ? schedule.error : "ZIP ファイルではありません。エクスポートした ZIP を選んでください。",
@@ -143,7 +143,7 @@ export function readDataArchive(bytes: Uint8Array): DataArchiveResult {
   if (manifest.schedule !== undefined) {
     const schedule = parseSchedule(manifest.schedule);
     if (!schedule.ok) return fail(`スケジュール: ${schedule.error}`);
-    data.schedule = { date: schedule.date, items: schedule.items };
+    data.schedule = scheduleOf(schedule);
   }
   if (manifest.settings !== undefined) {
     const settings = settingsArchiveSchema.safeParse(manifest.settings);
@@ -163,6 +163,11 @@ export function readDataArchive(bytes: Uint8Array): DataArchiveResult {
   }
   if (Object.keys(data).length === 0) return fail("ゲーム・景品・スケジュール・設定のどれも入っていません。");
   return { ok: true, data };
+}
+
+/** 読んだ結果から、スケジュールだけを取り出す（ラウンドの項目の一覧が無い以前のファイルは、無いまま） */
+function scheduleOf({ date, items, roundItems }: ScheduleFile): ScheduleFile {
+  return { date, items, ...(roundItems ? { roundItems } : {}) };
 }
 
 function fail(error: string): DataArchiveResult {

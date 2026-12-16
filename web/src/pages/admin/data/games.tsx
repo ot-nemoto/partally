@@ -6,7 +6,6 @@ import {
   gameFormatLabel,
   PRIZE_IMAGE_MAX_EDGE,
   ROUND_GAMES_MAX,
-  type RoundMode,
   type RoundResponse,
   type RoundsResponse,
 } from "@partally/shared";
@@ -17,6 +16,7 @@ import { processImage } from "../../../photos/process";
 import { FORMAT_ICON } from "../games/formats";
 import { uploadGameImage } from "../prizeImage";
 import { fetchImage, imageFile } from "./files";
+import { fileRounds, type RoundTarget } from "./scheduleRounds";
 
 /**
  * 今のゲームを、画像ごと書き出す形にする。作り直すのに要るものだけを入れ、状態・答え・抽選の順番・
@@ -142,42 +142,20 @@ export async function importGame(item: GameArchiveItem): Promise<string> {
 
 /**
  * 取り込んだゲームのラウンドを作り直す（ファイルのラウンドの並び・中の順のまま、今のラウンドの後ろに足す）。
- * ids は items と同じ順の、作ったゲームの ID
+ * ids は items と同じ順の、作ったゲームの ID。作ったラウンドを返す（スケジュールのラウンドの項目をつなぐのに使う。#418）
  */
-export async function importRounds(items: GameArchiveItem[], ids: string[]): Promise<number> {
-  const rounds = new Map<
-    string,
-    {
-      name: string;
-      position: number;
-      mode?: RoundMode;
-      timeLimitMinutes?: number;
-      games: { index: number; id: string }[];
-    }
-  >();
-  items.forEach((item, i) => {
-    if (!item.round || !ids[i]) return;
-    const key = `${item.round.position}\u0000${item.round.name}`;
-    const round = rounds.get(key) ?? { name: item.round.name, position: item.round.position, games: [] };
-    if (item.round.mode) round.mode = item.round.mode;
-    if (item.round.timeLimitMinutes) round.timeLimitMinutes = item.round.timeLimitMinutes;
-    round.games.push({ index: item.round.index, id: ids[i] });
-    rounds.set(key, round);
-  });
-  const ordered = [...rounds.values()].sort((a, b) => a.position - b.position);
-  for (const r of ordered) {
-    const gameIds = r.games
-      .sort((a, b) => a.index - b.index)
-      .map((g) => g.id)
-      .slice(0, ROUND_GAMES_MAX);
-    await api<RoundResponse>("POST", "/admin/rounds", {
+export async function importRounds(items: GameArchiveItem[], ids: string[]): Promise<RoundTarget[]> {
+  const created: RoundTarget[] = [];
+  for (const r of fileRounds(items)) {
+    const { round } = await api<RoundResponse>("POST", "/admin/rounds", {
       name: r.name,
-      gameIds,
+      gameIds: r.games.slice(0, ROUND_GAMES_MAX).map((i) => ids[i]!),
       ...(r.mode ? { mode: r.mode } : {}),
       ...(r.timeLimitMinutes ? { timeLimitMinutes: r.timeLimitMinutes } : {}),
     });
+    created.push({ name: r.name, position: r.position, roundId: round.roundId });
   }
-  return ordered.length;
+  return created;
 }
 
 /** 取り込むゲームの一覧（形式・名前・中身・画像の数） */
