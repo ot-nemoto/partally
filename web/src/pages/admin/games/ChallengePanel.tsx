@@ -125,6 +125,11 @@ export function ChallengePanel(props: {
                 "まだいません。参加者が「回答者として参加」を押すと、ここに並びます。",
                 "None yet. People who tap “Join as the responder” appear here.",
               )}
+              {inRound &&
+                t(
+                  "誰もいないままでは次へ進めません。「中断」するとラウンドの最初からやり直しになるので、誰かに押してもらってください。",
+                  " You can’t move on without one. Pausing restarts the whole round, so ask someone to tap it.",
+                )}
             </p>
           ) : (
             <ol className="game-challenge-candidates">

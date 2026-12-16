@@ -378,6 +378,19 @@ describe("API", () => {
         expect((await t.repo.getRound(all.roundId))?.timeLimitMinutes).toBeUndefined();
       });
 
+      it("同時の編集で、入れられないラウンドに入っていれば、開始を断る", async () => {
+        const admin = await t.adminClient();
+        const { gameId } = await createChallenge(admin);
+        const { roundId } = (await createRound(admin, [gameId])).body.round;
+        const at = new Date().toISOString();
+        // 確認を通った後の保存が重なった状態
+        await t.repo.updateRound(roundId, { mode: "all" }, at);
+        expect((await rounds(admin, `${roundId}/open`)).status).toBe(409);
+        await t.repo.updateRound(roundId, { mode: "sequential", timeLimitMinutes: 3 }, at);
+        expect((await rounds(admin, `${roundId}/open`)).status).toBe(409);
+        expect((await t.repo.getGame(gameId))?.status).toBe("draft");
+      });
+
       it("判定だけではゲームを終了せず、次へ進んだとき・ラウンドを終了したときに点数が入る。それまで判定を直せ、参加者には見せない", async () => {
         const admin = await t.adminClient();
         const [a, b, c] = [await participant("一郎"), await participant("二郎"), await participant("三郎")];

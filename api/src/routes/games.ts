@@ -1128,6 +1128,11 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
         return sequentialStep(c, round, games, "draft", body.data?.currentGameId);
       }
       if (round.gameIds.length === 0) return fail(c, 409, "invalid_state", "ラウンドにゲームが入っていません");
+      // 代表チャレンジの追加と、出し方・制限時間の変更が同時に保存されると、入れられないラウンドに入っていることがある（#441）
+      if (to === "open") {
+        const problem = await checkRoundChallenge(c, round);
+        if (problem) return problem;
+      }
       // 1 問ずつ出すラウンドは、開始・終了で 1 問ずつ進める。終了の取り消しは、終了した問題だけを戻す
       // （#421 より前の版で制限時間で終わったラウンドには、出していない問題が下書きのまま残っている）
       if (round.mode === "sequential" && to !== "draft") return sequentialStep(c, round, games, to);
