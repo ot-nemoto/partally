@@ -15,7 +15,7 @@ import {
 } from "./helpers";
 
 /**
- * ゲームの共通の流れ・ラウンド・管理画面の操作（#269）と、形式別（数値予想・投票・合言葉・抽選・ドボン・多数決・画像付きのクイズ・画像の貼り付け・結果入力の人選び。#270・#330・#332・#352）、作りかけのゲーム（#334）。
+ * ゲームの共通の流れ・ラウンド・管理画面の操作（#269）と、形式別（数値予想・投票・合言葉・抽選・ドボン・多数決・代表チャレンジ・画像付きのクイズ・画像の貼り付け・結果入力の人選び。#270・#330・#332・#352・#427）、作りかけのゲーム（#334）。
  * docs/e2e-tests.md の 3 章「ゲーム共通・形式別・ラウンド」と 4 章。
  * 準備のデータは API で作り、確かめたい流れだけを画面から操作する
  */
@@ -1644,6 +1644,128 @@ test.describe("形式別", () => {
     await expect(answers.locator(".quiz-result", { hasText: "犬派" })).toContainText(a.user.name.normalize("NFKC"));
     await expect(answers.locator(".quiz-result", { hasText: "猫派" })).toContainText("少数派・5 点・1 人");
     await expect(answers.locator(".quiz-result", { hasText: "鳥派" })).toContainText("少数派・5 点・1 人");
+  });
+
+  test("P1 代表チャレンジ：押すとすぐ参加でき、承認するまで問題は見えない。幹事が「正解」「不正解」で判定すると、回答者か観客に点数が入る（#427）", async ({
+    browser,
+  }) => {
+    const a = await participant(browser, admin, unique("代表 一郎"));
+    const b = await participant(browser, admin, unique("代表 二郎"));
+    const c = await participant(browser, admin, unique("代表 三郎"));
+    const d = await participant(browser, admin, unique("代表 四郎"));
+    const nameA = a.user.name.normalize("NFKC");
+    const nameB = b.user.name.normalize("NFKC");
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/games");
+    const name = unique("代表チャレンジ").normalize("NFKC");
+    const question = "この曲のタイトルは？";
+
+    // 管理画面で形式を選んで作る（選択肢は無く、回答者と観客の点数を決める）
+    await adm.getByRole("button", { name: "ゲームを作る" }).click();
+    const form = adm.locator("dialog.game-dialog[open]");
+    await form.locator("label.game-format-panel", { hasText: "代表チャレンジ" }).click();
+    await expect(form.locator(".game-form-slot")).toHaveCount(0);
+    await form.getByLabel("名前", { exact: true }).fill(name);
+    await form.getByLabel(/^問題文/).fill(question);
+    await form.getByLabel(/^正解のとき、回答者/).fill("10");
+    await form.getByLabel(/^不正解のとき、観客/).fill("3");
+    await form.getByRole("button", { name: "保存" }).click();
+    await expect(form).toHaveCount(0);
+    const card = gameCard(adm, name);
+    await expect(card).toContainText("正解なら回答者に 10 点・不正解なら観客の全員に 3 点");
+
+    // プレビューで、参加の前と回答者が決まった後を確かめられる
+    await card.getByRole("button", { name: "プレビュー" }).click();
+    const preview = adm.locator("dialog[open]");
+    await expect(preview.getByRole("button", { name: "回答者として参加" })).toBeVisible();
+    await expect(preview).not.toContainText(question);
+    await preview.getByRole("button", { name: "回答者が決まった後を見る" }).click();
+    await expect(preview).toContainText(question);
+    await preview.getByRole("button", { name: "閉じる" }).click();
+
+    await card.getByRole("button", { name: "開始" }).click();
+    await expect(card.locator(".status")).toHaveText("開催中");
+    // 終了は、カードの「正解」「不正解」で行う
+    await expect(card.getByRole("button", { name: "終了", exact: true })).toHaveCount(0);
+
+    // 押すとすぐ参加になる（「決定」は無い）。問題はまだ見えない
+    const join = (page: Page, label: string) => page.getByRole("button", { name: label });
+    for (const p of [a, b, c, d]) await p.page.goto("/game");
+    await join(a.page, "回答者として参加").click();
+    await expect(a.page.getByRole("status")).toContainText("承認を待っています");
+    await expect(a.page.getByRole("button", { name: "決定" })).toHaveCount(0);
+    await expect(a.page.locator("main")).not.toContainText(question);
+    // 取り消しと切り替えができ、押し直した人は後ろに並ぶ
+    await a.page.getByRole("button", { name: "参加を取り消す" }).click();
+    await expect(join(a.page, "回答者として参加")).toHaveAttribute("aria-pressed", "false");
+    await join(b.page, "回答者として参加").click();
+    await expect(join(b.page, "回答者として参加")).toHaveAttribute("aria-pressed", "true");
+    await join(a.page, "観客として参加").click();
+    await expect(join(a.page, "観客として参加")).toHaveAttribute("aria-pressed", "true");
+    await join(a.page, "回答者として参加").click();
+    await expect(join(a.page, "回答者として参加")).toHaveAttribute("aria-pressed", "true");
+    await join(c.page, "観客として参加").click();
+    await expect(join(c.page, "観客として参加")).toHaveAttribute("aria-pressed", "true");
+
+    // 幹事の画面には、読み直さなくても希望者が押した順に並ぶ
+    const candidates = card.locator(".game-challenge-candidates li");
+    await expect(candidates).toHaveCount(2, { timeout: 15_000 });
+    await expect(candidates.nth(0)).toContainText(nameB);
+    await expect(candidates.nth(1)).toContainText(nameA);
+    await expect(card).toContainText("観客 1 人");
+
+    // 一郎を承認すると、全員に回答者の名前と問題が出る
+    await candidates.nth(1).getByRole("button", { name: "承認" }).click();
+    await expect(card).toContainText("観客 2 人");
+    for (const [p, text] of [
+      [a, "声に出して答えてください"],
+      [b, "あなたは観客です"],
+      [c, "あなたは観客です"],
+      [d, "参加は締め切られました"],
+    ] as const) {
+      await expect(p.page.locator("main")).toContainText(text, { timeout: 15_000 });
+      await expect(p.page.locator("main")).toContainText(question);
+      await expect(join(p.page, "観客として参加")).toHaveCount(0);
+    }
+    await expect(c.page.locator(".game-challenge-responder")).toContainText(nameA);
+
+    // 承認を取り消すと募集に戻り、問題も見えなくなる
+    await card.getByRole("button", { name: "承認を取り消す" }).click();
+    await expect(candidates).toHaveCount(2);
+    await expect(join(b.page, "回答者として参加")).toBeVisible({ timeout: 15_000 });
+    await expect(b.page.locator("main")).not.toContainText(question);
+    await candidates.nth(1).getByRole("button", { name: "承認" }).click();
+
+    // 不正解と判定すると終了し、観客（選ばれなかった二郎と三郎）だけに入る
+    await card.getByRole("button", { name: "不正解", exact: true }).click();
+    await expect(adm.locator("dialog[open]")).toContainText("観客の 2 人に 3 点ずつ入ります");
+    await acceptConfirm(adm);
+    await expect(card.locator(".status")).toHaveText("終了");
+    for (const p of [a, b, c, d]) await p.page.goto("/");
+    for (const p of [b, c]) {
+      await expect(awardOf(p.page, name)).toContainText("観客（回答者が不正解）");
+      await expect(awardOf(p.page, name)).toContainText("+3");
+    }
+    for (const p of [a, d]) await expect(awardOf(p.page, name)).toHaveCount(0);
+
+    // 終了した後に正解へ変えると、回答者だけに入り直す
+    await card.getByRole("button", { name: "正解に変える" }).click();
+    await acceptConfirm(adm);
+    await expect(card.locator(".game-challenge-verdict strong")).toHaveText("正解");
+    for (const p of [a, b]) await p.page.reload();
+    await expect(awardOf(a.page, name)).toContainText("回答者（正解）");
+    await expect(awardOf(a.page, name)).toContainText("+10");
+    await expect(b.page.locator("main")).toContainText(nameB);
+    await expect(awardOf(b.page, name)).toHaveCount(0);
+
+    // ラウンドに入れる候補には出ない
+    const other = await createQuiz("ラウンドに入れられるクイズ");
+    const draft = await admin.post("/admin/games", { format: "challenge", name: unique("下書きの代表チャレンジ") });
+    await adm.goto("/admin/games/rounds");
+    await adm.getByRole("button", { name: "ラウンドを作る" }).click();
+    const round = adm.locator("dialog[open]");
+    await expect(round).toContainText(other.name);
+    await expect(round).not.toContainText(draft.game.name);
   });
 
   test("P2 画像付きのクイズ（問題と選択肢）では、選択肢が画像付きの大きいボタン（2 列）になる", async ({ browser }) => {
