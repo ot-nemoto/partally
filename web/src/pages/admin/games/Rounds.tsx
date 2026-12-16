@@ -21,6 +21,9 @@ import { tr, useLang, useT } from "../../../i18n";
 import { FORMAT_ICON } from "./formats";
 import { RoundChallenge, RoundControls, roundView, useRoundActions } from "./roundActions";
 
+/** 制限時間の「秒」の欄に入れられる数。90 と入れたら 1 分 30 秒とみなす（範囲は分と合わせて確かめる。#448） */
+const LIMIT_SECONDS_INPUT_MAX = 999;
+
 /** ラウンドの出し方の選択肢 */
 const ROUND_MODE_OPTIONS: { value: RoundMode; label: [string, string]; description: [string, string] }[] = [
   {
@@ -348,7 +351,7 @@ function RoundDialog(props: {
           <NumberField
             label={t("（秒）", "(seconds)")}
             value={limitSeconds}
-            max={59}
+            max={LIMIT_SECONDS_INPUT_MAX}
             onChange={setLimitSeconds}
             optional
           />
