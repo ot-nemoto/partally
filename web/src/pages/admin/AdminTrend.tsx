@@ -97,8 +97,8 @@ export function AdminTrend() {
           </div>
           <p className="muted">
             {t(
-              `色を付けて出せるのは ${MAX_LINES} 人までです（ほかの人は灰色の線）。行にカーソルを合わせると、その人の線を強調します。最新にするには上の「更新」を押してください。`,
-              `Up to ${people(MAX_LINES)} can be shown in color (others are gray). Hover a row to highlight that person’s line. Press “Refresh” at the top to update.`,
+              `色を付けて出せるのは ${MAX_LINES} 人までです（ほかの人は灰色の線）。行にカーソルを合わせると、その人の線を強調します。最新にするには、画面を読み込み直してください。`,
+              `Up to ${people(MAX_LINES)} can be shown in color (others are gray). Hover a row to highlight that person’s line. Reload the page to update.`,
             )}
           </p>
           <div className="table-wrap">

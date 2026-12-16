@@ -18,7 +18,6 @@ import { NumberField } from "../../components/NumberField";
 import { PageTitle } from "../../components/PageTitle";
 import { PrizeImage } from "../../components/PrizeChips";
 import { useFreshList } from "../../hooks/useFreshList";
-import { useOnReload } from "../../hooks/useReload";
 import { tr, useLang, useT } from "../../i18n";
 import { type ImageDraft, ImageField } from "./ImageField";
 import { ImageUploads, uploadPrizeImage } from "./prizeImage";
@@ -50,7 +49,6 @@ export function AdminPrizes() {
   useEffect(() => {
     void load();
   }, [load]);
-  useOnReload(load);
 
   async function remove(prize: AdminPrizeDto) {
     if (!(await confirmDialog(tr(`「${prize.name}」を削除します。よろしいですか？`, `Delete “${prize.name}”?`))))

@@ -6,7 +6,6 @@ import { Modal } from "../../components/Modal";
 import { PageTitle } from "../../components/PageTitle";
 import { StatusFilter, useShownStatuses } from "../../components/StatusFilter";
 import { SwitchField } from "../../components/SwitchField";
-import { useOnReload } from "../../hooks/useReload";
 import { useT } from "../../i18n";
 
 const PIN_LABEL: Record<PinStatus, [ja: string, en: string]> = {
@@ -60,7 +59,6 @@ export function AdminUsers() {
   }, []);
 
   useEffect(load, [load]);
-  useOnReload(load);
 
   function replace(user: UserDto) {
     setUsers((prev) => prev?.map((u) => (u.userId === user.userId ? user : u)));

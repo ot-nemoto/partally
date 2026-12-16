@@ -6,7 +6,6 @@ import { confirmDialog } from "../../components/ConfirmDialog";
 import { Lightbox } from "../../components/Lightbox";
 import { PageTitle } from "../../components/PageTitle";
 import { formatDateTime } from "../../format";
-import { useOnReload } from "../../hooks/useReload";
 import { useT } from "../../i18n";
 
 const TABS: { status: PhotoStatus; label: [ja: string, en: string] }[] = [
@@ -27,7 +26,7 @@ export function AdminPhotos() {
   const [acting, setActing] = useState<ReadonlySet<string>>(new Set());
   const actingRef = useRef(new Set<string>());
 
-  // タブの切り替えや「更新」で読み込みが重なったとき、後から返ってきた古い応答（別のタブの一覧）で上書きしない
+  // タブの切り替えで読み込みが重なったとき、後から返ってきた古い応答（別のタブの一覧）で上書きしない
   const latestRequest = useRef(0);
   const load = useCallback(async () => {
     const request = ++latestRequest.current;
@@ -46,7 +45,6 @@ export function AdminPhotos() {
     setPhotos(undefined);
     void load();
   }, [load]);
-  useOnReload(load);
 
   useEffect(() => {
     api<SettingsResponse>("GET", "/admin/settings")

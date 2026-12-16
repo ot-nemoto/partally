@@ -25,7 +25,6 @@ import { StatusFilter, useShownStatuses } from "../../components/StatusFilter";
 import { SwitchField } from "../../components/SwitchField";
 import { formatRecentTime } from "../../format";
 import { useFreshList } from "../../hooks/useFreshList";
-import { useOnReload } from "../../hooks/useReload";
 import { people, pts, tr, useLang, useT } from "../../i18n";
 import { ChallengePanel } from "./games/ChallengePanel";
 import { FORMAT_ICON } from "./games/formats";
@@ -48,7 +47,7 @@ const STATUSES: GameStatus[] = ["open", "draft", "confirmed"];
 const FRESH_MS = 10_000;
 const roundIdOf = (r: RoundDto) => r.roundId;
 
-/** 「更新」で、もう一度取り直すまでの間 */
+/** 画面を開いた後、もう一度取り直すまでの間 */
 const RELOAD_AGAIN_MS = 2_000;
 
 /** ゲームの表示で、ラウンドに入っているゲームも出すか（このブラウザに覚える） */
@@ -136,20 +135,13 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
     }
   }, [mergeRounds]);
 
+  // 回答数は答えの一覧から数えるが、一覧は少し遅れて反映される。開いたときに読んだうえで、
+  // 少し後にもう一度取り直す（答えた直後に画面を読み込み直しても、数が増えるように）
   useEffect(() => {
     void load();
+    const timer = setTimeout(() => void load(), RELOAD_AGAIN_MS);
+    return () => clearTimeout(timer);
   }, [load]);
-  // 回答数は答えの一覧から数えるが、一覧は少し遅れて反映される。「更新」では、すぐ取り直したうえで、
-  // 少し後にもう一度取り直す（答えた直後に押しても、数が増えるように）
-  const reloadTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(reloadTimer.current), []);
-  useOnReload(
-    useCallback(() => {
-      void load();
-      clearTimeout(reloadTimer.current);
-      reloadTimer.current = setTimeout(() => void load(), RELOAD_AGAIN_MS);
-    }, [load]),
-  );
 
   const byId = useMemo(() => new Map(members.map((m) => [m.user.userId, m.user])), [members]);
 

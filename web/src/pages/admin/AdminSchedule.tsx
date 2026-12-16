@@ -34,7 +34,6 @@ import { useTimeUpRetry } from "../../components/RoundTimer";
 import { SCHEDULE_COLOR_LABELS, ScheduleBlockDetail, scheduleColorClass } from "../../components/ScheduleTimeline";
 import { SwitchField } from "../../components/SwitchField";
 import { useFreshList } from "../../hooks/useFreshList";
-import { useOnReload } from "../../hooks/useReload";
 import { MIN_PX_PER_MINUTE, useScheduleScale } from "../../hooks/useScheduleScale";
 import { tr, useT } from "../../i18n";
 import { ROUND_STATUS_LABEL } from "./games/roundActions";
@@ -185,7 +184,6 @@ export function AdminSchedule() {
   useEffect(() => {
     void load();
   }, [load]);
-  useOnReload(load);
   // 紐づけたラウンドが開催中で制限時間があれば、時間になったら読み直す（一覧を読むとサーバが終了する・次の問題に切り替える。#381）。
   // 開催中にできるのは 1 つだけなので、同じラウンドを複数の項目に紐づけても、読み直しは 1 つにまとめる
   const linkedEndsAt = rounds.find((r) => r.status === "open" && items?.some((i) => i.roundId === r.roundId))?.endsAt;

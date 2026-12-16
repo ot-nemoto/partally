@@ -9,7 +9,6 @@ import type { DataArchive } from "@partally/shared/data-archive";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api, errorMessage } from "../../api";
 import { PageTitle } from "../../components/PageTitle";
-import { useOnReload } from "../../hooks/useReload";
 import { tr, useT } from "../../i18n";
 import { type CurrentData, DataImportDialog } from "./data/DataImportDialog";
 import { dateStamp, download } from "./data/files";
@@ -77,7 +76,6 @@ export function AdminData() {
   useEffect(() => {
     void load();
   }, [load]);
-  useOnReload(load);
 
   const counts: Record<Kind, number | undefined> = {
     prizes: current?.prizes.length,
