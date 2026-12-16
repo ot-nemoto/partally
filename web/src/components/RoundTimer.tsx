@@ -11,6 +11,36 @@ const TICK_MS = 1_000;
  */
 const RETRY_FIRST_MS = 1_000;
 const RETRY_MAX_MS = 60_000;
+/** 読み直しの応答が返らないとき、待つのをやめるまでの時間 */
+const CALL_WAIT_MAX_MS = 10_000;
+
+/**
+ * 呼び出しを、間を空けながら繰り返す。間は、前の呼び出しが終わってから数える。参加者の画面は、新しい読み直しを始めると
+ * 前の応答を捨てるので、応答を待たずに呼び直すと、応答が遅いときほど次の問題が出るのが遅れる（#448）。戻り値で止める
+ */
+export function repeatWithBackoff(call: () => unknown): () => void {
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const run = async (delay: number) => {
+    let giveUp: ReturnType<typeof setTimeout> | undefined;
+    const waited = new Promise<void>((resolve) => {
+      giveUp = setTimeout(resolve, CALL_WAIT_MAX_MS);
+    });
+    try {
+      await Promise.race([call(), waited]);
+    } catch {
+      // 失敗しても、次の呼び出しに任せる
+    } finally {
+      clearTimeout(giveUp);
+    }
+    if (!stopped) timer = setTimeout(() => void run(Math.min(delay * 2, RETRY_MAX_MS)), delay);
+  };
+  void run(RETRY_FIRST_MS);
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
+}
 
 /** 終了の時刻までの残り（ミリ秒。過ぎていれば 0）。1 秒ごとに数え直す */
 export function useRemainingMs(endsAt: string | undefined): number | undefined {
@@ -44,18 +74,7 @@ export function useTimeUpRetry(endsAt: string | undefined, onTimeUp: () => unkno
   callback.current = onTimeUp;
   useEffect(() => {
     if (!timeUp) return;
-    callback.current();
-    let delay = RETRY_FIRST_MS;
-    let timer: ReturnType<typeof setTimeout>;
-    const retry = () => {
-      timer = setTimeout(() => {
-        callback.current();
-        delay = Math.min(delay * 2, RETRY_MAX_MS);
-        retry();
-      }, delay);
-    };
-    retry();
-    return () => clearTimeout(timer);
+    return repeatWithBackoff(() => callback.current());
   }, [timeUp]);
   return remaining;
 }
@@ -66,7 +85,8 @@ export function useTimeUpRetry(endsAt: string | undefined, onTimeUp: () => unkno
  */
 export function RoundTimer(props: {
   endsAt: string;
-  onTimeUp: () => void;
+  /** 読み直しが終わるまでを Promise で返す（終わってから次の間を数える） */
+  onTimeUp: () => Promise<void>;
   className?: string;
   /** 時間になると、終了ではなく次の問題に切り替わる（幹事の画面で出す。#421） */
   toNext?: boolean;

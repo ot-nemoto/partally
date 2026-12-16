@@ -815,6 +815,9 @@ test.describe("ラウンド", () => {
     await dialog.getByLabel("（秒）").fill("29");
     await expect(dialog.locator(".error")).toContainText("30 秒〜180 分にしてください");
     await expect(dialog.getByRole("button", { name: "保存" })).toBeDisabled();
+    // 大きすぎる秒は、黙って小さくせずに理由を出す（#448）
+    await dialog.getByLabel("（秒）").fill("10801");
+    await expect(dialog.locator(".error")).toContainText("30 秒〜180 分にしてください");
     // 60 以上の秒は、分に直して保存する（#448）
     await dialog.getByLabel("（秒）").fill("90");
     await expect(dialog.locator(".error")).toHaveCount(0);
