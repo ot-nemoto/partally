@@ -316,10 +316,21 @@ export function gameConfirmProblem(
   }
   if (game.format === "challenge" && (game.responderId === undefined || game.verdict === undefined)) {
     return en
-      ? "Approve a responder, then press “Correct” or “Wrong” to end"
-      : "回答者を承認してから、「正解」か「不正解」を押して終了してください";
+      ? "Approve a responder, then press “Correct” or “Wrong”"
+      : "回答者を承認してから、「正解」か「不正解」を押してください";
   }
   return undefined;
+}
+
+/**
+ * 代表チャレンジを入れられるラウンドか（#441）。承認と判定を待つので、全問をまとめて終了する「まとめて出す」と、
+ * 時間になると自動で次へ進む制限時間のあるラウンドには入れられない
+ */
+export function allowsChallengeInRound(round: {
+  mode?: "all" | "sequential";
+  timeLimitMinutes?: number | null;
+}): boolean {
+  return round.mode === "sequential" && !round.timeLimitMinutes;
 }
 
 /**

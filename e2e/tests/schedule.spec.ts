@@ -573,6 +573,71 @@ test.describe("管理画面のタイムライン", () => {
     await expect(a.page.locator(".schedule-block-round, .schedule-round-lane")).toHaveCount(0);
   });
 
+  test("P1 代表チャレンジを 2 つとクイズを入れたラウンドを、スケジュールの画面の操作だけで、承認・判定して最後まで終えられる（#441）", async ({
+    browser,
+  }) => {
+    const a = await participant(browser, admin, "予定の代表 一郎");
+    const challenge = async (name: string) =>
+      (await admin.post("/admin/games", { format: "challenge", name: unique(name), responderPoints: 10 })).game;
+    const c1 = await challenge("予定の代表 1");
+    const { game: quiz } = await admin.post("/admin/games", {
+      format: "quiz",
+      name: unique("予定のクイズ"),
+      choices: [
+        { text: "北海道", points: 10 },
+        { text: "沖縄", points: 0 },
+      ],
+    });
+    const c2 = await challenge("予定の代表 2");
+    const roundName = title("代表の入ったラウンド");
+    const { round } = await admin.post("/admin/rounds", {
+      name: roundName,
+      mode: "sequential",
+      gameIds: [c1.gameId, quiz.gameId, c2.gameId],
+    });
+    await createItem({ title: roundName, startMinute: await freeRoundStart(9 * 60, 30), roundId: round.roundId });
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/schedule");
+    await adm.locator(".schedule-round-lane .schedule-block", { hasText: roundName }).click();
+    const ops = adm.locator("dialog.schedule-round-dialog[open]");
+    const next = ops.getByRole("button", { name: "次の問題へ" });
+
+    /** 一郎が回答者を希望し、ダイアログの中で承認して「正解」と判定する */
+    const judge = async (gameId: string) => {
+      const res = await a.page.request.put(`/api/game/${gameId}/answer`, { data: { role: "responder" } });
+      expect(res.ok()).toBe(true);
+      const candidates = ops.locator(".game-challenge-candidates li");
+      await expect(candidates).toContainText(a.user.name, { timeout: 15_000 });
+      await candidates.getByRole("button", { name: "承認" }).click();
+      await acceptConfirm(adm);
+      await ops.getByRole("button", { name: "正解", exact: true }).click();
+      await acceptConfirm(adm);
+      await expect(ops.locator(".game-challenge-verdict strong")).toHaveText("正解");
+    };
+
+    await ops.getByRole("button", { name: "開始" }).click();
+    await acceptConfirm(adm);
+    await expect(ops.locator("header")).toContainText("3 問中 1 問目を出しています");
+    await expect(next).toBeDisabled();
+    await judge(c1.gameId);
+    await next.click();
+    await acceptConfirm(adm);
+    // クイズの間は、承認・判定の欄が出ない
+    await expect(ops.locator("header")).toContainText("3 問中 2 問目を出しています");
+    await expect(ops.locator(".game-challenge")).toHaveCount(0);
+    await next.click();
+    await acceptConfirm(adm);
+    await expect(ops.locator("header")).toContainText("3 問中 3 問目を出しています");
+    const end = ops.getByRole("button", { name: "終了", exact: true });
+    await expect(end).toBeDisabled();
+    await judge(c2.gameId);
+    await end.click();
+    await acceptConfirm(adm);
+    await expect(ops.locator("header .status")).toHaveText("終了");
+    const me = await (await a.page.request.get("/api/me")).json();
+    expect(me.user.gamePoints).toBe(20);
+  });
+
   test("P2 紐づけたラウンドを消すと、ブロックに「ラウンドが見つかりません」と出て、操作はできないが、上下にドラッグで動かせ、編集で別のラウンドを選び直せる（#381・#388）", async ({
     browser,
   }) => {

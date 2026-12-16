@@ -425,18 +425,24 @@ export class MemoryRepository implements Repository {
   async setResponder(gameId: string, from: string | undefined, to: string | undefined, at: string) {
     const game = this.games.get(gameId);
     if (!game) throw new NotFoundError();
-    if (game.status !== "open" || game.responderId !== from) throw new InvalidStateError();
+    if (game.status !== "open" || game.responderId !== from || game.verdict !== undefined)
+      throw new InvalidStateError();
     if (to === undefined) delete game.responderId;
     else game.responderId = to;
     game.updatedAt = at;
     return clone(game);
   }
 
-  async setVerdict(gameId: string, from: ChallengeJudgement, verdict: ChallengeVerdict, at: string) {
+  async setVerdict(
+    gameId: string,
+    from: Pick<ChallengeJudgement, "responderId"> & { verdict: ChallengeVerdict | undefined },
+    verdict: ChallengeVerdict,
+    at: string,
+  ) {
     const game = this.games.get(gameId);
     if (!game) throw new NotFoundError();
     const same = game.responderId === from.responderId && game.verdict === from.verdict;
-    if (game.status !== "confirmed" || !same) throw new InvalidStateError();
+    if (game.status === "draft" || !same) throw new InvalidStateError();
     Object.assign(game, { verdict, updatedAt: at });
     return clone(game);
   }
@@ -653,10 +659,12 @@ function applyStatus(
   if (from === "confirmed") {
     delete target.confirmedAt;
     delete target.drawOrder;
+  }
+  // 下書きに戻したら、代表チャレンジの回答者は選び直す（判定も消す。参加は残る）
+  if (to === "draft") {
+    delete target.responderId;
     delete target.verdict;
   }
-  // 下書きに戻したら、代表チャレンジの回答者は選び直す（参加は残る）
-  if (to === "draft") delete target.responderId;
   target.status = to;
   target.updatedAt = at;
 }

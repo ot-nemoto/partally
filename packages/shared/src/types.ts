@@ -665,9 +665,13 @@ export interface GameResultDto {
   myAnswer?: string;
   /** クイズで、自分の答えが正解だったか */
   myCorrect?: boolean;
+  /** 代表チャレンジの回答者と、正解したか */
+  responder?: { displayName: string; correct: boolean };
+  /** 代表チャレンジで、自分が回答者だったか観客だったか（参加していなければ無い） */
+  myRole?: Exclude<ChallengeRole, "none">;
   /** 自分の結果（例: 3 位（予想 42）、2 番目に正解、1 等に当選、優勝、当たり 3 個、ドボン）。入らなかったときは無い */
   myResult?: string;
-  /** 結果（入った人。結果入力は枠ごと、数値予想・投票・合言葉・抽選は点数が入った順位ごと。クイズは無い） */
+  /** 結果（入った人。結果入力は枠ごと、数値予想・投票・合言葉・抽選は点数が入った順位ごと。クイズ・代表チャレンジは無い） */
   winners: { label: string; names: string[] }[];
 }
 

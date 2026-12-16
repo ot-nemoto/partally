@@ -1051,10 +1051,10 @@ export class DynamoRepository implements Repository {
     judgement?: ChallengeJudgement,
   ) {
     const set = ["#status = :to", "updatedAt = :at"];
-    // 確定から戻すときは、確定した時刻・抽選の順番・代表チャレンジの判定を消す。下書きに戻したら、回答者は選び直す
+    // 確定から戻すときは、確定した時刻・抽選の順番を消す。下書きに戻したら、代表チャレンジの回答者は選び直す（判定も消す）
     const remove = [
-      ...(from === "confirmed" ? ["confirmedAt", "drawOrder", "verdict"] : []),
-      ...(to === "draft" ? ["responderId"] : []),
+      ...(from === "confirmed" ? ["confirmedAt", "drawOrder"] : []),
+      ...(to === "draft" ? ["responderId", "verdict"] : []),
     ];
     if (to === "open") set.push("openedAt = :at");
     const ownTime = to === "confirmed" && confirmedAt !== at;
@@ -1082,7 +1082,7 @@ export class DynamoRepository implements Repository {
   async setResponder(gameId: string, from: string | undefined, to: string | undefined, at: string) {
     return this.updateChallenge(gameId, {
       UpdateExpression: `SET updatedAt = :at${to === undefined ? " REMOVE responderId" : ", responderId = :responder"}`,
-      ConditionExpression: `#status = :open AND ${from === undefined ? "attribute_not_exists(responderId)" : "responderId = :from"}`,
+      ConditionExpression: `#status = :open AND attribute_not_exists(verdict) AND ${from === undefined ? "attribute_not_exists(responderId)" : "responderId = :from"}`,
       ExpressionAttributeValues: {
         ":at": at,
         ":open": "open",
@@ -1092,16 +1092,21 @@ export class DynamoRepository implements Repository {
     });
   }
 
-  async setVerdict(gameId: string, from: ChallengeJudgement, verdict: ChallengeVerdict, at: string) {
+  async setVerdict(
+    gameId: string,
+    from: Pick<ChallengeJudgement, "responderId"> & { verdict: ChallengeVerdict | undefined },
+    verdict: ChallengeVerdict,
+    at: string,
+  ) {
     return this.updateChallenge(gameId, {
       UpdateExpression: "SET updatedAt = :at, verdict = :verdict",
-      ConditionExpression: "#status = :confirmed AND responderId = :responderId AND verdict = :from",
+      ConditionExpression: `#status <> :draft AND responderId = :responderId AND ${from.verdict === undefined ? "attribute_not_exists(verdict)" : "verdict = :from"}`,
       ExpressionAttributeValues: {
         ":at": at,
         ":verdict": verdict,
-        ":confirmed": "confirmed",
+        ":draft": "draft",
         ":responderId": from.responderId,
-        ":from": from.verdict,
+        ...(from.verdict === undefined ? {} : { ":from": from.verdict }),
       },
     });
   }
