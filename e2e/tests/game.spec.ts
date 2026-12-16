@@ -1646,7 +1646,7 @@ test.describe("形式別", () => {
     await expect(answers.locator(".quiz-result", { hasText: "鳥派" })).toContainText("少数派・5 点・1 人");
   });
 
-  test("P1 代表チャレンジ：押すとすぐ参加でき、承認するまで問題は見えない。幹事が「正解」「不正解」で判定すると、回答者か観客に点数が入る（#427）", async ({
+  test("P1 代表チャレンジ：押すとすぐ参加でき、承認するまで問題は見えない。幹事が「正解」「不正解」で判定すると、回答者か観客に点数が入る（#427・#429）", async ({
     browser,
   }) => {
     const a = await participant(browser, admin, unique("代表 一郎"));
@@ -1714,8 +1714,17 @@ test.describe("形式別", () => {
     await expect(candidates.nth(1)).toContainText(nameA);
     await expect(card).toContainText("観客 1 人");
 
+    // 承認の前に、押した人の名前を確かめる。キャンセルすると募集のまま（#429）
+    const confirm = adm.locator("dialog.confirm-dialog[open]");
+    await candidates.nth(1).getByRole("button", { name: "承認" }).click();
+    await expect(confirm).toContainText(`${nameA} さんを回答者に承認します`);
+    await confirm.getByRole("button", { name: "キャンセル" }).click();
+    await expect(confirm).toHaveCount(0);
+    await expect(candidates).toHaveCount(2);
+
     // 一郎を承認すると、全員に回答者の名前と問題が出る
     await candidates.nth(1).getByRole("button", { name: "承認" }).click();
+    await acceptConfirm(adm);
     await expect(card).toContainText("観客 2 人");
     for (const [p, text] of [
       [a, "声に出して答えてください"],
@@ -1729,12 +1738,40 @@ test.describe("形式別", () => {
     }
     await expect(c.page.locator(".game-challenge-responder")).toContainText(nameA);
 
+    // 判定の確認を出している間に、ほかの幹事が回答者を替えると、判定は断られて今の回答者が出る（#429）
+    const { games } = await admin.get("/admin/games");
+    const { gameId } = games.find((g: { name: string }) => g.name === name);
+    await card.getByRole("button", { name: "正解", exact: true }).click();
+    await expect(confirm).toContainText(`${nameA} さんに 10 点が入ります`);
+    await admin.del(`/admin/games/${gameId}/responder`);
+    await admin.post(`/admin/games/${gameId}/responder`, { userId: b.user.userId });
+    const alerted = adm.waitForEvent("dialog").then(async (dialog) => {
+      const message = dialog.message();
+      await dialog.accept();
+      return message;
+    });
+    await acceptConfirm(adm);
+    expect(await alerted).toContain("ゲームの状態が変わりました");
+    await expect(card).toContainText(new RegExp(`回答者: .*${nameB}・観客`));
+    await expect(card.locator(".status")).toHaveText("開催中");
+
     // 承認を取り消すと募集に戻り、問題も見えなくなる
     await card.getByRole("button", { name: "承認を取り消す" }).click();
     await expect(candidates).toHaveCount(2);
     await expect(join(b.page, "回答者として参加")).toBeVisible({ timeout: 15_000 });
     await expect(b.page.locator("main")).not.toContainText(question);
     await candidates.nth(1).getByRole("button", { name: "承認" }).click();
+    await acceptConfirm(adm);
+    await expect(card).toContainText(new RegExp(`回答者: .*${nameA}・観客`));
+
+    // 承認した後に開き直して、参加した人を読めなくても、読めるようになれば自動で読み直して判定できる（#429）
+    await adm.route("**/api/admin/games/*/answers", (route) => route.abort());
+    await adm.reload();
+    await expect(card.locator(".game-challenge .error")).toBeVisible();
+    await expect(card.getByRole("button", { name: "正解", exact: true })).toBeDisabled();
+    await adm.unrouteAll({ behavior: "wait" });
+    await expect(card.getByRole("button", { name: "正解", exact: true })).toBeEnabled({ timeout: 15_000 });
+    await expect(card.locator(".game-challenge .error")).toHaveCount(0);
 
     // 不正解と判定すると終了し、観客（選ばれなかった二郎と三郎）だけに入る
     await card.getByRole("button", { name: "不正解", exact: true }).click();
