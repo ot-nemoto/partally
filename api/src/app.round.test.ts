@@ -677,7 +677,7 @@ describe("API", () => {
           });
         });
 
-        it("誰も画面を開いていない間に何問分の時間が過ぎても、進むのは 1 問だけ（見ていない問題を飛ばさない）", async () => {
+        it("何問分の時間が過ぎた後に確かめても、1 回で進むのは 1 問だけ（次の問題の時間は、そこから数える）", async () => {
           await withClock(async (advance) => {
             const admin = await t.adminClient();
             const games = [await quiz(admin, "V1"), await quiz(admin, "V2"), await quiz(admin, "V3")];

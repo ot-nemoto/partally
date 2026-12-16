@@ -277,6 +277,41 @@ describe("PartallyStack", () => {
     expect(read("../github-oidc.yaml")).toContain(`:function:${RESET_FUNCTION_NAME}`);
   });
 
+  it("ラウンドの見張りは、確認と待ちを繰り返し、Lambda が使えるのは表だけ、API は見張りを始めることだけができる（#443）", () => {
+    const machines = Object.entries(template.findResources("AWS::StepFunctions::StateMachine"));
+    expect(machines).toHaveLength(1);
+    const [machineId, machine] = machines[0]!;
+    const definition = JSON.parse(
+      (machine.Properties.DefinitionString["Fn::Join"][1] as unknown[])
+        .map((part) => (typeof part === "string" ? part : "arn"))
+        .join(""),
+    );
+    expect(definition.StartAt).toBe("CheckRound");
+    expect(definition.States.CheckRound.Next).toBe("RoundDone");
+    expect(definition.States.RoundDone).toMatchObject({
+      Choices: [{ Variable: "$.done", BooleanEquals: true, Next: "RoundTimerEnd" }],
+      Default: "WaitForRound",
+    });
+    expect(definition.States.WaitForRound).toMatchObject({ TimestampPath: "$.waitUntil", Next: "CheckRound" });
+
+    const actionsOf = (prefix: string) =>
+      Object.entries(template.findResources("AWS::IAM::Policy"))
+        .filter(([id]) => id.startsWith(prefix))
+        .flatMap(
+          ([, policy]) => policy.Properties.PolicyDocument.Statement as { Action: unknown; Resource: unknown }[],
+        );
+    const timer = actionsOf("RoundTimerFunctionServiceRole").flatMap((x) => x.Action as string[]);
+    expect(timer.length).toBeGreaterThan(0);
+    expect(timer.filter((action) => !action.startsWith("dynamodb:"))).toEqual([]);
+    const states = actionsOf("ApiFunctionServiceRole").filter((x) => JSON.stringify(x.Action).includes("states:"));
+    expect(states).toEqual([
+      expect.objectContaining({ Action: "states:StartExecution", Resource: { Ref: machineId } }),
+    ]);
+    template.hasResourceProperties("AWS::Lambda::Function", {
+      Environment: { Variables: Match.objectLike({ ROUND_TIMER_ARN: { Ref: machineId } }) },
+    });
+  });
+
   it("予算アラートを作成する", () => {
     template.hasResourceProperties("AWS::Budgets::Budget", {
       Budget: Match.objectLike({ BudgetLimit: { Amount: 5, Unit: "USD" } }),
