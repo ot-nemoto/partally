@@ -506,7 +506,7 @@ sequenceDiagram
 |---|---|---|
 | POST | `/api/csp-report` | CSP の違反の報告を受ける（ブラウザが送る。`application/csp-report`）。伏せた要約をログに残して 204。8KB を超えるもの・読めないものは捨てる（[8.2](#82-応答のヘッダセキュリティ)） |
 | POST | `/api/admin/login` | パスワードでログイン。違えば 401 `unauthorized`、続けて間違えて断っている間は 429 `login_locked`（[4.2](#42-管理者)） |
-| GET | `/api/admin/me` | 管理者としてログインしているかの確かめ（ログインしていれば 200 `{}`、していなければ 401） |
+| GET | `/api/admin/me` | 管理者としてログインしているかの確かめ（ログインしていれば 200、していなければ 401）。「この人で開く」を使える環境なら `{openAsParticipant: true}`、ほかは `{}` |
 | POST | `/api/admin/logout` | Cookie 削除 |
 | POST | `/api/admin/tokens` | QR トークンを N 件発行 `{count}` |
 | GET | `/api/admin/tokens` | トークン一覧（印刷・配布管理用） |
@@ -514,6 +514,7 @@ sequenceDiagram
 | GET | `/api/admin/ranking` | ポイントの高い順のランキング（同点の決め方は「3.3 ポイントの計算」の順位）と、各ユーザの累計ポイントの推移。推移は保存せず、公開中の写真（公開した時刻）・そのお気に入り（選ばれた時刻）・締め切ったゲーム（締め切った時刻）から現在の設定で組み立てる。削除した写真や外したお気に入りは含めず、最後の点はユーザ一覧と同じポイント。対象外の人の行には `excluded: true` を付ける。`from`（開始時刻。日時の文字列）を付けると、その時刻から後の出来事だけでポイント・同点の比べ方・推移を出し、推移は `from`（その後に登録した人は登録した時刻）の 0 から始め、応答に `from` を含める（#400）。`from` はタイムゾーン付きの ISO 8601 の日時だけを受け、ほかの形は 400、空なら全期間。未来の `from` では全員 0 点になり、推移の始まりは今の時刻に切り詰める |
 | PATCH | `/api/admin/users/{userId}` | 名前・二つ名・ランキング・景品の対象外の変更 `{name?, epithet?, excluded?}`（どれか 1 つは要る。#397） |
 | POST | `/api/admin/users/{userId}/unbind` | QR との紐づけ解除 |
+| POST | `/api/admin/users/{userId}/open` | その参加者としてログインする（`session`・`accounts` Cookie を付ける。デバッグ用。#438）。API の Lambda の環境変数 `OPEN_AS_PARTICIPANT` が `true` のときだけ受け、ほかは 404。この環境変数は、デプロイの CI の `DEPLOY_ENV` が `develop` のときだけ CDK が付ける |
 | POST | `/api/admin/users/{userId}/pin/unlock` | 暗証番号のロックを解除（間違えた回数を 0 に戻す） |
 | DELETE | `/api/admin/users/{userId}/pin` | 暗証番号を消す（次にログインしていない端末で読み込んだときに決め直す） |
 | GET | `/api/admin/photos?status=` | 状態別写真一覧（検閲待ちは署名付き URL 付き） |

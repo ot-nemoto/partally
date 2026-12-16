@@ -1,5 +1,5 @@
 import { beforeEach } from "vitest";
-import { createApp } from "./app.js";
+import { type AppDeps, createApp } from "./app.js";
 import { MemoryRepository } from "./memory-repository.js";
 import { MemoryPhotoStorage } from "./memory-storage.js";
 import type { UrlSigner } from "./url-signer.js";
@@ -47,9 +47,9 @@ export function createClient(app: App) {
 
 /**
  * API のテストの準備。テストごとに、メモリの保存先と新しいアプリを作る（beforeEach を登録する）。
- * 返す t のプロパティはテストごとに作り直されるので、テストの中で t.repo のように読む
+ * options で、アプリに渡す依存を変えられる。返す t のプロパティはテストごとに作り直されるので、テストの中で t.repo のように読む
  */
-export function useApiTest() {
+export function useApiTest(options: Partial<AppDeps> = {}) {
   const t = {
     repo: undefined as unknown as MemoryRepository,
     storage: undefined as unknown as MemoryPhotoStorage,
@@ -134,6 +134,7 @@ export function useApiTest() {
       sessionSecret: "test-secret",
       adminPassword: ADMIN_PASSWORD,
       secureCookies: true,
+      ...options,
       // 乱数をテストから指定できるようにする（未指定なら 0）
       randomInt: () => t.randomInts.shift() ?? 0,
       // 結果整合の読み取りを待たない（メモリ実装はすぐ反映される）。待つ間の動きはテストから差し込む

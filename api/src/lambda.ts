@@ -32,6 +32,8 @@ async function init(): Promise<Omit<AppDeps, "adminPassword">> {
     sessionSecret,
     secureCookies: true,
     originVerifySecret,
+    // develop の環境だけで渡る（infra/lib/partally-stack.ts）
+    openAsParticipant: process.env.OPEN_AS_PARTICIPANT === "true",
   };
 }
 

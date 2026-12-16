@@ -1,4 +1,4 @@
-import type { PinStatus, UserDto, UserResponse, UsersResponse } from "@partally/shared";
+import type { AdminMeResponse, PinStatus, UserDto, UserResponse, UsersResponse } from "@partally/shared";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { api, errorMessage } from "../../api";
 import { confirmDialog } from "../../components/ConfirmDialog";
@@ -59,6 +59,36 @@ export function AdminUsers() {
   }, []);
 
   useEffect(load, [load]);
+
+  // 「この人で開く」を使える環境か（develop とローカルだけ。#438）。読めなければ出さない
+  const [canOpen, setCanOpen] = useState(false);
+  useEffect(() => {
+    api<AdminMeResponse>("GET", "/admin/me")
+      .then((res) => setCanOpen(res.openAsParticipant === true))
+      .catch(() => undefined);
+  }, []);
+
+  /** その参加者としてログインし、ホームを新しいタブで開く（デバッグ用。管理画面のログインはそのまま） */
+  async function openAs(user: UserDto) {
+    // 応答を待ってから開くとポップアップとして止められるので、先に空のタブを開いておく
+    const tab = window.open("", "_blank");
+    if (!tab) {
+      alert(
+        t(
+          "新しいタブを開けませんでした。ブラウザでポップアップを許可してください。",
+          "Couldn’t open a new tab. Allow pop-ups in your browser.",
+        ),
+      );
+      return;
+    }
+    try {
+      await api("POST", `/admin/users/${user.userId}/open`);
+      tab.location.replace("/");
+    } catch (e) {
+      tab.close();
+      alert(errorMessage(e));
+    }
+  }
 
   function replace(user: UserDto) {
     setUsers((prev) => prev?.map((u) => (u.userId === user.userId ? user : u)));
@@ -177,6 +207,11 @@ export function AdminUsers() {
                     <button type="button" onClick={() => setEditing(u)}>
                       {t("編集", "Edit")}
                     </button>
+                    {canOpen && u.status === "active" && (
+                      <button type="button" onClick={() => void openAs(u)}>
+                        {t("この人で開く", "Open as")}
+                      </button>
+                    )}
                     {u.status === "active" && u.pin === "locked" && (
                       <button type="button" onClick={() => unlockPin(u)}>
                         {t("ロック解除", "Unlock")}

@@ -89,6 +89,12 @@ export interface TokensResponse {
   tokens: TokenDto[];
 }
 
+/** 管理者としてログインしているか（GET /admin/me） */
+export interface AdminMeResponse {
+  /** 参加者としてその人の画面を開けるか（デバッグ用。develop とローカルだけ。本番では付かない。#438） */
+  openAsParticipant?: true;
+}
+
 export interface UsersResponse {
   users: UserDto[];
 }

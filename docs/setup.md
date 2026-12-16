@@ -232,6 +232,7 @@ CI ワークフロー（`.github/workflows/ci.yml`）が、lint・型チェッ�
 
 - develop へ PR をマージする（develop へ push される）と、develop の環境（Environment `develop`）へデプロイする。
 - develop → master のリリースの PR をマージする（master へ push される）と、本番（Environment `production`）へデプロイする。
+- 管理画面の「この人で開く」（デバッグ用。#438）は、develop の環境だけで使える。手元からデプロイするときは、`DEPLOY_ENV=develop` を付けなければ使えない（本番に向けるときは付けない）。
 
 初回や、コードを変えずにデプロイし直したいときは、https://github.com/ot-nemoto/partally/actions/workflows/ci.yml → **Run workflow** で手動実行する。ブランチに `develop` を選ぶと develop の環境へ、`master` を選ぶと本番へデプロイする。
 
@@ -379,6 +380,7 @@ aws ce update-cost-allocation-tags-status --region us-east-1 \
 |---|---|---|---|
 | `PARTALLY_BUDGET_EMAIL` | – | – | 設定すると AWS Budgets の月額予算を作成し、このアドレスにアラートメールを送る。未設定なら予算は作らない |
 | `PARTALLY_BUDGET_USD` | – | `5` | 月額予算の金額（USD）。実績がこの 80% を超えると通知する。`PARTALLY_BUDGET_EMAIL` 未設定時は無視される |
+| `DEPLOY_ENV` | – | – | `develop` にすると、管理画面の「この人で開く」（デバッグ用。#438）を使えるようにする。GitHub Actions からのデプロイでは CI が渡す。**本番に向けるときは設定しない** |
 | `AWS_PROFILE` / `AWS_REGION` など | – | – | 通常の AWS CLI の認証・リージョン設定。CDK はここからデプロイ先アカウント・リージョンを決める（`CDK_DEFAULT_ACCOUNT` / `CDK_DEFAULT_REGION` として CDK CLI が自動で設定する）。リージョンが取れない場合は `ap-northeast-1` |
 
 予算アラートは通知するだけで、リソースを止めたり課金を制限したりはしない。
@@ -394,7 +396,7 @@ SSM パラメータ名は環境変数ではなく `infra/cdk.json` の context �
 
 ### Lambda 実行時（CDK が自動で設定するため、手動での設定は不要）
 
-API の Lambda には次のすべてを、写真の取り込み・初期化の Lambda には `TABLE_NAME`・`PHOTO_BUCKET`・`DISTRIBUTION_ID`・`NODE_OPTIONS` だけを設定する。
+API の Lambda には次のすべて（`OPEN_AS_PARTICIPANT` は develop のデプロイのときだけ）を、写真の取り込み・初期化の Lambda には `TABLE_NAME`・`PHOTO_BUCKET`・`DISTRIBUTION_ID`・`NODE_OPTIONS` だけを設定する。
 
 | 変数 | 説明 |
 |---|---|
@@ -405,6 +407,7 @@ API の Lambda には次のすべてを、写真の取り込み・初期化の L
 | `DISTRIBUTION_ID` | CloudFront ディストリビューション ID（キャッシュの無効化に使う） |
 | `CLOUDFRONT_PRIVATE_KEY_PARAM` / `CLOUDFRONT_KEY_PAIR_ID` | 写真・景品の画像の署名付き Cookie / URL を作る鍵（SSM パラメータ名と公開鍵 ID） |
 | `ORIGIN_VERIFY_PARAM` | CloudFront から API へのリクエストに付く秘密の値（`X-Origin-Verify`）の SSM パラメータ名。コールドスタート時に値を取得し、合わないリクエストを断る |
+| `OPEN_AS_PARTICIPANT` | `true` なら「この人で開く」（#438）の API を受ける。`DEPLOY_ENV` が `develop` のデプロイのときだけ付き、本番には付かない |
 | `NODE_OPTIONS` | `--enable-source-maps`（エラーのスタックトレースを TypeScript の行番号で出す） |
 
 ### 注意
