@@ -11,7 +11,8 @@ const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce
 
 /**
  * イベントを終了したときの、ホームでの順位の発表（#460）。順位の推移を再生し、出そろったら自分の順位を
- * 紙吹雪と一緒に出す。推移を読めなかったとき（race が無い）と、視差効果を減らす設定の端末では、再生を省いて順位を出す
+ * 紙吹雪と一緒に出す。視差効果を減らす設定の端末では、動かさずに最後の並びと順位を出し、紙吹雪も出さない。
+ * 推移を読めなかったとき（race が無い）は、順位だけを出す
  */
 export function AnnouncementDialog({
   race,
@@ -54,21 +55,28 @@ export function AnnouncementDialog({
             />
           </div>
         ) : (
-          <div className="announce-result" role="status">
-            {motion && <Confetti />}
-            <p className="announce-you">{t("あなたは", "You placed")}</p>
-            <p className="announce-rank">{lang === "en" ? ordinal(rank) : `${rank} 位`}</p>
-            {prizes && prizes.length > 0 && (
-              <ul className="home-prizes">
-                {prizes.map((p) => (
-                  <li key={p.prizeId}>
-                    <PrizeImage prize={p} />
-                    <span className="home-prize-name">{p.name}</span>
-                  </li>
-                ))}
-              </ul>
+          <>
+            {race && !motion && (
+              <div className="race-scroll short">
+                <RankingRace data={race} me={race.me} hidePoints={race.hidePoints} still />
+              </div>
             )}
-          </div>
+            <div className="announce-result" role="status">
+              {motion && <Confetti />}
+              <p className="announce-you">{t("あなたは", "You placed")}</p>
+              <p className="announce-rank">{lang === "en" ? ordinal(rank) : `${rank} 位`}</p>
+              {prizes && prizes.length > 0 && (
+                <ul className="home-prizes">
+                  {prizes.map((p) => (
+                    <li key={p.prizeId}>
+                      <PrizeImage prize={p} />
+                      <span className="home-prize-name">{p.name}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </>
         )}
         {phase === "result" && (
           <div className="buttons">

@@ -19,6 +19,7 @@ export function RankingRace({
   onClose,
   me,
   hidePoints = false,
+  still = false,
   onDone,
 }: {
   data: RankingResponse;
@@ -28,6 +29,8 @@ export function RankingRace({
   me?: string;
   /** ポイントの数字を出さない（棒の長さだけを見せる） */
   hidePoints?: boolean;
+  /** 動かさずに、最後の並びだけを出す（視差効果を減らす設定の端末。#460） */
+  still?: boolean;
   onDone?: () => void;
 }) {
   const t = useT();
@@ -55,11 +58,12 @@ export function RankingRace({
   }, [entries, endTime]);
   const withDate = needsDate(endTime - startTime);
 
-  const [time, setTime] = useState(startTime);
+  const [time, setTime] = useState(still ? endTime : startTime);
   /** 「もう一度」で増やして再生し直す */
   const [round, setRound] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: round は再生し直すためだけに見る
   useEffect(() => {
+    if (still) return;
     let frame = 0;
     const begin = performance.now();
     const tick = (now: number) => {
@@ -69,7 +73,7 @@ export function RankingRace({
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [round, startTime, endTime]);
+  }, [round, startTime, endTime, still]);
   const done = time >= endTime;
   // 終わったことを 1 回だけ知らせる（呼ぶ側の関数が描くたびに変わっても、知らせ直さない）
   const onDoneRef = useRef(onDone);

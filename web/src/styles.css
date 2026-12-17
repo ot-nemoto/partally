@@ -3871,6 +3871,11 @@ table.import-table td.nowrap {
   overscroll-behavior: contain;
 }
 
+/* 視差効果を減らす端末で、順位の上に最後の並びを出すときは低くする */
+.race-scroll.short {
+  max-height: min(35vh, 18rem);
+}
+
 .race-board.no-points .race-row {
   grid-template-columns: 2rem minmax(6rem, 12rem) 1fr;
 }

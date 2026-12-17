@@ -733,12 +733,17 @@ test.describe("参加者への公開", () => {
     const dialog = page.locator("dialog.announce-dialog[open]");
     const card = page.locator(".home-standing-card");
     try {
-      // 視差効果を減らす端末では、開いたときから順位が出て、再生も紙吹雪も無い
+      // 視差効果を減らす端末では、開いたときから最後の並びと順位が出て、再生も紙吹雪も無い
       await page.emulateMedia({ reducedMotion: "reduce" });
       await admin.post("/admin/event/end");
       await page.goto("/");
-      await expect(dialog.locator(".announce-rank")).toHaveText(/^\d+ 位$/);
-      await expect(dialog.locator(".race-row")).toHaveCount(0);
+      const rankText = await dialog.locator(".announce-rank").textContent({ timeout: 30_000 });
+      expect(rankText).toMatch(/^\d+ 位$/);
+      const myRow = dialog.locator(".race-row.me");
+      await expect(myRow.locator(".race-person")).toHaveText(a.user.name);
+      // 最後の並びの自分の行の順位が、出した順位と同じ
+      await expect(myRow.locator(".race-rank")).toHaveText(rankText!.replace(" 位", ""));
+      await expect(dialog.getByRole("button", { name: "飛ばす" })).toHaveCount(0);
       await expect(page.locator(".confetti")).toHaveCount(0);
       await expect(dialog.getByRole("button", { name: "もう一度見る" })).toHaveCount(0);
       await dialog.getByRole("button", { name: "閉じる" }).click();
