@@ -156,7 +156,7 @@ export function RoundsSection(props: {
                         <span className="muted small">
                           {t(`（${gameFormatLabel(g.format, lang)}）`, ` (${gameFormatLabel(g.format, lang)})`)}
                         </span>
-                        {/* 1 問ずつ出すときと途中で終えたときは、どの問題を出している・終了したかを並びに出す */}
+                        {/* 1 問ずつ出すときと途中で終えたときは、どの問題を出している・判定した（代表チャレンジ）・終了したかを並びに出す */}
                         <RoundGameMark mark={view.markOf(g)} />
                       </span>
                       <span className="round-game-actions">

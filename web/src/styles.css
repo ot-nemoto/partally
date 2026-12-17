@@ -27,6 +27,8 @@
   --schedule-orange: #ea580c;
   --schedule-yellow: #ca8a04;
   --schedule-green: #16a34a;
+  /* 「回答済」の印の背景（白い小さな文字を載せるので、スケジュールの緑より濃くする。#468） */
+  --answered-bg: #15803d;
   --schedule-cyan: #0891b2;
   --schedule-blue: #2563eb;
   --schedule-purple: #9333ea;
@@ -49,6 +51,7 @@
     --schedule-orange: #fb923c;
     --schedule-yellow: #facc15;
     --schedule-green: #4ade80;
+    --answered-bg: #4ade80;
     --schedule-cyan: #22d3ee;
     --schedule-blue: #60a5fa;
     --schedule-purple: #c084fc;
@@ -1780,7 +1783,7 @@ textarea {
 
 /* 判定した、出題中の代表チャレンジ（#468）。出題中・終了と見分けられる緑 */
 .status-answered {
-  background: var(--schedule-green);
+  background: var(--answered-bg);
   color: var(--surface);
 }
 

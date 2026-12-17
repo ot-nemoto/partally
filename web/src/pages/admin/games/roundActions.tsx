@@ -34,7 +34,6 @@ export const ROUND_STATUS_LABEL: Record<GameStatus, [ja: string, en: string]> = 
 
 type Check = (game: GameDto, lang: Lang) => string | undefined;
 
-/** ラウンドの今の様子（中のゲームから決める）。ボタンを出すか・押せるか・理由を決めるのに使う */
 export type RoundGameMarkKind = "open" | "answered" | "confirmed";
 
 const ROUND_GAME_MARK_LABEL: Record<RoundGameMarkKind, [ja: string, en: string]> = {
@@ -50,6 +49,7 @@ export function RoundGameMark({ mark }: { mark: RoundGameMarkKind | undefined })
   return <span className={`status status-${mark} small`}>{t(...ROUND_GAME_MARK_LABEL[mark])}</span>;
 }
 
+/** ラウンドの今の様子（中のゲームから決める）。ボタンを出すか・押せるか・理由を決めるのに使う */
 export interface RoundView {
   /** 入っているゲーム（出す順。見つからないゲームは除く） */
   games: GameDto[];
