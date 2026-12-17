@@ -146,6 +146,7 @@ export function GameFormDialog(props: {
   // 代表チャレンジは、回答者 10 点・観客 3 点で始める（観客は人数が多いので少なめ）
   const [responderPoints, setResponderPoints] = useState(game?.responderPoints ?? 10);
   const [audiencePoints, setAudiencePoints] = useState(game?.audiencePoints ?? 3);
+  const [audienceAll, setAudienceAll] = useState(game?.audienceAll ?? true);
   const [keyword, setKeyword] = useState(game?.keyword ?? "");
   // 別の正解は 1 行に 1 つ
   const [keywordAliases, setKeywordAliases] = useState((game?.keywordAliases ?? []).join("\n"));
@@ -244,6 +245,7 @@ export function GameFormDialog(props: {
       minorityPoints: majorityGame ? minorityPoints : undefined,
       responderPoints: challengeGame ? responderPoints : undefined,
       audiencePoints: challengeGame ? audiencePoints : undefined,
+      audienceAll: challengeGame ? audienceAll : undefined,
       // 空なら、まだ決めていない（合言葉が無いと開始できない）。開始した後は外せないので、空白だけでもそのまま送り、
       // 「外せません」ではなく「文字を入れてください」で断られるようにする
       keyword: keywordGame && (keywordRequired || keyword.trim() !== "") ? keyword : undefined,
@@ -526,6 +528,23 @@ export function GameFormDialog(props: {
               value={audiencePoints}
               max={POINTS_MAX}
               onChange={setAudiencePoints}
+            />
+            <SwitchField
+              label={t("何もしなくても全員を観客にする", "Everyone is in the audience without tapping")}
+              description={
+                game && game.status !== "draft"
+                  ? t(
+                      "開始した後は変えられません。変えるときは、下書きに戻してください。",
+                      "Can’t be changed after starting. Return it to draft to change it.",
+                    )
+                  : t(
+                      "オンにすると、参加者の画面に「観客として参加」を出さず、判定したときの登録者の全員（回答者を除く）を観客にします。オフにすると、「観客として参加」を押した人と、選ばれなかった希望者だけが観客になります。",
+                      "When on, participants don’t see “Join the audience”, and everyone registered when you judge (except the responder) is the audience. When off, only those who tap “Join the audience” and the other volunteers are.",
+                    )
+              }
+              checked={audienceAll}
+              onChange={setAudienceAll}
+              disabled={game !== undefined && game.status !== "draft"}
             />
           </>
         )}

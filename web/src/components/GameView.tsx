@@ -269,6 +269,8 @@ function ChallengeSection(props: {
   onJoin: (role: ChallengeRole) => void;
 }) {
   const { myRole, responder } = props.game;
+  // 全員を観客にするゲームでは「観客として参加」を出さない（何も押さない人が観客になる。#457）
+  const audienceAll = props.game.audienceAll === true;
   const t = useT();
   if (responder) {
     return (
@@ -306,23 +308,28 @@ function ChallengeSection(props: {
   return (
     <section className="card game-challenge-view">
       <p className="small">
-        {t(
-          "押すとすぐに参加します。回答者は希望者の中から幹事が 1 人選び、選ばれなかった人は観客になります。問題は、回答者が決まると出ます。",
-          "Tapping joins right away. The organizer picks one responder from the volunteers; the rest join the audience. The question appears once the responder is chosen.",
-        )}
+        {audienceAll
+          ? t(
+              "回答者をやりたい人は押してください。回答者は希望者の中から幹事が 1 人選びます。何も押さない人は観客になります。問題は、回答者が決まると出ます。",
+              "Tap if you’d like to be the responder. The organizer picks one from the volunteers. Everyone else is in the audience without tapping. The question appears once the responder is chosen.",
+            )
+          : t(
+              "押すとすぐに参加します。回答者は希望者の中から幹事が 1 人選び、選ばれなかった人は観客になります。問題は、回答者が決まると出ます。",
+              "Tapping joins right away. The organizer picks one responder from the volunteers; the rest join the audience. The question appears once the responder is chosen.",
+            )}
       </p>
       <div className="quiz-choices">
         {option("responder", t("回答者として参加", "Join as the responder"))}
-        {option("audience", t("観客として参加", "Join the audience"))}
+        {!audienceAll && option("audience", t("観客として参加", "Join the audience"))}
       </div>
       <p className="small" role="status">
         {myRole === "responder"
           ? t("回答者に立候補しています。幹事の承認を待っています…", "You’ve volunteered. Waiting for the organizer…")
-          : myRole === "audience"
+          : myRole === "audience" || audienceAll
             ? t("観客として参加しています。", "You’re in the audience.")
             : ""}
       </p>
-      {myRole && (
+      {myRole && (!audienceAll || myRole === "responder") && (
         <button type="button" className="link" disabled={props.sending} onClick={() => props.onJoin("none")}>
           {t("参加を取り消す", "Leave")}
         </button>

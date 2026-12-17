@@ -104,12 +104,12 @@ const FORMAT_TEXT: Record<GameFormat, FormatText> = {
   challenge: {
     summary: "選ばれた 1 人が口頭で答える",
     about:
-      "参加者が回答者か観客として参加し、幹事が回答者を 1 人選びます。口頭の答えを幹事が判定し、正解なら回答者、不正解なら観客の全員に点数が入ります",
+      "回答者をやりたい人が名乗り出て、幹事が 1 人選びます。口頭の答えを幹事が判定し、正解なら回答者、不正解なら観客の全員に点数が入ります",
     name: "例: 代表チャレンジ 第 1 問",
     descriptionLabel: "問題文（任意。回答者が決まってから見せます）",
     description: "例: この曲のタイトルは？",
     imageLabel: "問題の画像（任意。回答者が決まってから見せます）",
-    note: "開始すると、参加者は「回答者として参加」か「観客として参加」を押します。希望者から 1 人を承認すると参加を締め切り、残りの希望者は観客になります。どちらも押していない人には点数が入りません。名前は開始したときから見えるので、問題の答えが分かる名前は付けないでください。点数は参加者には見せません。「1 問ずつ出す」で制限時間の無いラウンドにだけ入れられます。",
+    note: "開始すると、回答者をやりたい人が「回答者として参加」を押します。希望者から 1 人を承認すると参加を締め切ります。「何もしなくても全員を観客にする」がオンなら、判定したときの登録者の全員（回答者を除く）が観客になります。オフなら、参加者は「観客として参加」も押せて、押した人と選ばれなかった希望者だけが観客になります。名前は開始したときから見えるので、問題の答えが分かる名前は付けないでください。点数は参加者には見せません。「1 問ずつ出す」で制限時間の無いラウンドにだけ入れられます。",
   },
   result: {
     summary: "幹事が結果を入れる",
@@ -191,12 +191,12 @@ const FORMAT_TEXT_EN: Record<GameFormat, FormatText> = {
   challenge: {
     summary: "One person answers out loud",
     about:
-      "Participants join as a volunteer responder or the audience, and you choose one responder. You judge the spoken answer: if correct, the responder gets points; if wrong, everyone in the audience does",
+      "Volunteers put themselves forward and you choose one responder. You judge the spoken answer: if correct, the responder gets points; if wrong, everyone in the audience does",
     name: "e.g. Challenge 1",
     descriptionLabel: "Question (optional; shown once the responder is chosen)",
     description: "e.g. What’s the title of this song?",
     imageLabel: "Question image (optional; shown once the responder is chosen)",
-    note: "After you start it, participants tap “Join as the responder” or “Join the audience”. Approving one volunteer closes entry, and the other volunteers join the audience. People who tapped neither get no points. The name is visible from the start, so don’t give the answer away in it. Participants don’t see the points. It can only be put in a one-at-a-time round without a time limit.",
+    note: "After you start it, anyone who wants to answer taps “Join as the responder”. Approving one volunteer closes entry. With “Everyone is in the audience without tapping” on, everyone registered when you judge (except the responder) is the audience. With it off, participants can also tap “Join the audience”, and only they and the other volunteers are the audience. The name is visible from the start, so don’t give the answer away in it. Participants don’t see the points. It can only be put in a one-at-a-time round without a time limit.",
   },
   result: {
     summary: "You enter the results",

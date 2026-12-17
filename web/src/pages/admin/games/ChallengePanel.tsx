@@ -50,13 +50,15 @@ export function ChallengePanel(props: {
   const candidates = joined.filter((a) => a.role === "responder");
   const responder = data?.answers.find((a) => a.userId === responderId);
   const responderName = responder ? nameOf(responder) : "…";
-  const audienceCount = joined.filter((a) => a.userId !== responderId).length;
+  // 観客の人数は API が数える（全員を観客にするゲームでは、押していない人も数える。#457）
+  const audienceCount = data?.audienceCount ?? joined.filter((a) => a.userId !== responderId).length;
   const points = (
     <p className="small game-number-correct">
       {t(
         `正解なら回答者に ${game.responderPoints} 点・不正解なら観客の全員に ${game.audiencePoints} 点`,
         `Correct: ${pts(game.responderPoints)} to the responder · wrong: ${pts(game.audiencePoints)} to everyone in the audience`,
       )}
+      {!game.audienceAll && t("（観客は押した人だけ）", " (audience: only those who join)")}
     </p>
   );
 
@@ -150,10 +152,15 @@ export function ChallengePanel(props: {
             </ol>
           )}
           <p className="muted small">
-            {t(
-              `観客 ${joined.length - candidates.length} 人。承認すると参加を締め切り、選ばれなかった希望者は観客になります。問題は、承認するまで参加者に見えません。`,
-              `Audience: ${joined.length - candidates.length}. Approving closes entry, and the other volunteers join the audience. Participants can’t see the question until then.`,
-            )}
+            {game.audienceAll
+              ? t(
+                  "回答者以外の全員が観客です（押していない人も、判定したときの登録者は全員）。承認すると参加を締め切ります。問題は、承認するまで参加者に見えません。",
+                  "Everyone but the responder is in the audience (all registered people when you judge, tapped or not). Approving closes entry. Participants can’t see the question until then.",
+                )
+              : t(
+                  `観客 ${joined.length - candidates.length} 人。承認すると参加を締め切り、選ばれなかった希望者は観客になります。問題は、承認するまで参加者に見えません。`,
+                  `Audience: ${joined.length - candidates.length}. Approving closes entry, and the other volunteers join the audience. Participants can’t see the question until then.`,
+                )}
           </p>
         </>
       )}
