@@ -22,8 +22,8 @@
   },
   "devDependencies": {
     "@hono/node-server": "^2.1.11",
-    "@types/aws-lambda": "^8.10.164",
+    "@types/aws-lambda": "^8.10.165",
     "aws-sdk-client-mock": "^4.1.0",
-    "tsx": "^4.23.15"
+    "tsx": "^4.23.16"
   }
 }

@@ -55,9 +55,7 @@ export interface TokenDto {
  * pin_required: 暗証番号が要る（setup が true なら、まだ暗証番号が無いので決めてもらう）
  */
 export type QrLoginResponse =
-  | { status: "bound"; user: UserDto }
-  | { status: "unbound" }
-  | { status: "pin_required"; setup: boolean };
+  { status: "bound"; user: UserDto } | { status: "unbound" } | { status: "pin_required"; setup: boolean };
 
 /** 暗証番号の状態（管理画面だけに返す）。none: 決めていない / set: 決めてある / locked: 間違えすぎてロック中 */
 export type PinStatus = "none" | "set" | "locked";
