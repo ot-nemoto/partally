@@ -360,9 +360,9 @@ export const DEFAULT_SETTINGS: Settings = {
   tieBreakOrder: [...TIE_BREAK_KEYS],
   scheduleVisible: false,
   gameResultsVisible: false,
-  // 自分の順位・景品の発表は、イベントを終了した後に管理者がオンにする
-  homeRankVisible: false,
-  homePrizeVisible: false,
+  // 自分の順位・景品は、イベントを終了したら続けて発表する（終了するまではオンでも見せない。#459）
+  homeRankVisible: true,
+  homePrizeVisible: true,
   scheduleDate: "",
   // 管理画面の Ranking・Trend は、幹事が開始時刻を入れるまで全期間で出す（#403）
   rankingFromTime: "",

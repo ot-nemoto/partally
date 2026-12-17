@@ -161,7 +161,8 @@ describe("API", () => {
       const second = (await admin("POST", "/api/admin/prizes", { name: "お菓子", quantity: 2, positions: [1, 2] })).body
         .prize;
       const settings = (await admin("GET", "/api/admin/settings")).body.settings;
-      expect(settings).toMatchObject({ homeRankVisible: false, homePrizeVisible: false });
+      // 設定を保存していなければ、どちらもオン（#459）
+      expect(settings).toMatchObject({ homeRankVisible: true, homePrizeVisible: true });
       const set = (changes: object) => admin("PUT", "/api/admin/settings", { ...settings, ...changes });
       const standing = async (request: Client) => {
         const res = await request("GET", "/api/me/standing");
@@ -197,14 +198,19 @@ describe("API", () => {
       await set({ homeRankVisible: false, homePrizeVisible: false });
       expect(await standing(a.request)).toBe(404);
 
-      // 終了を取り消すと、どちらもオフに戻り、返さない（もう一度終了しても、オンにするまで出ない）
+      // 終了を取り消すと返さない。設定は変わらず、もう一度終了すると続けて返す（#459）
       await set({ homeRankVisible: true, homePrizeVisible: true });
       await admin("POST", "/api/admin/event/reopen");
       expect((await admin("GET", "/api/admin/settings")).body.settings).toMatchObject({
-        homeRankVisible: false,
-        homePrizeVisible: false,
+        homeRankVisible: true,
+        homePrizeVisible: true,
       });
       expect(await standing(a.request)).toBe(404);
+      await admin("POST", "/api/admin/event/end");
+      expect(await standing(a.request)).toMatchObject({ rank: 1 });
+      // 終了する前にオフにしておけば、終了しても返さない
+      await admin("POST", "/api/admin/event/reopen");
+      await set({ homeRankVisible: false, homePrizeVisible: false });
       await admin("POST", "/api/admin/event/end");
       expect(await standing(a.request)).toBe(404);
       // ログインしていなければ 401
@@ -259,7 +265,13 @@ describe("API", () => {
       await finishGame(admin, a.userId, 30);
       await admin("POST", "/api/admin/prizes", { name: "TV", quantity: 1, positions: [1] });
       const settings = (await admin("GET", "/api/admin/settings")).body.settings;
-      const set = (changes: object) => admin("PUT", "/api/admin/settings", { ...settings, ...changes });
+      const set = (changes: object) =>
+        admin("PUT", "/api/admin/settings", {
+          ...settings,
+          homeRankVisible: false,
+          homePrizeVisible: false,
+          ...changes,
+        });
       const current = async () => (await a.request("GET", "/api/game/current")).body;
 
       // 終了していなければ、発表がオンでも状態は空
