@@ -1,3 +1,4 @@
+import { gameConfirmProblem } from "./game-rules.js";
 import type { RoundMode } from "./schemas.js";
 import type { GameStatus } from "./types.js";
 
@@ -9,7 +10,7 @@ export interface RoundStepGame {
 
 /** 1 問ずつ出すラウンドの、今の位置 */
 export interface RoundProgress<G extends RoundStepGame> {
-  /** 今出している問題（無ければ、まだ始めていないか、問題と問題の間。問題と問題の間は、前の版で問題だけを中断した状態で、新しくはできない。#417） */
+  /** 今出している問題（無ければ、まだ始めていないか、問題と問題の間。問題と問題の間は、前の版で問題だけを下書きに戻した状態で、新しくはできない。#417） */
   current?: G;
   /** 次に出す問題（出す順で最初の下書き） */
   next?: G;
@@ -29,6 +30,31 @@ export function roundProgress<G extends RoundStepGame>(games: G[]): RoundProgres
     next: games.find((g) => g.status === "draft"),
     done: games.filter((g) => g.status === "confirmed").length,
     total: games.length,
+  };
+}
+
+/** 途中で終えるとき（「ここで終了」。#450）に、中のゲームをどうするか */
+export interface RoundFinish<G> {
+  /** すでに終了した問題（ポイントはそのまま） */
+  done: G[];
+  /** 出していて、今の答えで終了する問題 */
+  ends: G[];
+  /** 出しているが終了できないので、ポイント無しで下書きに戻す問題（判定していない代表チャレンジなど） */
+  drops: G[];
+  /** まだ出していない問題（下書きのまま） */
+  skipped: G[];
+}
+
+/** 開始中のラウンドを途中で終えるときの、中のゲームの分け方。done と ends が無ければ、残る結果が無いので終えられない */
+export function roundFinish<G extends RoundStepGame & Parameters<typeof gameConfirmProblem>[0]>(
+  games: G[],
+): RoundFinish<G> {
+  const open = games.filter((g) => g.status === "open");
+  return {
+    done: games.filter((g) => g.status === "confirmed"),
+    ends: open.filter((g) => !gameConfirmProblem(g)),
+    drops: open.filter((g) => gameConfirmProblem(g)),
+    skipped: games.filter((g) => g.status === "draft"),
   };
 }
 

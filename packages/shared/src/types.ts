@@ -478,7 +478,7 @@ export interface GameDto {
   responderPoints: number;
   /** 代表チャレンジで、不正解のとき観客の全員に入る点数（0 なら入らない） */
   audiencePoints: number;
-  /** 代表チャレンジで、幹事が承認した回答者。承認するまで無い（中断・終了の取り消しで消える） */
+  /** 代表チャレンジで、幹事が承認した回答者。承認するまで無い（下書きに戻すと消える） */
   responderId?: string;
   /** 代表チャレンジの判定。終了するまで無い */
   verdict?: ChallengeVerdict;

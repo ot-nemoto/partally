@@ -127,8 +127,8 @@ export function ChallengePanel(props: {
               )}
               {inRound &&
                 t(
-                  "誰もいないままでは次へ進めません。「中断」するとラウンドの最初からやり直しになるので、誰かに押してもらってください。",
-                  " You can’t move on without one. Pausing restarts the whole round, so ask someone to tap it.",
+                  "誰もいないままでは次へ進めません。誰かに押してもらってください。終わった問題があれば、「ここで終了」でそこまでの結果を残して終えることもできます。",
+                  " You can’t move on without one. Ask someone to tap it. If any question has ended, you can also use “End here” to keep the results so far.",
                 )}
             </p>
           ) : (

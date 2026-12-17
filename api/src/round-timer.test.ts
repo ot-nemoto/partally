@@ -145,7 +145,7 @@ describe("制限時間のあるラウンドの見張り（#443）", () => {
     expect(await statusesOf(games)).toEqual(["confirmed", "confirmed", "open"]);
   });
 
-  it("中断・開始し直し・制限時間の変更・消したラウンドでは、前の見張りは何もせずに止まる", async () => {
+  it("下書きに戻す・開始し直し・制限時間の変更・消したラウンドでは、前の見張りは何もせずに止まる", async () => {
     const { admin, games, post, put, roundId } = await open();
     await put({ timeLimitSeconds: 60 });
     expect(started).toHaveLength(2);

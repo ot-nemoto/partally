@@ -238,7 +238,7 @@ describe("API", () => {
         baseUpdatedAt: latest.updatedAt,
       });
       expect((await a.request("GET", "/api/game/current")).body.game.myKeywordAttemptsLeft).toBe(1);
-      // 中断しても、不正解の回数は残る
+      // 下書きに戻しても、不正解の回数は残る
       expect((await admin("POST", `/api/admin/games/${game.gameId}/stop`)).status).toBe(200);
       expect((await admin("POST", `/api/admin/games/${game.gameId}/open`)).status).toBe(200);
       expect((await a.request("GET", "/api/game/current")).body.game.myKeywordAttemptsLeft).toBe(1);
