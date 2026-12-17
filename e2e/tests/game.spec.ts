@@ -69,6 +69,23 @@ async function createQuiz(name: string, points = 10): Promise<Game> {
   return game;
 }
 
+/**
+ * サーバの時計が、この PC の時計よりどれだけ進んでいるか（ミリ秒。遅れていれば負）。デプロイした環境では、PC の時計がずれていると、
+ * サーバの決めた時刻とそのまま比べられない（#455）。ゲームを作ったときの時刻と、その前後の PC の時刻の真ん中を比べる。
+ * 往復が短いほど正しいので、3 回のうち最も短いものを使う
+ */
+async function serverClockOffset(): Promise<number> {
+  const samples: { roundTrip: number; offset: number }[] = [];
+  for (let i = 0; i < 3; i++) {
+    const before = Date.now();
+    const { game } = await admin.post("/admin/games", { format: "quiz", name: unique("時計合わせ"), choices: [] });
+    const after = Date.now();
+    samples.push({ roundTrip: after - before, offset: Date.parse(game.createdAt) - (before + after) / 2 });
+    await admin.del(`/admin/games/${game.gameId}`);
+  }
+  return samples.sort((x, y) => x.roundTrip - y.roundTrip)[0].offset;
+}
+
 /** 結果入力のゲームを下書きで作る（枠「優勝」30 点に userIds の人を入れる） */
 async function createResult(name: string, userIds: string[] = []): Promise<Game> {
   const { game } = await admin.post("/admin/games", {
@@ -941,6 +958,8 @@ test.describe("ラウンド", () => {
     const a = await participant(browser, admin, "時間 八郎");
     const [q1, q2] = [await createQuiz("時間順 1", 10), await createQuiz("時間順 2", 5)];
     const name = unique("時間 1 問ずつ");
+    const offset = await serverClockOffset();
+    const serverNow = () => Date.now() + offset;
     const { page: adm } = await adminPage(browser);
     await adm.goto("/admin/games/rounds");
 
@@ -992,20 +1011,20 @@ test.describe("ラウンド", () => {
     await a.page.getByRole("button", { name: "決定" }).click();
     await expect(a.page.locator(".game-done-stamp")).toHaveCount(1);
     const body = await choiceOf(q1.gameId, "北海道");
-    // 端末の時計が 1 秒進んだ参加者。最初の読み直しは早すぎて空振りする（#448）
+    // 端末の時計が（サーバより）1 秒進んだ参加者。最初の読み直しは早すぎて空振りする（#448）
     const fast = await participant(browser, admin, "時間 時計が進む");
-    await fast.page.addInitScript(() => {
+    await fast.page.addInitScript((ahead) => {
       const now = Date.now.bind(Date);
-      Date.now = () => now() + 1_000;
-    });
+      Date.now = () => now() + ahead;
+    }, offset + 1_000);
     // 5 秒ごとの確認で変わるのは時間の 3 秒後より後になるように、時間の 2 秒前に開く
     const firstEndsAt = Date.parse(
       (await admin.get("/admin/rounds")).rounds.find((r: { name: string }) => r.name === name).endsAt,
     );
-    await fast.page.waitForTimeout(Math.max(0, firstEndsAt - Date.now() - 2_000));
+    await fast.page.waitForTimeout(Math.max(0, firstEndsAt - serverNow() - 2_000));
     await fast.page.goto("/game");
     await expect(fast.page.getByRole("heading", { name: q2.name })).toBeVisible({ timeout: 10_000 });
-    expect(Date.now() - firstEndsAt).toBeLessThan(3_000);
+    expect(serverNow() - firstEndsAt).toBeLessThan(3_000);
 
     // 時間になると、どちらの画面も開いたまま次の問題に変わり、残り時間を数え直す（幹事は何も押さない）
     await expect(a.page.getByRole("heading", { name: q2.name })).toBeVisible({ timeout: 90_000 });
