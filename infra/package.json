@@ -15,9 +15,9 @@
   },
   "devDependencies": {
     "@aws-sdk/client-ssm": "^3.1189.0",
-    "@types/aws-lambda": "^8.10.164",
-    "aws-cdk": "^2.1149.0",
+    "@types/aws-lambda": "^8.10.165",
+    "aws-cdk": "^2.1150.0",
     "esbuild": "^0.28.2",
-    "tsx": "^4.23.15"
+    "tsx": "^4.23.16"
   }
 }
