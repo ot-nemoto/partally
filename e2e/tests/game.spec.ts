@@ -1909,10 +1909,14 @@ test.describe("形式別", () => {
     await form.getByLabel(/^問題文/).fill(question);
     await form.getByLabel(/^正解のとき、回答者/).fill("10");
     await form.getByLabel(/^不正解のとき、観客/).fill("3");
+    // 全員を観客にするのが既定（#457）。このテストでは、押した人だけを観客にする
+    const audienceAll = form.getByRole("switch", { name: /^何もしなくても全員を観客にする/ });
+    await expect(audienceAll).toBeChecked();
+    await audienceAll.uncheck();
     await form.getByRole("button", { name: "保存" }).click();
     await expect(form).toHaveCount(0);
     const card = gameCard(adm, name);
-    await expect(card).toContainText("正解なら回答者に 10 点・不正解なら観客の全員に 3 点");
+    await expect(card).toContainText("正解なら回答者に 10 点・不正解なら観客の全員に 3 点（観客は押した人だけ）");
 
     // プレビューで、参加の前と回答者が決まった後を確かめられる
     await card.getByRole("button", { name: "プレビュー" }).click();
@@ -2049,13 +2053,70 @@ test.describe("形式別", () => {
     await expect(awardOf(b.page, name)).toHaveCount(0);
   });
 
+  test("P1 代表チャレンジで「何もしなくても全員を観客にする」がオンなら、「観客として参加」は出ず、不正解なら何も押していない人にも観客の点数が入る（#457）", async ({
+    browser,
+  }) => {
+    test.setTimeout(90_000);
+    const a = await participant(browser, admin, unique("全員観客 一郎"));
+    const b = await participant(browser, admin, unique("全員観客 二郎"));
+    const nameA = a.user.name.normalize("NFKC");
+    const question = "全員観客の問題";
+    // 設定を省くとオン
+    const game = await createGame({
+      format: "challenge",
+      name: unique("全員観客の代表"),
+      description: question,
+      responderPoints: 10,
+      audiencePoints: 3,
+    });
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/games");
+    const card = gameCard(adm, game.name);
+    await expect(card).toContainText("正解なら回答者に 10 点・不正解なら観客の全員に 3 点");
+    await expect(card).not.toContainText("観客は押した人だけ");
+    await card.getByRole("button", { name: "開始" }).click();
+    await expect(card.locator(".status")).toHaveText("開催中");
+    await expect(card).toContainText("回答者以外の全員が観客です");
+
+    // 参加者の画面には「回答者として参加」だけが出て、何も押さない人は観客になると案内する
+    const join = (page: Page, label: string) => page.getByRole("button", { name: label });
+    for (const p of [a, b]) {
+      await p.page.goto("/game");
+      await expect(join(p.page, "回答者として参加")).toBeVisible({ timeout: 15_000 });
+      await expect(join(p.page, "観客として参加")).toHaveCount(0);
+      await expect(p.page.locator("main")).toContainText("何も押さない人は観客になります");
+    }
+    await join(a.page, "回答者として参加").click();
+    await expect(a.page.getByRole("status")).toContainText("承認を待っています");
+
+    const candidates = card.locator(".game-challenge-candidates li");
+    await expect(candidates).toHaveCount(1, { timeout: 15_000 });
+    await candidates.nth(0).getByRole("button", { name: "承認" }).click();
+    await acceptConfirm(adm);
+    await expect(card).toContainText(new RegExp(`回答者: .*${nameA}・観客 \\d+ 人`));
+    // 何も押していない二郎も観客になる
+    await expect(b.page.locator("main")).toContainText("あなたは観客です", { timeout: 15_000 });
+    await expect(b.page.locator("main")).toContainText(question);
+
+    // 不正解なら、押していない二郎にも観客の点数が入り、回答者には入らない
+    await card.getByRole("button", { name: "不正解", exact: true }).click();
+    await expect(adm.locator("dialog[open]")).toContainText(/観客の \d+ 人に 3 点ずつ入ります/);
+    await acceptConfirm(adm);
+    await expect(card.locator(".status")).toHaveText("終了");
+    for (const p of [a, b]) await p.page.goto("/");
+    await expect(awardOf(b.page, game.name)).toContainText("観客（回答者が不正解）");
+    await expect(awardOf(b.page, game.name)).toContainText("+3");
+    await expect(awardOf(a.page, game.name)).toHaveCount(0);
+  });
+
   test("P1 代表チャレンジは「1 問ずつ出す」で制限時間の無いラウンドに入れられ、ラウンドの画面で承認・判定し、次へ進むと点数が入って、結果に回答者と正解・不正解が出る（#441）", async ({
     browser,
   }) => {
     test.setTimeout(90_000);
     const a = await participant(browser, admin, unique("代表の順番 一郎"));
     const b = await participant(browser, admin, unique("代表の順番 二郎"));
-    const points = { responderPoints: 10, audiencePoints: 3 };
+    // 押した人だけを観客にする（全員を観客にするのは別のテスト。#457）
+    const points = { responderPoints: 10, audiencePoints: 3, audienceAll: false };
     const g1 = await createGame({ format: "challenge", name: "代表 1 問目", description: "1 問目の問題", ...points });
     const g2 = await createGame({ format: "challenge", name: "代表 2 問目", description: "2 問目の問題", ...points });
     const roundName = unique("代表のラウンド");
@@ -2175,7 +2236,8 @@ test.describe("形式別", () => {
     const b = await participant(browser, admin, unique("代表を見る 二郎"));
     const c = await participant(browser, admin, unique("代表を見る 三郎"));
     const d = await participant(browser, admin, unique("代表を見る 四郎"));
-    const game = await createGame({ format: "challenge", name: "回答者を見る代表" });
+    // 押した人だけを観客にする（観客の名前が並ぶ。#457）
+    const game = await createGame({ format: "challenge", name: "回答者を見る代表", audienceAll: false });
     await admin.post(`/admin/games/${game.gameId}/open`);
     await answer(b.page, game.gameId, { role: "responder" });
     await answer(a.page, game.gameId, { role: "responder" });
