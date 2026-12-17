@@ -3846,3 +3846,114 @@ table.import-table td.nowrap {
   color: var(--accent);
   font-weight: 600;
 }
+
+/* ---- ホームでの結果発表（#460）。推移の再生と、自分の順位・紙吹雪 ---- */
+
+.announce-dialog {
+  max-width: 40rem;
+}
+
+.announce-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.announce-head h2 {
+  margin: 0;
+}
+
+/* 全員を並べると長いので、枠の中でスクロールし、自分の行を追う */
+.race-scroll {
+  max-height: min(65vh, 36rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* 視差効果を減らす端末で、順位の上に最後の並びを出すときは低くする */
+.race-scroll.short {
+  max-height: min(35vh, 18rem);
+}
+
+.race-board.no-points .race-row {
+  grid-template-columns: 2rem minmax(6rem, 12rem) 1fr;
+}
+
+@media (max-width: 520px) {
+  .race-board.no-points .race-row {
+    grid-template-columns: 1.5rem 6.5rem 1fr;
+  }
+}
+
+/* 自分の行を目立たせる */
+.race-row.me {
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--gold) 18%, transparent);
+  font-weight: 700;
+}
+
+.race-epithet.race-you {
+  color: var(--gold);
+  font-weight: 700;
+}
+
+.announce-result {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 1.5rem 0 1rem;
+  text-align: center;
+}
+
+.announce-you {
+  margin: 0;
+  color: var(--muted);
+}
+
+.announce-rank {
+  margin: 0;
+  color: var(--gold);
+  font-size: 3.5rem;
+  font-weight: 800;
+  line-height: 1.1;
+  animation: announce-pop 0.6s cubic-bezier(0.2, 1.6, 0.4, 1) both;
+}
+
+@keyframes announce-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* 紙吹雪は画面全体に重ね、押した操作は下に通す */
+.confetti {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.confetti canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.announce-replay {
+  margin-top: 0.75rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .announce-rank {
+    animation: none;
+  }
+}

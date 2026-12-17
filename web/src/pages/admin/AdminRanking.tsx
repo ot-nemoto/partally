@@ -3,10 +3,10 @@ import { useState } from "react";
 import { PageTitle } from "../../components/PageTitle";
 import { RankingBars } from "../../components/RankingBars";
 import { RankingFrom, RankingFromNote } from "../../components/RankingFrom";
+import { RankingRace } from "../../components/RankingRace";
 import { usePrizes } from "../../hooks/usePrizes";
 import { useRanking, useRankingFrom } from "../../hooks/useRanking";
 import { useT } from "../../i18n";
-import { RankingRace } from "./RankingRace";
 
 /**
  * 今のポイントの高い順に、順位・名前・ポイントと、ポイントに比例した横棒を並べる（推移は Trend 画面）。

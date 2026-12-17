@@ -1,4 +1,4 @@
-import { prizesByPosition, type StandingResponse } from "@partally/shared";
+import { type AnnouncementRaceResponse, prizesByPosition, type StandingResponse } from "@partally/shared";
 import type { Hono } from "hono";
 import { type Env, fail } from "../http.js";
 import { toParticipantRanking } from "../scoring.js";
@@ -35,7 +35,7 @@ export function registerRankingRoutes(app: Hono<Env>, ctx: AppContext) {
     const [settings, end] = await Promise.all([repo.getSettings(), repo.getEventEnd()]);
     if (!end || !(settings.homeRankVisible || settings.homePrizeVisible)) return fail(c, 404, "not_found");
     const { userId } = c.get("user");
-    const [positions, prizes] = await Promise.all([
+    const [{ positions }, prizes] = await Promise.all([
       loadStandings(settings, end.endedAt, userId),
       settings.homePrizeVisible ? repo.listPrizes() : Promise.resolve([]),
     ]);
@@ -45,6 +45,32 @@ export function registerRankingRoutes(app: Hono<Env>, ctx: AppContext) {
       ...(settings.homeRankVisible && rank !== undefined ? { rank } : {}),
       ...(settings.homePrizeVisible ? { prizes: mine } : {}),
     } satisfies StandingResponse);
+  });
+
+  // ホームでの発表で再生する、終了した時点までの全員の推移（#460）。順位の発表と再生の設定がどちらもオンで、終了した後だけ返す。
+  // 計算は順位と同じものを使い回し、名前・ポイントは推移の伏せる設定に従う
+  app.get("/me/standing/race", requireUser, async (c) => {
+    const [settings, end] = await Promise.all([repo.getSettings(), repo.getEventEnd()]);
+    if (!end || !settings.homeRankVisible || !settings.homeRaceVisible) return fail(c, 404, "not_found");
+    const { userId } = c.get("user");
+    const { ranking } = await loadStandings(settings, end.endedAt, userId);
+    // 終了した後の出来事は推移に入っていないので、終わりを終了した時刻にする（そこから今までの平らな所を再生しない）。
+    // 推移の最後の点（計算した時刻）と、終了した後に登録した人の始まりの点は、終了した時刻に寄せる
+    const clipped = ranking.ranking.map((e) => ({
+      ...e,
+      history: [...e.history.filter((h) => h.at < end.endedAt), { at: end.endedAt, points: e.points }],
+    }));
+    const race = toParticipantRanking(
+      { ranking: clipped, generatedAt: end.endedAt },
+      settings.trendHideNames,
+      settings.trendHidePoints,
+    );
+    // 参加者向けの一覧は、紐づけを解除した人と対象外の人を除いて並び順のまま作るので、同じ並びで自分の位置が分かる
+    const index = ranking.ranking
+      .filter((e) => e.status !== "unbound" && !e.excluded)
+      .findIndex((e) => e.userId === userId);
+    const me = index < 0 ? undefined : race.ranking[index]?.userId;
+    return c.json({ ...race, ...(me !== undefined ? { me } : {}) } satisfies AnnouncementRaceResponse);
   });
 
   // from（開始時刻）があれば、その時刻から後に入ったポイントだけで出す（#400）。形の正しくない時刻は 400

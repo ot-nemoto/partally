@@ -221,6 +221,11 @@ export interface Settings {
   homeRankVisible: boolean;
   /** イベントを終了した後、参加者のホーム画面に自分の順位の景品（画像・名前）を見せるか（終了していない間は見せない） */
   homePrizeVisible: boolean;
+  /**
+   * イベントを終了したとき、参加者のホーム画面で、順位の推移の再生とクラッカーの演出で順位を発表するか（#460）。
+   * 順位の発表（homeRankVisible）がオンのときだけ効く。名前・ポイントは推移の伏せる設定（trendHideNames・trendHidePoints）に従う
+   */
+  homeRaceVisible: boolean;
   /** イベントの日付（YYYY-MM-DD）。空なら日付を決めない（参加者の「いま」は毎日の時刻で判定する） */
   scheduleDate: string;
   /**
@@ -322,6 +327,14 @@ export interface StandingResponse {
   rank?: number;
   /** 自分の順位でもらえる景品（登録した順）。無ければ空 */
   prizes?: PrizeDto[];
+}
+
+/**
+ * ホームでの発表で再生する、イベントを終了した時点までの全員の推移（#460）。generatedAt は終了した時刻。
+ * me は一覧の中の自分の userId（名前を伏せるときは置き換えた ID）。順位の付かない人（対象外）には無い
+ */
+export interface AnnouncementRaceResponse extends ParticipantRankingResponse {
+  me?: string;
 }
 
 export interface PrizesResponse {
@@ -564,6 +577,8 @@ export interface EventAnnouncement {
   endedAt?: string;
   homeRankVisible?: boolean;
   homePrizeVisible?: boolean;
+  /** 結果発表の演出（#460）。終了した後に切り替えても、開いたままの画面が気づけるように入れる */
+  homeRaceVisible?: boolean;
 }
 
 export interface CurrentGameResponse {
