@@ -6,6 +6,7 @@ import {
   roundProgress,
   shuffle,
 } from "@partally/shared";
+import { currentAnswers } from "./current-answers.js";
 import {
   type GameRecord,
   InvalidStateError,
@@ -56,7 +57,7 @@ export function createRoundExpiry({ repo, now, rand, settle }: RoundExpiryDeps) 
     // （時間になった瞬間は参加者の確認が重なるので、それより後は待たない）
     const lotteries = ending.filter((g) => g.format === "lottery");
     const entryOf = async (g: GameRecord) =>
-      (await repo.listGameAnswersByGame(g.gameId)).filter((a) => a.entry && a.answeredAt <= endsAt);
+      currentAnswers(g, await repo.listGameAnswersByGame(g.gameId)).filter((a) => a.entry && a.answeredAt <= endsAt);
     const first = await Promise.all(lotteries.map(entryOf));
     const wait = lotteries.length > 0 && now().getTime() - Date.parse(endsAt) < LOTTERY_SETTLE_WINDOW_MS;
     if (wait) {

@@ -297,7 +297,7 @@ describe("API", () => {
       expect((await approve(admin, gameId, d.userId)).status).toBe(200);
     });
 
-    it("承認と判定をしないと終了できない。下書きに戻す・終了の取り消しで、参加は残り回答者と判定は消える", async () => {
+    it("承認と判定をしないと終了できない。下書きに戻す（開催中・終了のどちらからも）と、参加も回答者も判定も消える（#452）", async () => {
       const { admin, gameId, a, c } = await recruiting();
       const post = (action: string) => admin("POST", `/api/admin/games/${gameId}/${action}`);
       expect((await judge(admin, gameId, "correct")).status).toBe(409);
@@ -307,16 +307,21 @@ describe("API", () => {
       expect((await judge(admin, gameId, "maybe")).status).toBe(400);
 
       const stopped = (await post("stop")).body.game;
-      expect(stopped).toMatchObject({ status: "draft", answerCount: 3 });
+      expect(stopped).toMatchObject({ status: "draft", answerCount: 0, storedAnswerCount: 0 });
       expect(stopped.responderId).toBeUndefined();
       expect((await judge(admin, gameId, "correct")).status).toBe(409);
 
+      // 開始し直すと、希望者も観客もいない状態から募集する。前の希望者は承認できない
       await post("open");
+      expect((await current(a)).myRole).toBeUndefined();
+      expect((await approve(admin, gameId, a.userId)).status).toBe(409);
+      await join(a, gameId, "responder");
+      await join(c, gameId, "audience");
       await approve(admin, gameId, a.userId);
       await judge(admin, gameId, "wrong");
       expect(await gamePoints(c)).toBe(3);
       const undone = (await post("unconfirm")).body.game;
-      expect(undone).toMatchObject({ status: "draft", answerCount: 3 });
+      expect(undone).toMatchObject({ status: "draft", answerCount: 0, storedAnswerCount: 0 });
       expect(undone.responderId).toBeUndefined();
       expect(undone.verdict).toBeUndefined();
       expect(await gamePoints(c)).toBe(0);
@@ -441,7 +446,7 @@ describe("API", () => {
         expect((await judge(admin, last, "wrong")).body.game).toMatchObject({ status: "confirmed", verdict: "wrong" });
         expect(await Promise.all([a, b, c].map(gamePoints))).toEqual([5, 3, 3]);
 
-        // 終了を取り消すと、全問の回答者と判定が消え、参加は残る
+        // 下書きに戻すと、全問の回答者と判定と参加が消える
         expect((await rounds(admin, `${roundId}/unconfirm`)).status).toBe(200);
         for (const id of [first, last]) {
           const game = await t.repo.getGame(id);
@@ -449,7 +454,7 @@ describe("API", () => {
           expect(game?.responderId).toBeUndefined();
           expect(game?.verdict).toBeUndefined();
         }
-        expect((await t.repo.getGameAnswer(a.userId, first))?.role).toBe("responder");
+        expect(await t.repo.getGameAnswer(a.userId, first)).toBeUndefined();
         expect(await Promise.all([a, b, c].map(gamePoints))).toEqual([0, 0, 0]);
       });
 
@@ -500,8 +505,10 @@ describe("API", () => {
           expect([game?.status, game?.responderId, game?.verdict]).toEqual(["draft", undefined, undefined]);
         }
         await rounds(admin, `${roundId}/open`);
-        expect(await current(a)).toMatchObject({ gameId: first, myRole: "responder", description: "" });
-        expect((await approve(admin, first, a.userId)).status).toBe(200);
+        const again = await current(a);
+        expect(again).toMatchObject({ gameId: first, description: "" });
+        expect(again.myRole).toBeUndefined();
+        expect((await approve(admin, first, a.userId)).status).toBe(409);
       });
     });
 

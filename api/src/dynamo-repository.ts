@@ -95,6 +95,12 @@ const BATCH_WRITE_MAX = 25;
 const ADMIN_LOGIN_PK = "ADMIN_LOGIN";
 const BATCH_GET_MAX = 100;
 
+/** 下書きに戻したゲームの答えを消すときに、同時に送る数 */
+const CLEAR_ANSWERS_PARALLEL = 25;
+
+/** gameStatusUpdate が statusUpdate にそのまま渡す項目 */
+type GameStatusUpdateRest = [at: string, drawOrder?: string[], confirmedAt?: string, judgement?: ChallengeJudgement];
+
 export class DynamoRepository implements Repository {
   constructor(
     private readonly client: DynamoDBDocumentClient,
@@ -1080,6 +1086,14 @@ export class DynamoRepository implements Repository {
     };
   }
 
+  /** ゲームの状態の更新。開始するときは、この時刻からの答えだけを数えるように記録する（#452） */
+  private gameStatusUpdate(gameId: string, from: GameStatus, to: GameStatus, ...rest: GameStatusUpdateRest) {
+    const update = this.statusUpdate(keys.game(gameId), from, to, ...rest);
+    // 開始は下書きからだけなので REMOVE は付かない
+    if (to === "open") update.UpdateExpression += ", answersFrom = :at";
+    return update;
+  }
+
   async setResponder(gameId: string, from: string | undefined, to: string | undefined, at: string) {
     return this.updateChallenge(gameId, {
       UpdateExpression: `SET updatedAt = :at${to === undefined ? " REMOVE responderId" : ", responderId = :responder"}`,
@@ -1143,7 +1157,7 @@ export class DynamoRepository implements Repository {
     judgement?: ChallengeJudgement,
   ) {
     if (from === to) throw new InvalidStateError();
-    const update = this.statusUpdate(keys.game(gameId), from, to, at, drawOrder, at, judgement);
+    const update = this.gameStatusUpdate(gameId, from, to, at, drawOrder, at, judgement);
     try {
       if (to === "open") {
         // 開催中の印を「無いこと」を条件に作り、開催中を 1 つに限る（クイズの出題中と同じ）
@@ -1351,7 +1365,7 @@ export class DynamoRepository implements Repository {
             ...(marker ? [marker] : []),
             { Update: roundUpdate },
             ...round.gameIds.map((gameId) => ({
-              Update: this.statusUpdate(keys.game(gameId), from, to, at, drawOrders[gameId]),
+              Update: this.gameStatusUpdate(gameId, from, to, at, drawOrders[gameId]),
             })),
           ],
         }),
@@ -1429,7 +1443,7 @@ export class DynamoRepository implements Repository {
             ...(markerItem ? [markerItem] : []),
             { Update: roundUpdate },
             ...step.games.map((g) => ({
-              Update: this.statusUpdate(keys.game(g.gameId), g.from, g.to, at, g.drawOrder, step.confirmedAt),
+              Update: this.gameStatusUpdate(g.gameId, g.from, g.to, at, g.drawOrder, step.confirmedAt),
             })),
           ],
         }),
@@ -1482,7 +1496,12 @@ export class DynamoRepository implements Repository {
       expected === undefined
         ? {}
         : expected.answeredAt === undefined
-          ? { ConditionExpression: "attribute_not_exists(PK)" }
+          ? expected.staleBefore === undefined
+            ? { ConditionExpression: "attribute_not_exists(PK)" }
+            : {
+                ConditionExpression: "attribute_not_exists(PK) OR answeredAt < :staleBefore",
+                ExpressionAttributeValues: { ":staleBefore": expected.staleBefore },
+              }
           : {
               ConditionExpression: `answeredAt = :expected${missCheck?.expression ?? ""}`,
               ExpressionAttributeValues: { ":expected": expected.answeredAt, ...missCheck?.values },
@@ -1527,6 +1546,29 @@ export class DynamoRepository implements Repository {
 
   async listGameAnswersByGame(gameId: string) {
     return (await this.queryGsi1(`GANSWERS#${gameId}`)).map(toGameAnswerRecord);
+  }
+
+  async clearGameAnswers(gameId: string, before: string) {
+    const answers = (await this.listGameAnswersByGame(gameId)).filter((a) => a.answeredAt <= before);
+    // 一覧を読んだ後に開始し直して付いた新しい答えは消さないよう、1 件ずつ時刻を条件に消す（まとめて消す操作には条件を付けられない）
+    for (let i = 0; i < answers.length; i += CLEAR_ANSWERS_PARALLEL) {
+      await Promise.all(
+        answers.slice(i, i + CLEAR_ANSWERS_PARALLEL).map(async (a) => {
+          try {
+            await this.client.send(
+              new DeleteCommand({
+                TableName: this.tableName,
+                Key: keys.gameAnswer(a.userId, gameId),
+                ConditionExpression: "answeredAt <= :before",
+                ExpressionAttributeValues: { ":before": before },
+              }),
+            );
+          } catch (e) {
+            if (!isConditionalCheckFailed(e)) throw e;
+          }
+        }),
+      );
+    }
   }
 
   async getSettings(): Promise<Settings> {
@@ -1798,6 +1840,7 @@ function toGameRecord(item: Record<string, unknown>): GameRecord {
     createdAt: item.createdAt as string,
     updatedAt: item.updatedAt as string,
     openedAt: item.openedAt as string | undefined,
+    answersFrom: item.answersFrom as string | undefined,
     confirmedAt: item.confirmedAt as string | undefined,
   };
 }
