@@ -10,7 +10,7 @@ import {
 } from "@partally/shared";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { ApiError, errorMessage } from "../api";
-import { useT } from "../i18n";
+import { useNames, useT } from "../i18n";
 import { NumberField } from "./NumberField";
 
 /** 参加者がゲームに送る答え */
@@ -272,12 +272,15 @@ function ChallengeSection(props: {
   // 全員を観客にするゲームでは「観客として参加」を出さない（何も押さない人が観客になる。#457）
   const audienceAll = props.game.audienceAll === true;
   const t = useT();
+  const tn = useNames();
   if (responder) {
     return (
       <section className="card game-challenge-view" aria-live="polite">
         <p className="muted small">{t("回答者", "Responder")}</p>
         <p className="game-challenge-responder">
-          {responder.me ? t("あなたです！", "It’s you!") : t(`${responder.displayName} さん`, responder.displayName)}
+          {responder.me
+            ? t("あなたです！", "It’s you!")
+            : t(`${responder.displayName} さん`, tn.name(responder.displayName))}
         </p>
         <p className="small">
           {responder.me
@@ -399,6 +402,7 @@ function VoteSection(props: {
 }) {
   const { game, onClosed, loadCandidates, onPickedChange } = props;
   const t = useT();
+  const tn = useNames();
   const [candidates, setCandidates] = useState<GameCandidateDto[]>();
   const [loadError, setLoadError] = useState<string>();
   const [query, setQuery] = useState("");
@@ -442,7 +446,8 @@ function VoteSection(props: {
 
   const mine = candidates?.find((c) => c.userId === game.myTargetUserId);
   const q = fold(query);
-  const shown = candidates?.filter((c) => fold(c.displayName).includes(q));
+  // English では英語の二つ名で探せるようにし、日本語の二つ名でも見つかるようにする（#465）
+  const shown = candidates?.filter((c) => fold(c.displayName).includes(q) || fold(tn.name(c.displayName)).includes(q));
 
   if (game.myTargetUserId) {
     return (
@@ -450,7 +455,8 @@ function VoteSection(props: {
         <p aria-live="polite">
           {t("あなたの投票: ", "Your vote: ")}
           <strong className="game-vote-mine">
-            {mine?.displayName ?? (candidates ? t("（今は選べない人）", "(someone you can’t choose now)") : "…")}
+            {(mine && tn.name(mine.displayName)) ??
+              (candidates ? t("（今は選べない人）", "(someone you can’t choose now)") : "…")}
           </strong>
           {!mine && candidates && (
             <span className="muted small">
@@ -466,7 +472,8 @@ function VoteSection(props: {
     );
   }
 
-  const pickedName = candidates?.find((c) => c.userId === picked)?.displayName;
+  const pickedDisplayName = candidates?.find((c) => c.userId === picked)?.displayName;
+  const pickedName = pickedDisplayName && tn.name(pickedDisplayName);
   return (
     <section className="card">
       <input
@@ -496,7 +503,7 @@ function VoteSection(props: {
                 <span className="quiz-check" aria-hidden="true">
                   {selected ? "✓" : ""}
                 </span>
-                <span>{c.displayName}</span>
+                <span>{tn.name(c.displayName)}</span>
               </span>
             </button>
           );

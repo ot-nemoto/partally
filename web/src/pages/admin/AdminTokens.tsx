@@ -4,10 +4,11 @@ import { Link } from "react-router-dom";
 import { api, errorMessage } from "../../api";
 import { confirmDialog } from "../../components/ConfirmDialog";
 import { PageTitle } from "../../components/PageTitle";
-import { useLang, useT } from "../../i18n";
+import { useLang, useNames, useT } from "../../i18n";
 
 export function AdminTokens() {
   const t = useT();
+  const tn = useNames();
   const lang = useLang();
   const [tokens, setTokens] = useState<TokenDto[]>();
   const [count, setCount] = useState(10);
@@ -95,7 +96,7 @@ export function AdminTokens() {
               <tr key={tk.token}>
                 <td>{tk.label}</td>
                 <td>{tk.status === "bound" ? t("登録済み", "Registered") : t("未使用", "Unused")}</td>
-                <td>{tk.displayName ?? "-"}</td>
+                <td>{tk.displayName ? tn.name(tk.displayName) : "-"}</td>
                 <td>{tk.boundAt ? new Date(tk.boundAt).toLocaleString(lang === "en" ? "en-US" : "ja-JP") : "-"}</td>
                 <td>
                   <CopyLink url={`${location.origin}/q/${tk.token}`} label={tk.label} />

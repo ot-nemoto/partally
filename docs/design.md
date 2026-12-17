@@ -179,7 +179,7 @@ SSM Parameter Store の標準パラメータは無料。Lambda のコールド�
 | `pinFailures` | number? | 暗証番号を続けて間違えた回数。試す前に条件付きの `ADD` で数え（`pinFailures < 5` のときだけ）、合えば 0 に戻す。5 以上ならロック中 |
 | `createdAt` / `updatedAt` | string | |
 
-表示名は `〈二つ名〉名前`（例 `〈疾風の魔術師〉田中`）。
+表示名は `〈二つ名〉名前`（例 `〈疾風の魔術師〉田中`）。API は日本語の表示名を返し、英語の画面では、画面が〈〉の中の二つ名を英語にして出す（`@partally/shared` の `epithetInEnglish`・`displayNameInEnglish`。抽選の前半と後半の組み合わせだけを訳し、ほかはそのまま。#465）。
 
 **写真**
 

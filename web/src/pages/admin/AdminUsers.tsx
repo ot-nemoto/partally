@@ -6,7 +6,7 @@ import { Modal } from "../../components/Modal";
 import { PageTitle } from "../../components/PageTitle";
 import { StatusFilter, useShownStatuses } from "../../components/StatusFilter";
 import { SwitchField } from "../../components/SwitchField";
-import { useT } from "../../i18n";
+import { useNames, useT } from "../../i18n";
 
 const PIN_LABEL: Record<PinStatus, [ja: string, en: string]> = {
   none: ["未設定", "Not set"],
@@ -36,6 +36,7 @@ const DETAIL_VALUE: Record<DetailColumn, (u: UserDto) => number | undefined> = {
 
 export function AdminUsers() {
   const t = useT();
+  const tn = useNames();
   const { shown, toggle } = useShownStatuses("partally.admin.userColumns", DETAIL_COLUMNS, {
     initial: [],
     scrollToTop: false,
@@ -98,8 +99,8 @@ export function AdminUsers() {
     if (
       !(await confirmDialog(
         t(
-          `${user.displayName} と QR コードの紐づけを解除します。\n本人は再ログインできなくなり、その QR は新規登録用に戻ります。よろしいですか？`,
-          `Unlink ${user.displayName} from the QR code?\nThey won’t be able to log in again, and the QR code goes back to unused.`,
+          `${tn.name(user.displayName)} と QR コードの紐づけを解除します。\n本人は再ログインできなくなり、その QR は新規登録用に戻ります。よろしいですか？`,
+          `Unlink ${tn.name(user.displayName)} from the QR code?\nThey won’t be able to log in again, and the QR code goes back to unused.`,
         ),
       ))
     ) {
@@ -118,8 +119,8 @@ export function AdminUsers() {
     if (
       !(await confirmDialog(
         t(
-          `${user.displayName} の暗証番号のロックを解除します。よろしいですか？`,
-          `Unlock the PIN of ${user.displayName}?`,
+          `${tn.name(user.displayName)} の暗証番号のロックを解除します。よろしいですか？`,
+          `Unlock the PIN of ${tn.name(user.displayName)}?`,
         ),
       ))
     )
@@ -136,8 +137,8 @@ export function AdminUsers() {
     if (
       !(await confirmDialog(
         t(
-          `${user.displayName} の暗証番号を消します。\n次にログインしていない端末で QR コードを読み込んだ人が、新しい暗証番号を決められます。本人がその場で読み込むときに消してください。よろしいですか？`,
-          `Clear the PIN of ${user.displayName}?\nThe next person to scan the QR code on a device that isn’t logged in can set a new PIN, so do this only while they scan it in front of you.`,
+          `${tn.name(user.displayName)} の暗証番号を消します。\n次にログインしていない端末で QR コードを読み込んだ人が、新しい暗証番号を決められます。本人がその場で読み込むときに消してください。よろしいですか？`,
+          `Clear the PIN of ${tn.name(user.displayName)}?\nThe next person to scan the QR code on a device that isn’t logged in can set a new PIN, so do this only while they scan it in front of you.`,
         ),
       ))
     ) {
@@ -186,7 +187,7 @@ export function AdminUsers() {
           <tbody>
             {users?.map((u) => (
               <tr key={u.userId} className={u.status === "unbound" ? "dimmed" : undefined}>
-                <td>{u.displayName}</td>
+                <td>{tn.name(u.displayName)}</td>
                 <td className="num">
                   <strong>{u.points}</strong>
                 </td>

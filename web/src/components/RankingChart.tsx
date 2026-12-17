@@ -1,6 +1,6 @@
 import type { RankingEntryDto, RankingPointDto } from "@partally/shared";
 import { type PointerEvent, useEffect, useMemo, useRef, useState } from "react";
-import { useT } from "../i18n";
+import { useNames, useT } from "../i18n";
 import { formatTime, needsDate, valueAt } from "../rankingHistory";
 
 /** 色を付けて強調できる人数（色だけで見分けられるのは 10 色ほどまで）。ほかの人は灰色の線で描く */
@@ -48,6 +48,7 @@ export function RankingChart({
   hidePoints?: boolean;
 }) {
   const t = useT();
+  const tn = useNames();
   const [hover, setHover] = useState<number>();
   // 文字の大きさを保つため、viewBox で拡大縮小せず表示幅に合わせて描く
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -186,7 +187,7 @@ export function RankingChart({
         ))}
         {labels.map((l) => (
           <g key={l.entry.userId} className={`end-label${l.focused ? " focused" : ""}`}>
-            <title>{l.entry.displayName}</title>
+            <title>{tn.name(l.entry.displayName)}</title>
             {/* ずらした名前と線の終わりを細い灰色の線でつなぐ（色付きだと点が急に増えたように見える） */}
             {Math.abs(l.labelY - l.lineY) > 0.5 && (
               <line className="leader" x1={plotRight + 3} y1={l.lineY} x2={plotRight + 10} y2={l.labelY} />
@@ -216,7 +217,7 @@ export function RankingChart({
           {hoverValues.map((s) => (
             <div key={s.entry.userId} className="row">
               <span className="swatch" style={{ background: s.color }} />
-              <span className="tooltip-name">{s.entry.displayName}</span>
+              <span className="tooltip-name">{tn.name(s.entry.displayName)}</span>
               {!hidePoints && <strong>{s.points}</strong>}
             </div>
           ))}

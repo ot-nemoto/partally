@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, errorMessage } from "../../../api";
 import { confirmDialog } from "../../../components/ConfirmDialog";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
-import { people, pts, tr, useT } from "../../../i18n";
+import { people, pts, tr, useNames, useT } from "../../../i18n";
 
 /** 開催中に参加した人を読み直す間隔（参加者の画面の確認と同じくらい） */
 const REFRESH_MS = 3_000;
@@ -22,6 +22,7 @@ export function ChallengePanel(props: {
   const { game, busy, run } = props;
   const { gameId, status, responderId } = game;
   const t = useT();
+  const tn = useNames();
   const [data, setData] = useState<GameAnswersResponse>();
   const [error, setError] = useState<string>();
   const inRound = game.roundId !== undefined;
@@ -45,7 +46,8 @@ export function ChallengePanel(props: {
   }, [status, load]);
   useAutoRefresh(refresh, REFRESH_MS);
 
-  const nameOf = (a: { displayName?: string }) => a.displayName ?? t("（不明なユーザ）", "(unknown user)");
+  const nameOf = (a: { displayName?: string }) =>
+    a.displayName ? tn.name(a.displayName) : t("（不明なユーザ）", "(unknown user)");
   const joined = data?.answers.filter((a) => a.role === "responder" || a.role === "audience") ?? [];
   const candidates = joined.filter((a) => a.role === "responder");
   const responder = data?.answers.find((a) => a.userId === responderId);

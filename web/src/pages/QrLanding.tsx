@@ -2,7 +2,7 @@ import { PIN_LENGTH, type QrLoginResponse, type RegisterResponse, type UserDto }
 import { type FormEvent, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ApiError, api, errorMessage } from "../api";
-import { LanguageSwitch, useT } from "../i18n";
+import { LanguageSwitch, useNames, useT } from "../i18n";
 
 type State =
   | { kind: "loading" }
@@ -17,6 +17,7 @@ const pinPattern = new RegExp(`^\\d{${PIN_LENGTH}}$`);
 const toPin = (value: string) => value.normalize("NFKC").replace(/\D/g, "").slice(0, PIN_LENGTH);
 
 export function QrLanding() {
+  const tn = useNames();
   const { token = "" } = useParams();
   const navigate = useNavigate();
   const [state, setState] = useState<State>({ kind: "loading" });
@@ -227,7 +228,7 @@ export function QrLanding() {
       {state.kind === "registered" && (
         <section className="card reveal">
           <p className="muted">{t("あなたの二つ名は…", "Your title (二つ名) is…")}</p>
-          <p className="epithet">〈{state.user.epithet}〉</p>
+          <p className="epithet">〈{tn.epithet(state.user.epithet)}〉</p>
           <p className="name">{state.user.name}</p>
           <Link to="/" replace className="button primary">
             {t("はじめる", "Start")}

@@ -6,7 +6,7 @@ import { confirmDialog } from "../../components/ConfirmDialog";
 import { Lightbox } from "../../components/Lightbox";
 import { PageTitle } from "../../components/PageTitle";
 import { formatDateTime } from "../../format";
-import { useT } from "../../i18n";
+import { useNames, useT } from "../../i18n";
 
 const TABS: { status: PhotoStatus; label: [ja: string, en: string] }[] = [
   { status: "pending", label: ["確認待ち", "Pending"] },
@@ -16,6 +16,7 @@ const TABS: { status: PhotoStatus; label: [ja: string, en: string] }[] = [
 
 export function AdminPhotos() {
   const t = useT();
+  const tn = useNames();
   const [status, setStatus] = useState<PhotoStatus>("pending");
   const [photos, setPhotos] = useState<PhotoDto[]>();
   const [cursor, setCursor] = useState<string>();
@@ -135,7 +136,7 @@ export function AdminPhotos() {
             ) : (
               <div className="photo-tile photo-placeholder">{t("画像なし", "No image")}</div>
             )}
-            <p className="small">{p.uploaderName ?? t("（不明）", "(unknown)")}</p>
+            <p className="small">{p.uploaderName ? tn.name(p.uploaderName) : t("（不明）", "(unknown)")}</p>
             <p className="muted small">
               {formatDateTime(p.createdAt)}
               {p.status === "approved" && ` ・ ♥ ${p.favoriteCount}`}

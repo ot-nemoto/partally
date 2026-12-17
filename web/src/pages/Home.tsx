@@ -6,7 +6,7 @@ import { AnnouncementDialog } from "../components/AnnouncementDialog";
 import { CaptureButtons } from "../components/CaptureButtons";
 import { useParticipant } from "../components/ParticipantLayout";
 import { PrizeImage } from "../components/PrizeChips";
-import { useLang, useT } from "../i18n";
+import { useLang, useNames, useT } from "../i18n";
 import { subscribeQueue } from "../photos/queue";
 
 /** 自分の順位・景品を読めなかったときに、取り直すまでの間（この回数だけ取り直す） */
@@ -37,6 +37,7 @@ function markAnnounced(endedAt: string, userId: string) {
 const RACE_TIMEOUT_MS = 15_000;
 
 export function Home() {
+  const tn = useNames();
   const { user, rules, reloadUser } = useParticipant();
   const t = useT();
 
@@ -58,7 +59,7 @@ export function Home() {
   return (
     <>
       <section className="card profile">
-        <p className="epithet">〈{user.epithet}〉</p>
+        <p className="epithet">〈{tn.epithet(user.epithet)}〉</p>
         <p className="name">{user.name}</p>
       </section>
       <HomeStanding rules={rules} userId={user.userId} />
