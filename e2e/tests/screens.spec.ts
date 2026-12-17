@@ -1,3 +1,4 @@
+import { epithetInEnglish } from "@partally/shared";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
   ADMIN_PASSWORD,
@@ -44,7 +45,7 @@ test.afterEach(async ({ browser }) => {
 /** 画面が横にはみ出していない（横にスクロールしない） */
 const fitsWidth = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 
-test("P1 日本語・English の切り替えがその場で効き、再読み込みしても保たれる。入れた内容と二つ名は訳さない", async ({
+test("P1 日本語・English の切り替えがその場で効き、再読み込みしても保たれる。入れた内容は訳さず、抽選の二つ名は英語で出る（#465）", async ({
   browser,
 }) => {
   const a = await participant(browser, admin, unique("言語 見る"));
@@ -60,9 +61,11 @@ test("P1 日本語・English の切り替えがその場で効き、再読み込
   await expect(tabbar.getByRole("link", { name: "Home" })).toBeVisible();
   await expect(tabbar.getByRole("link", { name: "Everyone" })).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
-  // 名前と二つ名は、入れたまま（訳さない）
+  // 名前は入れたまま（訳さない）。抽選の二つ名は英語で出る（#465）
+  const english = epithetInEnglish(a.user.epithet);
+  expect(english).not.toBe(a.user.epithet);
   await expect(page.locator(".profile .name")).toHaveText(a.user.name);
-  await expect(page.locator(".profile .epithet")).toHaveText(`〈${a.user.epithet}〉`);
+  await expect(page.locator(".profile .epithet")).toHaveText(`〈${english}〉`);
 
   // 再読み込みしても英語のまま。幹事が入れた景品の名前は訳さない
   await page.reload();
@@ -76,6 +79,32 @@ test("P1 日本語・English の切り替えがその場で効き、再読み込
   await page.getByRole("group", { name: "Language / 言語" }).getByRole("button", { name: "日本語" }).click();
   await expect(tabbar.getByRole("link", { name: "ホーム" })).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("lang", "ja");
+  await expect(page.locator(".profile .epithet")).toHaveText(`〈${a.user.epithet}〉`);
+});
+
+test("P1 English の管理画面のユーザ一覧とランキングでは、抽選の二つ名が英語で出て、幹事が書き換えた二つ名はそのまま出る（#465）", async ({
+  browser,
+}) => {
+  const a = await participant(browser, admin, unique("英語の二つ名 一郎"));
+  const b = await participant(browser, admin, unique("英語の二つ名 二郎"));
+  const free = unique("E2E 自由な二つ名");
+  await admin.patch(`/admin/users/${b.user.userId}`, { epithet: free });
+  const { page: adm } = await adminPage(browser);
+  await adm.goto("/admin/users");
+  const row = (name: string) => adm.locator("tr", { hasText: name });
+  await expect(row(a.user.name)).toContainText(`〈${a.user.epithet}〉`);
+  await adm.getByRole("group", { name: "Language / 言語" }).getByRole("button", { name: "English" }).click();
+  await expect(row(a.user.name)).toContainText(`〈${epithetInEnglish(a.user.epithet)}〉${a.user.name}`);
+  await expect(row(b.user.name)).toContainText(`〈${free}〉${b.user.name}`);
+  // ランキングでも同じ（言語はブラウザに覚えているので、開き直しても English）
+  await adm.goto("/admin/ranking");
+  const rankingRow = (name: string) => adm.locator(".ranking-table tr", { hasText: name });
+  await expect(rankingRow(a.user.name)).toContainText(`〈${epithetInEnglish(a.user.epithet)}〉${a.user.name}`);
+  await expect(rankingRow(b.user.name)).toContainText(`〈${free}〉${b.user.name}`);
+  await adm.goto("/admin/users");
+  // 日本語に戻すと、日本語の二つ名に戻る
+  await adm.getByRole("group", { name: "Language / 言語" }).getByRole("button", { name: "日本語" }).click();
+  await expect(row(a.user.name)).toContainText(`〈${a.user.epithet}〉${a.user.name}`);
 });
 
 test("P2 管理画面のログイン画面とメニュー、QR の登録の画面でも、日本語・English を切り替えられる", async ({
