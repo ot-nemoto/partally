@@ -302,8 +302,8 @@ function LotteryAnswers(props: { game: GameDto; answers: GameAnswersResponse["an
       {missed.length > 0 && (
         <p className="muted small">
           {t(
-            `抽選に入っていない参加者（${missed.length} 人）: ${missed.map((a) => names.get(a.userId)).join("、")}。紐づけを解除した人と、終了の直前に参加して間に合わなかった人です。入れるなら終了を取り消して開始し直してもう一度終了します（引き直しになります）。`,
-            `Entrants not in the draw (${missed.length}): ${missed.map((a) => names.get(a.userId)).join(", ")}. These are unlinked people and people who entered just before ending. To include them, undo ending, start it again and end it (this redraws).`,
+            `抽選に入っていない参加者（${missed.length} 人）: ${missed.map((a) => names.get(a.userId)).join("、")}。紐づけを解除した人と、終了の直前に参加して間に合わなかった人です。入れるには、下書きに戻して開始し直し、全員にもう一度参加してもらってください（引き直しになります）。`,
+            `Entrants not in the draw (${missed.length}): ${missed.map((a) => names.get(a.userId)).join(", ")}. These are unlinked people and people who entered just before ending. To include them, return it to draft, start it again and have everyone enter again (this redraws).`,
           )}
         </p>
       )}

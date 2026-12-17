@@ -445,7 +445,7 @@ test.describe("管理画面のタイムライン", () => {
     await expect.poll(async () => (await mustGetItem(name)).startMinute).toBe(8 * 60);
   });
 
-  test("P1 ラウンドの列を押してラウンドを選ぶと、ラウンドの項目ができ、ブロックにラウンドの状態が出て、ロック中でもブロックから開始・次の問題へ・下書きに戻す・終了・終了の取り消しができる。参加者には出ない（#381・#388）", async ({
+  test("P1 ラウンドの列を押してラウンドを選ぶと、ラウンドの項目ができ、ブロックにラウンドの状態が出て、ロック中でもブロックから開始・次の問題へ・下書きに戻す・終了（終了した後も下書きに戻す）ができる。参加者には出ない（#381・#388）", async ({
     browser,
   }) => {
     const quiz = async (name: string) =>
@@ -539,7 +539,7 @@ test.describe("管理画面のタイムライン", () => {
     await expect(ops.locator("header")).toContainText("2 問中 2 問目を出しています");
     await ops.getByRole("button", { name: "下書きに戻す" }).click();
     await expect(adm.locator("dialog.confirm-dialog[open]")).toContainText(
-      `「${roundName}」の全問を下書きに戻します。答えは残ります。終了した 1 問で入ったポイントは消えます。`,
+      /開催をやめて、全問を下書きに戻します。\s*終了した 1 問で入ったポイントが消えます。/,
     );
     await acceptConfirm(adm);
     await expect(ops.locator("header .status")).toHaveText("下書き");
@@ -557,8 +557,8 @@ test.describe("管理画面のタイムライン", () => {
     await expect(status).toContainText(`${roundName}（終了）`);
     expect([await statusOf(q1.gameId), await statusOf(q2.gameId)]).toEqual(["confirmed", "confirmed"]);
 
-    // 終了の取り消し
-    await ops.getByRole("button", { name: "終了を取り消す" }).click();
+    // 終了したラウンドを下書きに戻す
+    await ops.getByRole("button", { name: "下書きに戻す" }).click();
     await acceptConfirm(adm);
     await expect(ops.locator("header .status")).toHaveText("下書き");
     expect([await statusOf(q1.gameId), await statusOf(q2.gameId)]).toEqual(["draft", "draft"]);
