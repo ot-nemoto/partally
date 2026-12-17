@@ -9,6 +9,7 @@ import { AdminLogin } from "./pages/admin/AdminLogin";
 import { AdminPhotos } from "./pages/admin/AdminPhotos";
 import { AdminPrizes } from "./pages/admin/AdminPrizes";
 import { AdminRanking } from "./pages/admin/AdminRanking";
+import { AdminResults } from "./pages/admin/AdminResults";
 import { AdminSchedule } from "./pages/admin/AdminSchedule";
 import { AdminSettings } from "./pages/admin/AdminSettings";
 import { AdminTokens } from "./pages/admin/AdminTokens";
@@ -58,6 +59,7 @@ function AppRoutes() {
         <Route path="users" element={<AdminUsers />} />
         <Route path="ranking" element={<AdminRanking />} />
         <Route path="trend" element={<AdminTrend />} />
+        <Route path="result" element={<AdminResults />} />
         <Route path="tokens" element={<AdminTokens />} />
         <Route path="photos" element={<AdminPhotos />} />
         <Route path="quizzes" element={<Navigate to="/admin/games" replace />} />

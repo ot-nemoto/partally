@@ -341,9 +341,10 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
         const shown =
           game.format === "result"
             ? awards
-            : // 選択肢から選ぶ形式は、誰がどれを選んだか（多数決は各側の人数も）を参加者に見せない
+            : // 選択肢から選ぶ形式は、誰がどれを選んだかを参加者に見せない（多数決の人数は choiceCounts で見せる。#469）
               // 代表チャレンジは回答者を responder で返す（不正解のときに、観客の全員の名前を並べない）
-              ["quiz", "dobon", "majority", "challenge"].includes(game.format)
+              // 数値予想は全員の答えの分布（numberValues）と自分の順位を見せ、順位ごとの人は並べない（長くなるため。#474）
+              ["quiz", "dobon", "majority", "challenge", "number"].includes(game.format)
               ? []
               : awards.filter((a) => a.points > 0 && a.slotName !== "投票");
         // 多数決の結果（多数派・少数派の選択肢。すべて同じ票数なら引き分け）
@@ -417,6 +418,24 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
             : {}),
           ...(myAward && game.format !== "quiz" && game.format !== "challenge" ? { myResult: myAward.slotName } : {}),
           winners: winners.map(({ label, names }) => ({ label, names })),
+          // 分布と人数は、名前を付けずに数だけ返す（#469）
+          ...(game.format === "number"
+            ? {
+                numberValues: answers
+                  .map((a) => a.value)
+                  .filter((v): v is number => v !== undefined)
+                  .sort((x, y) => x - y),
+              }
+            : {}),
+          ...(game.format === "majority"
+            ? {
+                choiceCounts: game.choices.map((ch, i) => ({
+                  text: ch.text,
+                  count: majority[i]?.votes ?? 0,
+                  ...(mine?.choiceId === ch.choiceId ? { mine: true as const } : {}),
+                })),
+              }
+            : {}),
         };
       },
     );

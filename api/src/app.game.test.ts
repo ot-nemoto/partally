@@ -97,16 +97,49 @@ describe("API", () => {
           [b, { value: 30 }],
         ],
       );
+      const c = await participant("佐藤");
+      const m = await run(
+        {
+          format: "majority",
+          name: "M",
+          majorityPoints: 10,
+          minorityPoints: 0,
+          choices: ["犬", "猫", "鳥"].map((text) => ({ text, points: 0 })),
+        },
+        (g) => [
+          [a, { choiceId: g.choices[1].choiceId }],
+          [b, { choiceId: g.choices[0].choiceId }],
+          [c, { choiceId: g.choices[0].choiceId }],
+        ],
+      );
       await t.roundOf([q]);
       await t.roundOf([n]);
-      const [quiz, number] = await t.gameResults(a.request);
+      await t.roundOf([m]);
+      const [quiz, number, majority] = await t.gameResults(a.request);
       expect(quiz).toEqual(
         expect.objectContaining({ correct: "北海道", myAnswer: "沖縄", myCorrect: false, answered: true, winners: [] }),
       );
       expect(quiz).not.toHaveProperty("myResult");
       expect(number).toMatchObject({ correct: "40", myAnswer: "45", myResult: "1 位（予想 45）", answered: true });
-      expect(number.winners.map((w: any) => w.label)).toEqual(["1 位（予想 45）"]);
+      // 数値予想は、順位ごとの人を並べない（自分の順位と全員の答えの分布で見せる。#474）
+      expect(number.winners).toEqual([]);
       expect((await t.gameResults(b.request))[0]).toMatchObject({ myCorrect: true });
+
+      // 数値予想は全員の答えた数（小さい順）、多数決は選択肢ごとの人数と自分の選択肢を、名前を付けずに返す（#469）
+      expect(number.numberValues).toEqual([30, 45]);
+      expect(majority.choiceCounts).toEqual([
+        { text: "犬", count: 2 },
+        { text: "猫", count: 1, mine: true },
+        { text: "鳥", count: 0 },
+      ]);
+      expect((await t.gameResults(b.request))[2].choiceCounts.filter((x: any) => x.mine)).toEqual([
+        { text: "犬", count: 2, mine: true },
+      ]);
+      for (const g of [number, majority]) {
+        for (const p of [a, b, c]) expect(JSON.stringify(g)).not.toContain(p.userId);
+      }
+      expect(quiz).not.toHaveProperty("numberValues");
+      expect(quiz).not.toHaveProperty("choiceCounts");
     });
 
     it("作った・直したゲームは下書きのままではポイントに入らず、確定すると入り、取り消すと消える", async () => {

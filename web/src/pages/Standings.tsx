@@ -11,6 +11,7 @@ import {
 } from "@partally/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api, errorMessage } from "../api";
+import { MajorityCounts, NumberDistribution, resultStamp } from "../components/GameResultCharts";
 import { useParticipant } from "../components/ParticipantLayout";
 import { PrizeImage } from "../components/PrizeChips";
 import { RankingBars } from "../components/RankingBars";
@@ -151,8 +152,15 @@ function GameResultsView() {
 function GameResultCard({ game: g, mine, lang }: { game: GameResultDto; mine?: string; lang: Lang }) {
   const t = useT();
   const tn = useNames();
+  const stamp = resultStamp(g);
   return (
-    <li className="card game-result">
+    <li className={`card game-result${stamp === undefined ? "" : " has-stamp"}`}>
+      {/* 正解・不正解のスタンプ（#469）。同じことは下の表に文字で出しているので、読み上げからは外す */}
+      {stamp !== undefined && (
+        <span className={`result-stamp ${stamp ? "is-correct" : "is-wrong"}`} aria-hidden="true">
+          {stamp ? t("正解", "Correct") : t("不正解", "Wrong")}
+        </span>
+      )}
       <h4>
         {g.name}
         <span className="game-format small">{gameFormatLabel(g.format, lang)}</span>
@@ -196,6 +204,8 @@ function GameResultCard({ game: g, mine, lang }: { game: GameResultDto; mine?: s
           </>
         )}
       </dl>
+      {g.format === "number" && <NumberDistribution game={g} />}
+      {g.format === "majority" && <MajorityCounts game={g} />}
       {g.winners.length > 0 && (
         <ul className="game-result-awards">
           {g.winners.map((w) => (

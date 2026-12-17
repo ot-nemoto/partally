@@ -27,6 +27,11 @@
   --schedule-orange: #ea580c;
   --schedule-yellow: #ca8a04;
   --schedule-green: #16a34a;
+  /* 「回答済」の印の背景（白い小さな文字を載せるので、スケジュールの緑より濃くする。#468） */
+  --answered-bg: #15803d;
+  /* ゲームの結果の正解・不正解のスタンプ（#469） */
+  --stamp-correct: #dc2626;
+  --stamp-wrong: #2563eb;
   --schedule-cyan: #0891b2;
   --schedule-blue: #2563eb;
   --schedule-purple: #9333ea;
@@ -49,6 +54,9 @@
     --schedule-orange: #fb923c;
     --schedule-yellow: #facc15;
     --schedule-green: #4ade80;
+    --answered-bg: #4ade80;
+    --stamp-correct: #f87171;
+    --stamp-wrong: #60a5fa;
     --schedule-cyan: #22d3ee;
     --schedule-blue: #60a5fa;
     --schedule-purple: #c084fc;
@@ -623,11 +631,6 @@ tr.dimmed .ranking-bar,
   font-size: 2rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-}
-
-.race-actions {
-  display: flex;
-  gap: 0.5rem;
 }
 
 .race-progress {
@@ -1776,6 +1779,12 @@ textarea {
 .status-open {
   background: var(--accent);
   color: var(--accent-text);
+}
+
+/* 判定した、出題中の代表チャレンジ（#468）。出題中・終了と見分けられる緑 */
+.status-answered {
+  background: var(--answered-bg);
+  color: var(--surface);
 }
 
 .quiz-admin-choices {
@@ -3530,6 +3539,164 @@ table.import-table td.nowrap {
   margin: 0;
 }
 
+/* 正解・不正解のスタンプ（#469）。カードの右上に、少し傾けた判子のように重ねる */
+.game-result {
+  position: relative;
+}
+
+/* スタンプの下に文字が潜らないよう、見出しと表の右を空ける（細い画面で長い答えや名前が来ても） */
+.game-result.has-stamp h4,
+.game-result.has-stamp .game-result-rows {
+  padding-right: 4.75rem;
+}
+
+.result-stamp {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.75rem;
+  display: grid;
+  place-items: center;
+  width: 4.25rem;
+  height: 4.25rem;
+  border: 3px double currentColor;
+  border-radius: 50%;
+  font-size: 0.85rem;
+  font-weight: 800;
+  white-space: nowrap;
+  transform: rotate(-14deg);
+  opacity: 0.9;
+  pointer-events: none;
+}
+
+.result-stamp.is-correct {
+  color: var(--stamp-correct);
+}
+
+.result-stamp.is-wrong {
+  color: var(--stamp-wrong);
+}
+
+/* 数値予想の分布と、多数決の人数（#469）。自分のところは --accent で示す */
+.result-chart {
+  margin: 0 0 0.5rem;
+}
+
+.number-distribution figcaption {
+  margin-bottom: 0.25rem;
+}
+
+.number-distribution-plot {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 4.5rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.number-distribution-bin {
+  flex: 1;
+  min-width: 0;
+  border-radius: 2px 2px 0 0;
+  background: var(--muted);
+  opacity: 0.45;
+}
+
+.number-distribution-bin.mine {
+  background: var(--accent);
+  opacity: 1;
+}
+
+.number-distribution-correct {
+  position: absolute;
+  top: -0.25rem;
+  bottom: 0;
+  width: 0;
+  border-left: 2px dashed var(--gold);
+}
+
+.number-distribution-axis {
+  display: flex;
+  justify-content: space-between;
+}
+
+.number-distribution-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin: 0.25rem 0 0;
+}
+
+.legend-correct::before,
+.legend-mine::before {
+  content: "";
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.75rem;
+  margin-right: 0.3rem;
+  vertical-align: -0.1rem;
+}
+
+.legend-correct::before {
+  border-left: 2px dashed var(--gold);
+  width: 0;
+}
+
+.legend-mine::before {
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.majority-counts {
+  display: grid;
+  /* 選択肢の文字が長くても棒が見えるよう、文字の列は幅の 45% までにする */
+  grid-template-columns: fit-content(45%) 1fr auto;
+  align-items: center;
+  gap: 0.35rem 0.6rem;
+  padding: 0;
+  list-style: none;
+}
+
+.majority-counts li {
+  display: contents;
+}
+
+.majority-counts-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  overflow-wrap: anywhere;
+}
+
+.majority-counts li.mine .majority-counts-text {
+  font-weight: 700;
+}
+
+.majority-counts-you {
+  padding: 0 0.4rem;
+  border-radius: 0.25rem;
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.majority-counts-bar {
+  height: 0.75rem;
+  border-radius: 2px;
+  background: var(--border);
+}
+
+.majority-counts-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--muted);
+}
+
+.majority-counts li.mine .majority-counts-bar span {
+  background: var(--accent);
+}
+
 /* ラウンドの問題（参加者の画面。順に並べる） */
 .round-games {
   display: grid;
@@ -3956,4 +4123,86 @@ table.import-table td.nowrap {
   .announce-rank {
     animation: none;
   }
+}
+
+/* 結果発表（#470）。会場のスクリーンに映すので、終了のボタンと 1〜5 位を大きく出す */
+.results-start {
+  display: grid;
+  justify-items: center;
+  gap: 1rem;
+  margin: 3rem auto;
+  max-width: 40rem;
+  text-align: center;
+}
+
+.results-end {
+  min-height: 3.5rem;
+  padding: 0 2.5rem;
+  font-size: 1.25rem;
+}
+
+.results-top {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0 0 1.5rem;
+  padding: 0;
+  list-style: none;
+}
+
+.results-top-row {
+  display: grid;
+  grid-template-columns: 5rem 1fr auto;
+  align-items: center;
+  gap: 1rem;
+  font-size: 1.25rem;
+  animation: results-top-in 0.5s ease both;
+}
+
+/* 出す順番（遅らせる時間）は画面で行ごとに決める（5 位から順に、最後に 1 位） */
+.results-top-1 {
+  border-color: var(--gold);
+  font-size: 1.6rem;
+}
+
+@keyframes results-top-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.75rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .results-top-row {
+    animation: none;
+  }
+}
+
+.results-top-rank {
+  font-weight: 800;
+  color: var(--gold);
+}
+
+.results-top-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 700;
+}
+
+.results-top-points {
+  white-space: nowrap;
+}
+
+.results-ended {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.results-ended p {
+  margin: 0;
 }

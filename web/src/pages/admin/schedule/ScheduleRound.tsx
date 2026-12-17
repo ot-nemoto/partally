@@ -7,6 +7,7 @@ import {
   ROUND_STATUS_LABEL,
   RoundChallenge,
   RoundControls,
+  RoundGameMark,
   RoundStopButtons,
   roundView,
   useRoundActions,
@@ -98,11 +99,7 @@ export function ScheduleRoundDialog(props: {
                 {view.games.map((g) => (
                   <li key={g.gameId}>
                     {g.name}
-                    {view.markOf(g) && (
-                      <span className={`status status-${g.status} small`}>
-                        {g.status === "open" ? t("出題中", "Live") : t("終了", "Ended")}
-                      </span>
-                    )}
+                    <RoundGameMark mark={view.markOf(g)} />
                   </li>
                 ))}
               </ol>

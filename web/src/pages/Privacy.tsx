@@ -99,8 +99,8 @@ export function Privacy() {
         </li>
         <li>
           {t(
-            "ゲームの結果を公開したとき：ゲームごとに、点数が入った人のお名前と二つ名（優勝などの枠、上位の順位、合言葉に正解した人、抽選の当選、票が入った人など。クイズでは出ません）と、正解。代表チャレンジでは、回答者のお名前と二つ名、その答えが正解だったか",
-            "When game results are shown: for each game, the names and titles of people who got points (such as winners, top ranks, people who found the keyword, lottery winners, or people who got votes; not for quizzes), and the correct answer. For challenge games, the responder’s name and title and whether the answer was correct",
+            "ゲームの結果を公開したとき：ゲームごとに、点数が入った人のお名前と二つ名（優勝などの枠、上位の順位、合言葉に正解した人、抽選の当選、票が入った人など。クイズ・ドボン・多数決・数値予想では出ません）と、正解。代表チャレンジでは、回答者のお名前と二つ名、その答えが正解だったか。多数決では選択肢ごとの人数、数値予想では全員の答えた数（誰の答えかは出ません）",
+            "When game results are shown: for each game, the names and titles of people who got points (such as winners, top ranks, people who found the keyword, lottery winners, or people who got votes; not for quiz, bust, majority or number games), and the correct answer. For challenge games, the responder’s name and title and whether the answer was correct. For majority games, how many people chose each option, and for number games, everyone’s numbers (without saying whose)",
           )}
         </li>
         <li>

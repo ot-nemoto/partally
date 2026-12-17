@@ -603,7 +603,7 @@ test.describe("管理画面のタイムライン", () => {
     const next = ops.getByRole("button", { name: "次の問題へ" });
 
     /** 一郎が回答者を希望し、ダイアログの中で承認して「正解」と判定する */
-    const judge = async (gameId: string) => {
+    const judge = async (gameId: string, name: string) => {
       const res = await a.page.request.put(`/api/game/${gameId}/answer`, { data: { role: "responder" } });
       expect(res.ok()).toBe(true);
       const candidates = ops.locator(".game-challenge-candidates li");
@@ -613,13 +613,15 @@ test.describe("管理画面のタイムライン", () => {
       await ops.getByRole("button", { name: "正解", exact: true }).click();
       await acceptConfirm(adm);
       await expect(ops.locator(".game-challenge-verdict strong")).toHaveText("正解");
+      // 判定した問題は、並びの印が「回答済」になる（#468）
+      await expect(ops.locator(".round-card-games li", { hasText: name }).locator(".status")).toHaveText("回答済");
     };
 
     await ops.getByRole("button", { name: "開始" }).click();
     await acceptConfirm(adm);
     await expect(ops.locator("header")).toContainText("3 問中 1 問目を出しています");
     await expect(next).toBeDisabled();
-    await judge(c1.gameId);
+    await judge(c1.gameId, c1.name);
     await next.click();
     await acceptConfirm(adm);
     // クイズの間は、承認・判定の欄が出ない
@@ -630,7 +632,7 @@ test.describe("管理画面のタイムライン", () => {
     await expect(ops.locator("header")).toContainText("3 問中 3 問目を出しています");
     const end = ops.getByRole("button", { name: "終了", exact: true });
     await expect(end).toBeDisabled();
-    await judge(c2.gameId);
+    await judge(c2.gameId, c2.name);
     await end.click();
     await acceptConfirm(adm);
     await expect(ops.locator("header .status")).toHaveText("終了");

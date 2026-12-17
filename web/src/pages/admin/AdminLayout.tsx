@@ -65,6 +65,7 @@ function AdminNav({ className }: { className: string }) {
       <NavLink to="/admin/users">User</NavLink>
       <NavLink to="/admin/ranking">Ranking</NavLink>
       <NavLink to="/admin/trend">Trend</NavLink>
+      <NavLink to="/admin/result">Result</NavLink>
       <NavLink to="/admin/photos">Photo</NavLink>
       <NavLink to="/admin/games">Game</NavLink>
       <NavLink to="/admin/prizes">Prize</NavLink>

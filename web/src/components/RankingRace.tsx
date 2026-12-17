@@ -11,20 +11,17 @@ const ROW_HEIGHT = 44;
 /**
  * 順位の推移を再生するバーチャートレース。時刻を進めながら、その時点で登録済みの全員を横棒で並べる。
  * 抜いた・抜かれたで行が上下に動き、最後は今のランキングと同じ並びで止まる。
- * 管理画面では「停止」「もう一度」「表に戻る」を出す。参加者のホームでの発表（#460）では、ボタンは呼ぶ側が出し、
- * me の行を目立たせて、スクロールできる枠（.race-scroll）の中で自分の行を追う。終わると onDone を呼ぶ
+ * ボタン（飛ばす・もう一度など）は呼ぶ側が出す（管理画面の結果発表 #470、参加者のホームでの発表 #460）。
+ * ホームでは me の行を目立たせて、スクロールできる枠（.race-scroll）の中で自分の行を追う。終わると onDone を呼ぶ
  */
 export function RankingRace({
   data,
-  onClose,
   me,
   hidePoints = false,
   still = false,
   onDone,
 }: {
   data: RankingResponse;
-  /** 管理画面のボタン（停止・表に戻る）。無ければボタンを出さない */
-  onClose?: () => void;
   /** 目立たせる自分の userId */
   me?: string;
   /** ポイントの数字を出さない（棒の長さだけを見せる） */
@@ -60,9 +57,6 @@ export function RankingRace({
   const withDate = needsDate(endTime - startTime);
 
   const [time, setTime] = useState(still ? endTime : startTime);
-  /** 「もう一度」で増やして再生し直す */
-  const [round, setRound] = useState(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: round は再生し直すためだけに見る
   useEffect(() => {
     if (still) return;
     let frame = 0;
@@ -74,7 +68,7 @@ export function RankingRace({
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [round, startTime, endTime, still]);
+  }, [startTime, endTime, still]);
   const done = time >= endTime;
   // 終わったことを 1 回だけ知らせる（呼ぶ側の関数が描くたびに変わっても、知らせ直さない）
   const onDoneRef = useRef(onDone);
@@ -101,16 +95,6 @@ export function RankingRace({
   const max = Math.max(1, standings[0]?.points ?? 0);
   const progress = endTime > startTime ? (time - startTime) / (endTime - startTime) : 1;
 
-  // 下までスクロールした所で押しても、表や再生の始まりが見えるよう画面の上へ戻す
-  function replay() {
-    window.scrollTo({ top: 0 });
-    setRound((r) => r + 1);
-  }
-  function close() {
-    window.scrollTo({ top: 0 });
-    onClose?.();
-  }
-
   // 自分の行が、スクロールできる枠の真ん中あたりに見えるように追う（行が動くたびに）
   const boardRef = useRef<HTMLDivElement>(null);
   const myIndex = me === undefined ? undefined : positions.get(me)?.index;
@@ -132,24 +116,6 @@ export function RankingRace({
       <div className="race-sticky">
         <div className="race-head">
           <span className="race-time">{formatTime(time, withDate)}</span>
-          {onClose && (
-            <div className="race-actions">
-              {done ? (
-                <>
-                  <button type="button" className="primary" onClick={replay}>
-                    {t("もう一度", "Replay")}
-                  </button>
-                  <button type="button" onClick={close}>
-                    {t("表に戻る", "Back to table")}
-                  </button>
-                </>
-              ) : (
-                <button type="button" onClick={close}>
-                  {t("停止", "Stop")}
-                </button>
-              )}
-            </div>
-          )}
         </div>
         <div className="race-progress" aria-hidden="true">
           <div style={{ width: `${progress * 100}%` }} />

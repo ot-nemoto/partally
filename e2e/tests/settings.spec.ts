@@ -6,11 +6,13 @@ import {
   adminApi,
   adminPage,
   choosePhoto,
+  endEventOnScreen,
   homePoints,
   issueToken,
   jpeg,
   participant,
   postPhoto,
+  reopenEventOnScreen,
   stopOpenGamesAndRounds,
   unique,
   updateSettings,
@@ -376,14 +378,33 @@ test.describe("参加者への公開", () => {
       "正解パーティーあなた正解できませんでした",
     );
     await expect(card(lottery.name).locator(".game-result-rows")).toHaveText("あなた参加していません");
-    // 多数決は多数派・少数派と自分の側（誰がどちらかは出ない）。数値予想・投票は、自分の順位と、点数が入った順位の人
+    // 多数決は多数派・少数派と自分の側（誰がどちらかは出ない）。数値予想は自分の順位、投票は自分の順位と、点数が入った順位の人
     await expect(card(majority.name).locator(".game-result-rows")).toHaveText(
       /^結果多数派: 犬派 \/ 少数派: 猫派あなた犬派\s*多数派（犬派）$/,
     );
     await expect(card(majority.name).locator(".game-result-awards")).toHaveCount(0);
+    // 正解・不正解のスタンプは、クイズ（自分の正誤）と合言葉（正解できたか）にだけ出る（#469）
+    await expect(card(quiz.name).locator(".result-stamp")).toHaveText("正解");
+    await expect(card(quiz.name).locator(".result-stamp")).toHaveClass(/is-correct/);
+    await expect(card(keyword.name).locator(".result-stamp")).toHaveText("不正解");
+    for (const g of [dobon, majority, number, vote, lottery]) {
+      await expect(card(g.name).locator(".result-stamp")).toHaveCount(0);
+    }
+    // 多数決は選択肢ごとの人数と、自分の選択肢（名前は出ない。#469）
+    const counts = card(majority.name).locator(".majority-counts li");
+    await expect(counts).toHaveText([/^犬派あなた.*2 人$/, /^猫派.*1 人$/]);
+    await expect(counts.nth(0)).toHaveClass(/mine/);
+    await expect(card(majority.name).locator(".majority-counts")).not.toContainText(c.user.name);
+    // 数値予想は全員の答えの分布（40〜50）と正解の線、自分の答えの棒（#469）
+    const dist = card(number.name).locator(".number-distribution");
+    await expect(dist.locator("figcaption")).toHaveText("2 人の答え（40〜50）");
+    await expect(dist.locator(".number-distribution-bin.mine")).toHaveCount(1);
+    await expect(dist.locator(".number-distribution-correct")).toHaveCount(1);
+    await expect(dist).toContainText("正解 42");
+    await expect(dist).toContainText("あなた 40");
     await expect(card(number.name).locator(".game-result-rows")).toHaveText(/^正解42あなた40\s*1 位（予想 40）$/);
-    await expect(card(number.name).locator(".game-result-awards li")).toHaveCount(1);
-    await expect(card(number.name).locator(".game-result-awards")).toContainText(a.user.name);
+    // 数値予想は、点数が入った順位ごとの人を並べない（#474）
+    await expect(card(number.name).locator(".game-result-awards")).toHaveCount(0);
     const voteRows = card(vote.name).locator(".game-result-rows");
     await expect(voteRows).toContainText(b.user.name);
     await expect(voteRows).toContainText("2 位（1 票）");
@@ -443,29 +464,25 @@ test.describe("参加者への公開", () => {
         await expect(s).toBeChecked();
         await s.uncheck();
       }
-      // 保存していない変更があるうちは、終了の確認に、保存済みの値で出ることと、変更があることが書かれている
-      await adm.getByRole("button", { name: "イベントを終了する" }).click();
-      const confirm = adm.locator("dialog[open]");
-      await expect(confirm).toContainText("参加者のホームに自分の順位と景品が出ます");
-      await expect(confirm).toContainText("まだ保存していない変更があります");
-      await confirm.getByRole("button", { name: "キャンセル" }).click();
       await saveSettings(adm);
-      await adm.getByRole("button", { name: "イベントを終了する" }).click();
+      // 終了は結果発表（Result）の画面で行い、確認には、保存した設定のとおりに出ることが書かれている（#470）
+      await adm.goto("/admin/result");
+      const end = adm.getByRole("button", { name: "イベントを終了する" });
+      await end.click();
+      const confirm = adm.locator("dialog[open]");
       await expect(confirm).toContainText("順位・景品は出ません");
-      await expect(confirm).not.toContainText("まだ保存していない変更があります");
       await confirm.getByRole("button", { name: "キャンセル" }).click();
 
       // 開催中のゲームがあると、終了できず理由が出る
-      await adm.getByRole("button", { name: "イベントを終了する" }).click();
+      await end.click();
       await acceptConfirm(adm);
-      await expect(adm.locator(".event-end .error")).toContainText("開催中のゲームがあります");
+      await expect(adm.locator(".results .error")).toContainText("開催中のゲームがあります");
       expect((await admin.get("/admin/event")).endedAt).toBeUndefined();
 
       // 下書きに戻すと終了できる
       await admin.post(`/admin/games/${game.gameId}/stop`);
-      await adm.getByRole("button", { name: "イベントを終了する" }).click();
-      await acceptConfirm(adm);
-      await expect(adm.getByRole("button", { name: "終了を取り消す" })).toBeVisible();
+      await endEventOnScreen(adm);
+      await adm.goto("/admin/settings");
       await expect(rankSwitch).not.toBeChecked();
       await expect(prizeSwitch).not.toBeChecked();
 
@@ -542,9 +559,8 @@ test.describe("参加者への公開", () => {
       await expect(card.locator(".home-rank-value")).toHaveText(`${rank} 位`);
 
       // 終了を取り消すと出なくなる。設定は変わらずに残る（#459）
-      await adm.getByRole("button", { name: "終了を取り消す" }).click();
-      await acceptConfirm(adm);
-      await expect(adm.getByRole("button", { name: "イベントを終了する" })).toBeVisible();
+      await reopenEventOnScreen(adm);
+      await adm.goto("/admin/settings");
       await expect(rankSwitch).toBeChecked();
       await expect(prizeSwitch).toBeChecked();
       await expect(adm.getByRole("button", { name: "保存", exact: true })).toBeDisabled();
@@ -587,10 +603,9 @@ test.describe("参加者への公開", () => {
       await expect(notice).toHaveCount(0);
       await page.evaluate(() => document.body.setAttribute("data-e2e-kept", "1"));
 
-      await adm.goto("/admin/settings");
-      await adm.getByRole("button", { name: "イベントを終了する" }).click();
-      await acceptConfirm(adm);
+      await endEventOnScreen(adm);
       await expect(notice).toBeVisible(auto);
+      await adm.goto("/admin/settings");
       await expect(card).toHaveCount(0);
 
       const { ranking }: RankingResponse = await admin.get("/admin/ranking");
@@ -624,8 +639,7 @@ test.describe("参加者への公開", () => {
       await expect(card.locator(".home-rank")).toHaveCount(0);
       await publish(true, true);
       await expect(card.locator(".home-rank")).toBeVisible(auto);
-      await adm.getByRole("button", { name: "終了を取り消す" }).click();
-      await acceptConfirm(adm);
+      await reopenEventOnScreen(adm);
       await expect(notice).toHaveCount(0, auto);
       await expect(card).toHaveCount(0);
 
@@ -633,6 +647,7 @@ test.describe("参加者への公開", () => {
       await adm.getByRole("button", { name: "イベントを終了する" }).click();
       await expect(adm.locator("dialog[open]")).toContainText("参加者のホームに自分の順位と景品が出ます");
       await acceptConfirm(adm);
+      await expect(adm.getByRole("button", { name: "スキップ" })).toBeVisible();
       await expect(card.locator(".home-rank-value")).toHaveText(`${rank} 位`, auto);
       await expect(card.locator(".home-prizes li", { hasText: prizeName })).toBeVisible();
       await expect(page.locator("body")).toHaveAttribute("data-e2e-kept", "1");
@@ -792,7 +807,7 @@ test.describe("参加者への公開", () => {
     await admin.post(`/admin/rounds/${round.roundId}/open`);
     try {
       const { page: adm } = await adminPage(browser);
-      await adm.goto("/admin/settings");
+      await adm.goto("/admin/result");
       await adm
         .getByRole("group", { name: "Language / 言語" })
         .first()
@@ -803,16 +818,17 @@ test.describe("参加者への公開", () => {
       // ラウンドで開始している間（中のゲームもラウンドと一緒に開始中になる）は終了できず、理由が出る
       await end.click();
       await acceptConfirm(adm);
-      await expect(adm.locator(".event-end .error")).toContainText("This can’t be done right now.");
-      await expect(adm.locator(".event-end .error")).toContainText("開催中のゲームがあります");
+      await expect(adm.locator(".results .error")).toContainText("This can’t be done right now.");
+      await expect(adm.locator(".results .error")).toContainText("開催中のゲームがあります");
       expect((await admin.get("/admin/event")).endedAt).toBeUndefined();
 
       // ラウンドを終了する（中のゲームも終了する）と、終了できる
       await admin.post(`/admin/rounds/${round.roundId}/confirm`);
       await end.click();
       await acceptConfirm(adm);
+      await adm.getByRole("button", { name: "Skip" }).click();
       await expect(adm.getByRole("button", { name: "Undo end" })).toBeVisible();
-      await expect(adm.locator(".event-end .error")).toHaveCount(0);
+      await expect(adm.locator(".results .error")).toHaveCount(0);
       expect((await admin.get("/admin/event")).endedAt).toBeTruthy();
     } finally {
       const current = ((await admin.get("/admin/rounds")).rounds as { roundId: string; status: string }[]).find(
@@ -1010,6 +1026,92 @@ test.describe("参加者への公開", () => {
     }
   });
 
+  test("P1 結果発表（Result）の画面でイベントを終了すると、順位の推移の再生に続けて 1〜5 位を発表し、もう一度再生と終了の取り消しができる。ランキングに推移の再生は無く、設定には結果発表への案内が出る（#470）", async ({
+    browser,
+  }) => {
+    // 推移の再生（約 20 秒）を 1 回は最後まで待つので、デプロイした環境でも間に合うよう長めにする
+    test.setTimeout(180_000);
+    await prepareEventEnd();
+    // 発表する人が少なくとも 1 人いるようにする（何位になるかは環境で変わるので、順位はランキングから決める）
+    const a = await participant(browser, admin, unique("発表 首位"));
+    await award(a.user.userId, 100, "E2E の結果発表");
+    const { page: adm } = await adminPage(browser);
+    let prizeId: string | undefined;
+    try {
+      // ランキングには推移の再生が無く、設定には終了のボタンの代わりに結果発表への案内が出る
+      await adm.goto("/admin/ranking");
+      await expect(adm.locator(".ranking-table")).toBeVisible();
+      await expect(adm.getByRole("button", { name: "▶ 推移を再生" })).toHaveCount(0);
+      await adm.goto("/admin/settings");
+      const endCard = adm.locator(".event-end");
+      await expect(endCard.getByRole("link", { name: "結果発表（Result）" })).toBeVisible();
+      await expect(endCard.getByRole("button", { name: "イベントを終了する" })).toHaveCount(0);
+
+      // メニューの Result から開くと、終了する前は終了のボタンだけが出る
+      await adm.getByRole("navigation").first().getByRole("link", { name: "Result" }).click();
+      await expect(adm).toHaveURL(/\/admin\/result$/);
+      await expect(adm.getByRole("button", { name: "▶ 推移を再生して発表" })).toHaveCount(0);
+      await expect(adm.getByRole("button", { name: "終了を取り消す" })).toHaveCount(0);
+      const prizeName = unique("E2E 発表の景品");
+      prizeId = (await admin.post("/admin/prizes", { name: prizeName, quantity: 1, positions: [1] })).prize.prizeId;
+
+      // 押すと終了し、推移の再生（約 20 秒）が終わると、そのまま 1〜5 位の発表になる
+      await adm.getByRole("button", { name: "イベントを終了する" }).click();
+      await expect(adm.locator("dialog[open]")).toContainText("1〜5 位を発表します");
+      await acceptConfirm(adm);
+      await expect(adm.locator(".race")).toBeVisible();
+      await expect(adm.getByRole("button", { name: "スキップ" })).toBeVisible();
+      expect((await admin.get("/admin/event")).endedAt).toBeTruthy();
+      const top = adm.locator(".results-top-row");
+      await expect(top.first()).toBeVisible({ timeout: 40_000 });
+      await expect(adm.locator(".race")).toHaveCount(0);
+      // 1 位が出ると、クラッカーの紙吹雪が出る（#475）
+      await expect(adm.locator(".confetti")).toBeVisible();
+
+      // 順位は景品と同じ数え方（解除した人と幹事を除く）で、上から 5 人。1 位には 1 位の景品が添えられる
+      const { ranking }: RankingResponse = await admin.get("/admin/ranking");
+      const counted = ranking.filter((r) => r.status !== "unbound" && !r.excluded).slice(0, 5);
+      await expect(top).toHaveCount(counted.length);
+      await expect(top.locator(".results-top-rank")).toHaveText(counted.map((_, i) => `${i + 1} 位`));
+      for (const [i, r] of counted.entries()) await expect(top.nth(i)).toContainText(r.name);
+      await expect(top.first().locator(".prize-chips")).toContainText(prizeName);
+
+      // もう一度再生でき、途中でスキップすると発表に進む
+      await adm.getByRole("button", { name: "▶ もう一度再生" }).click();
+      await expect(adm.locator(".race")).toBeVisible();
+      await adm.getByRole("button", { name: "スキップ" }).click();
+      await expect(top.first()).toContainText(counted[0]!.name);
+
+      // 開き直すと、発表のやり直しと終了の取り消しが出る。取り消すと終了のボタンに戻る
+      await adm.reload();
+      const replay = adm.getByRole("button", { name: "▶ 推移を再生して発表" });
+      await expect(replay).toBeVisible();
+      await expect(top).toHaveCount(0);
+
+      // Ranking・Trend の開始時刻を引き継ぐ（#475）。まだ誰にも点が入っていない明日の 0:00 にすると、
+      // その時刻からのポイント（全員 0）で出し、景品は全期間の順位で渡すので添えない
+      const d = new Date(Date.now() + 24 * 60 * 60_000);
+      const pad = (n: number) => String(n).padStart(2, "0");
+      await updateSettings(admin, {
+        scheduleDate: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
+        rankingFromTime: "00:00",
+      });
+      await replay.click();
+      const note = adm.locator(".ranking-from-note");
+      await expect(note).toContainText(`${d.getMonth() + 1}/${d.getDate()} 0:00 からのポイントで出しています。`);
+      // 開始時刻がイベントの終了より後なので、再生する間が無く、すぐ発表になる
+      await expect(top.first()).toBeVisible();
+      await expect(note).toContainText("景品は全期間の順位で渡すので");
+      await expect(top.first().locator(".results-top-points")).toHaveText("0 pt");
+      await expect(adm.locator(".results-top .prize-chips")).toHaveCount(0);
+      await reopenEventOnScreen(adm);
+      expect((await admin.get("/admin/event")).endedAt).toBeUndefined();
+    } finally {
+      await reopenIfEnded();
+      if (prizeId) await admin.del(`/admin/prizes/${prizeId}`);
+    }
+  });
+
   test("P2 終了の前にオンになっていてもホームには出ず、オフにできる。スイッチは保存するまで効かず、取り消してもう一度終了すると、保存した設定のとおりに出る", async ({
     browser,
   }) => {
@@ -1041,9 +1143,8 @@ test.describe("参加者への公開", () => {
       });
 
       // 終了してスイッチをオンにしても、保存するまでは参加者のホームに出ない
-      await adm.getByRole("button", { name: "イベントを終了する" }).click();
-      await acceptConfirm(adm);
-      await expect(adm.getByRole("button", { name: "終了を取り消す" })).toBeVisible();
+      await endEventOnScreen(adm);
+      await adm.goto("/admin/settings");
       await rankSwitch.check();
       await a.page.reload();
       await expect(a.page.locator(".event-ended")).toBeVisible();
@@ -1054,11 +1155,9 @@ test.describe("参加者への公開", () => {
       await expect(card.locator(".home-rank-value")).toBeVisible();
 
       // 取り消してから、もう一度終了すると、保存した設定（順位だけオン）のとおりに出る（#459）
-      await adm.getByRole("button", { name: "終了を取り消す" }).click();
-      await acceptConfirm(adm);
-      await adm.getByRole("button", { name: "イベントを終了する" }).click();
-      await acceptConfirm(adm);
-      await expect(adm.getByRole("button", { name: "終了を取り消す" })).toBeVisible();
+      await reopenEventOnScreen(adm);
+      await endEventOnScreen(adm);
+      await adm.goto("/admin/settings");
       await expect(rankSwitch).toBeChecked();
       await expect(prizeSwitch).not.toBeChecked();
       await a.page.reload();
@@ -1769,14 +1868,6 @@ test("P1 管理画面の Ranking に開始時刻（時刻だけ。日付はイ�
   await expect(pointsOf(later.user.name)).toHaveText("0");
   expect(await rankAt(first.user.name)).toBeLessThan(await rankAt(later.user.name));
   await expect(adm.locator(".ranking-table .prize-chips")).toHaveCount(0);
-
-  // 未来の開始時刻でも、「推移を再生」に参加者が並ぶ（推移の始まりは今の時刻に切り詰める）
-  await adm.getByRole("button", { name: "▶ 推移を再生" }).click();
-  const raceRow = adm.locator(".race-row", { hasText: later.user.name });
-  await expect(raceRow).toHaveCSS("opacity", "1");
-  await expect(raceRow.locator(".race-points")).toHaveText("0");
-  await adm.getByRole("button", { name: /^(停止|表に戻る)$/ }).click();
-  await expect(adm.locator(".ranking-table")).toBeVisible();
 
   // ほかの幹事（別のブラウザのコンテキスト）の Trend でも、同じ開始時刻で出る
   const { page: other } = await adminPage(browser);

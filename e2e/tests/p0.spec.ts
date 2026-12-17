@@ -5,12 +5,14 @@ import {
   adminApi,
   adminPage,
   deleteScheduleItems,
+  endEventOnScreen,
   homePoints,
   issueToken,
   jpeg,
   PHONE,
   participant,
   postPhoto,
+  reopenEventOnScreen,
   stopOpenGamesAndRounds,
   todayAt,
   unique,
@@ -270,7 +272,7 @@ test("P0-8 お気に入りを付けると双方のポイントが増え、外す
   await chosen(0);
 });
 
-test("P0-9 ランキングを公開すると参加者に出て、幹事の推移の再生の最後が今の並びになる", async ({ browser }) => {
+test("P0-9 ランキングを公開すると参加者に出て、幹事のランキングにも今の 1 位が出る", async ({ browser }) => {
   const a = await participant(browser, admin, unique("首位 七郎"));
   await admin
     .post("/admin/games", {
@@ -290,17 +292,9 @@ test("P0-9 ランキングを公開すると参加者に出て、幹事の推移
 
   const { page: adm } = await adminPage(browser);
   await adm.goto("/admin/ranking");
-  await adm.getByRole("button", { name: "▶ 推移を再生" }).click();
-  // 再生は約 20 秒。終わると「表に戻る」が出て、今のランキングの 1 位が 1 位に並ぶ
-  await expect(adm.getByRole("button", { name: "表に戻る" })).toBeVisible({ timeout: 40_000 });
-  // 同じ名前の人がいても 1 人に決まるよう、二つ名付きの表示名（二つ名は全員で重ならない）で探す
-  const top = adm.locator(".race-row").filter({ has: adm.getByTitle(ranking[0].displayName, { exact: true }) });
-  await expect(top.locator(".race-rank")).toHaveText("1");
-  // 「もう一度」で始めから再生し直し、途中で「停止」を押すと表に戻る（#433）
-  await adm.getByRole("button", { name: "もう一度" }).click();
-  await expect(adm.getByRole("button", { name: "表に戻る" })).toHaveCount(0);
-  await adm.getByRole("button", { name: "停止" }).click();
-  await expect(adm.locator(".ranking-table")).toContainText(ranking[0].name);
+  // 推移の再生は、結果発表（Result）の画面に移した（#470。settings.spec.ts で確かめる）
+  await expect(adm.getByRole("button", { name: "▶ 推移を再生" })).toHaveCount(0);
+  await expect(adm.locator(".ranking-table tbody tr").first()).toContainText(ranking[0].name);
 });
 
 test("P0-10 画像付きの景品を順位に割り当てて公開すると、参加者の画面とランキングの行に出る", async ({ browser }) => {
@@ -402,10 +396,8 @@ test("P0-12 イベントを終了すると参加者に知らせ、終了後の�
   const photoId = await postPhoto(a.page);
   const { page: adm } = await adminPage(browser);
   try {
-    await adm.goto("/admin/settings");
-    await adm.getByRole("button", { name: "イベントを終了する" }).click();
-    await acceptConfirm(adm);
-    await expect(adm.getByRole("button", { name: "終了を取り消す" })).toBeVisible();
+    // 終了は管理画面の結果発表（Result）で行う（#470）
+    await endEventOnScreen(adm);
 
     await a.page.goto("/");
     await expect(a.page.locator(".event-ended")).toContainText("イベントは終了しました");
@@ -414,8 +406,7 @@ test("P0-12 イベントを終了すると参加者に知らせ、終了後の�
     await a.page.goto("/");
     await expect(a.page.locator(".points-value")).toHaveText("20");
 
-    await adm.getByRole("button", { name: "終了を取り消す" }).click();
-    await acceptConfirm(adm);
+    await reopenEventOnScreen(adm);
     await a.page.goto("/");
     await expect(a.page.locator(".event-ended")).toHaveCount(0);
     // ゲーム（30）と写真の公開（1）の両方が入る

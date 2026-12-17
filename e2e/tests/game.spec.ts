@@ -2167,6 +2167,9 @@ test.describe("形式別", () => {
     await candidates.getByRole("button", { name: "承認" }).click();
     await acceptConfirm(adm);
     await expect(next).toBeDisabled();
+    // 判定するまで、並びの印は「出題中」
+    const marks = rCard.locator(".round-card-games li .status");
+    await expect(marks.nth(0)).toHaveText("出題中");
 
     // 判定しても問題は終わらず、点数も入らない。次へ進むまで判定を直せ、承認は取り消せない
     await rCard.getByRole("button", { name: "正解", exact: true }).click();
@@ -2174,6 +2177,9 @@ test.describe("形式別", () => {
     await acceptConfirm(adm);
     const verdict = rCard.locator(".game-challenge-verdict strong");
     await expect(verdict).toHaveText("正解");
+    // 判定した問題は、並びの印が「回答済」（出題中と別の色）になる（#468）
+    await expect(marks.nth(0)).toHaveText("回答済");
+    await expect(marks.nth(0)).toHaveClass(/status-answered/);
     await expect(rCard).toContainText("まだポイントは入っていません");
     await expect(rCard.getByRole("button", { name: "承認を取り消す" })).toHaveCount(0);
     expect((await getGame(g1.gameId)).status).toBe("open");
@@ -2188,6 +2194,8 @@ test.describe("形式別", () => {
     await next.click();
     await acceptConfirm(adm);
     await expect(header).toContainText("2 問中 2 問目を出しています");
+    await expect(marks.nth(0)).toHaveText("終了");
+    await expect(marks.nth(1)).toHaveText("出題中");
     expect(await homePoints(b.page)).toBe(3);
     // 次の問題は、また参加から始まる（同じ人も回答者になれる）。幹事のカードにも前の問題の人は残らない
     await expect(a.page.getByRole("button", { name: "回答者として参加" })).toBeVisible({ timeout: 15_000 });
@@ -2214,13 +2222,14 @@ test.describe("形式別", () => {
       [b, "観客", "参加していません"],
     ] as const) {
       await p.page.goto("/standings");
-      const rows = (name: string) =>
-        p.page
-          .locator(".round-result", { hasText: roundName })
-          .locator(".game-result", { hasText: name })
-          .locator(".game-result-rows");
+      const card = (name: string) =>
+        p.page.locator(".round-result", { hasText: roundName }).locator(".game-result", { hasText: name });
+      const rows = (name: string) => card(name).locator(".game-result-rows");
       await expect(rows(g1.name)).toHaveText(new RegExp(`^回答者.*一郎.*× 不正解あなた${own1}$`));
       await expect(rows(g2.name)).toHaveText(new RegExp(`^回答者.*一郎.*◯ 正解あなた${own2}$`));
+      // スタンプは回答者の判定（見る人の立場によらない。#469）
+      await expect(card(g1.name).locator(".result-stamp")).toHaveText("不正解");
+      await expect(card(g2.name).locator(".result-stamp")).toHaveText("正解");
     }
 
     // 下書きに戻す確認に、回答者と判定も消えることが出る
