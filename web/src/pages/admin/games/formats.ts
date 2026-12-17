@@ -99,7 +99,7 @@ const FORMAT_TEXT: Record<GameFormat, FormatText> = {
     descriptionLabel: "説明（任意）",
     description: "例: 参加ボタンを押した人の中から、抽選で 5 名にポイントをプレゼント",
     imageLabel: "画像（任意）",
-    note: "終了したときに、参加した人の順番を無作為に決めて保存し、順番が入る範囲の点数が入ります（どの範囲にも入らない人は 0 点）。終了した後に範囲や点数を直しても、順番は変わりません。終了を取り消して開始し直してもう一度終了すると、引き直します。点数は参加者には見せません。",
+    note: "終了したときに、参加した人の順番を無作為に決めて保存し、順番が入る範囲の点数が入ります（どの範囲にも入らない人は 0 点）。終了した後に範囲や点数を直しても、順番は変わりません。下書きに戻してやり直すと、引き直しになります。点数は参加者には見せません。",
   },
   challenge: {
     summary: "選ばれた 1 人が口頭で答える",
@@ -186,7 +186,7 @@ const FORMAT_TEXT_EN: Record<GameFormat, FormatText> = {
     descriptionLabel: "Description (optional)",
     description: "e.g. 5 people who enter will win points in a draw",
     imageLabel: "Image (optional)",
-    note: "When you end it, the entrants are put in a random order that is saved, and each range of the order gets its points (people outside every range get 0). Changing the ranges or points after ending doesn’t change the order. Undoing, starting it again and ending redraws. Participants don’t see the points.",
+    note: "When you end it, the entrants are put in a random order that is saved, and each range of the order gets its points (people outside every range get 0). Changing the ranges or points after ending doesn’t change the order. Returning it to draft and running it again redraws. Participants don’t see the points.",
   },
   challenge: {
     summary: "One person answers out loud",

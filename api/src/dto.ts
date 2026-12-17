@@ -14,6 +14,7 @@ import {
   type TokenDto,
   type UserDto,
 } from "@partally/shared";
+import { currentAnswers } from "./current-answers.js";
 import type {
   EventEndRecord,
   GameAnswerRecord,
@@ -107,10 +108,11 @@ type ImageUrlOf = (imageId: string | undefined) => string | undefined;
 
 export function toGameDto(
   game: GameRecord,
-  allAnswers: GameAnswerRecord[],
+  savedAnswers: GameAnswerRecord[],
   imageUrlOf: ImageUrlOf,
   roundId?: string,
 ): GameDto {
+  const allAnswers = currentAnswers(game, savedAnswers);
   const answers = countedAnswers(game, allAnswers);
   const counts = new Map<string, number>();
   // 選択肢ごとに選んだ人数（ドボンは 1 人がいくつも選ぶので、選んだ選択肢ごとに数える）
@@ -178,6 +180,7 @@ export function toCurrentGameDto(
     description: hidden ? "" : game.description,
     imageUrl: hidden ? undefined : imageUrlOf(game.imageId),
     choices: game.choices.map(({ choiceId, text, imageId }) => ({ choiceId, text, imageUrl: imageUrlOf(imageId) })),
+    openedAt: game.openedAt,
     myChoiceId: answer?.choiceId,
     myChoiceIds: answer?.choiceIds,
     myValue: answer?.value,
@@ -208,7 +211,7 @@ export function toRoundDto(round: RoundRecord): RoundDto {
     mode: round.mode ?? "all",
     gameIds: round.gameIds,
     status: round.status,
-    ...(round.timeLimitMinutes ? { timeLimitMinutes: round.timeLimitMinutes } : {}),
+    ...(round.timeLimitSeconds ? { timeLimitSeconds: round.timeLimitSeconds } : {}),
     ...(roundEndsAt(round) ? { endsAt: roundEndsAt(round) } : {}),
     openedAt: round.openedAt,
     confirmedAt: round.confirmedAt,

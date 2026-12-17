@@ -328,9 +328,9 @@ export function gameConfirmProblem(
  */
 export function allowsChallengeInRound(round: {
   mode?: "all" | "sequential";
-  timeLimitMinutes?: number | null;
+  timeLimitSeconds?: number | null;
 }): boolean {
-  return round.mode === "sequential" && !round.timeLimitMinutes;
+  return round.mode === "sequential" && !round.timeLimitSeconds;
 }
 
 /**

@@ -8,7 +8,7 @@ export interface FileRound {
   /** ファイルの中でのラウンドの並び */
   position: number;
   mode?: RoundMode;
-  timeLimitMinutes?: number;
+  timeLimitSeconds?: number;
   games: number[];
 }
 
@@ -20,7 +20,7 @@ export function fileRounds(items: readonly GameArchiveItem[]): FileRound[] {
     const key = `${from.position}\u0000${from.name}`;
     const round = rounds.get(key) ?? { name: from.name, position: from.position, games: [] };
     if (from.mode) round.mode = from.mode;
-    if (from.timeLimitMinutes) round.timeLimitMinutes = from.timeLimitMinutes;
+    if (from.timeLimitSeconds) round.timeLimitSeconds = from.timeLimitSeconds;
     round.games.push(i);
     rounds.set(key, round);
   }

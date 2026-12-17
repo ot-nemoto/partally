@@ -478,7 +478,7 @@ export interface GameDto {
   responderPoints: number;
   /** 代表チャレンジで、不正解のとき観客の全員に入る点数（0 なら入らない） */
   audiencePoints: number;
-  /** 代表チャレンジで、幹事が承認した回答者。承認するまで無い（中断・終了の取り消しで消える） */
+  /** 代表チャレンジで、幹事が承認した回答者。承認するまで無い（下書きに戻すと消える） */
   responderId?: string;
   /** 代表チャレンジの判定。終了するまで無い */
   verdict?: ChallengeVerdict;
@@ -519,6 +519,8 @@ export interface CurrentGameDto {
   imageUrl?: string;
   /** クイズ・ドボン・多数決の選択肢（画像があれば、その URL）。点数は返さない */
   choices: { choiceId: string; text: string; imageUrl?: string }[];
+  /** 開始した時刻。下書きに戻して開始し直したとき、画面が前の入力を残さないために使う（#452） */
+  openedAt?: string;
   /** クイズ・多数決で自分が選んでいる選択肢 */
   myChoiceId?: string;
   /** ドボンで自分が選んでいる選択肢（選択肢の順） */
@@ -588,8 +590,8 @@ export interface RoundDto {
   /** 入っているゲーム（参加者に出す順） */
   gameIds: string[];
   status: GameStatus;
-  /** 制限時間（分）。1 問ずつ出すなら 1 問ごと（#421）、まとめて出すなら開始から。無ければ自動では終了しない（#380） */
-  timeLimitMinutes?: number;
+  /** 制限時間（秒）。1 問ずつ出すなら 1 問ごと（#421）、まとめて出すなら開始から。無ければ自動では終了しない（#380） */
+  timeLimitSeconds?: number;
   /** 開始中で制限時間があれば、制限時間になる時刻（1 問ずつ出すなら、今の問題が終わる時刻） */
   endsAt?: string;
   openedAt?: string;

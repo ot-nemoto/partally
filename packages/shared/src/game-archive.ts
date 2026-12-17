@@ -8,6 +8,7 @@ import {
   readArchive,
 } from "./archive.js";
 import type { RankRange } from "./game-rules.js";
+import { readTimeLimitSeconds } from "./round.js";
 import { gameRequestSchema, type RoundMode, roundRequestSchema } from "./schemas.js";
 import type { GameFormat } from "./types.js";
 
@@ -68,8 +69,8 @@ export interface GameArchiveRound {
   index: number;
   /** ラウンドの出し方（1 問ずつ出すときだけ入れる。無ければまとめて出す。前の版のファイルには無い） */
   mode?: RoundMode;
-  /** ラウンドの制限時間（分）。決めていたときだけ入れる（#380。前の版のファイルには無い） */
-  timeLimitMinutes?: number;
+  /** ラウンドの制限時間（秒）。決めていたときだけ入れる（#380。前の版のファイルでは分の timeLimitMinutes） */
+  timeLimitSeconds?: number;
 }
 
 export interface ManifestGame extends Omit<GameArchiveItem, "image" | "choices"> {
@@ -218,13 +219,13 @@ function parseRound(raw: unknown): GameArchiveRound | undefined {
   // 知らない出し方は、まとめて出すとして読む
   const sequential = raw.mode === "sequential";
   // 制限時間は、作成の決まりに合うときだけ読む（合わなければ無しとして読む）
-  const limit = roundRequestSchema.shape.timeLimitMinutes.safeParse(raw.timeLimitMinutes);
+  const limit = roundRequestSchema.shape.timeLimitSeconds.safeParse(readTimeLimitSeconds(raw));
   return {
     name: name.data,
     position: raw.position,
     index: raw.index,
     ...(sequential ? { mode: "sequential" } : {}),
-    ...(limit.success && limit.data ? { timeLimitMinutes: limit.data } : {}),
+    ...(limit.success && limit.data ? { timeLimitSeconds: limit.data } : {}),
   };
 }
 

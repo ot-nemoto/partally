@@ -78,12 +78,12 @@ describe("API", () => {
       expect((await a.request("GET", "/api/me")).body.user.gamePoints).toBe(20);
       expect((await a.request("GET", "/api/game/current")).body).toEqual({ game: null, games: [], event: {} });
 
-      // 終了の取り消しもまとめて下書きに戻す（ポイントも消える）
+      // 終了した後も、まとめて下書きに戻す（ポイントも消える）
       expect((await admin("POST", `/api/admin/rounds/${round.roundId}/unconfirm`)).body.round.status).toBe("draft");
       expect(await statuses(admin)).toMatchObject({ Q1: "draft", Q2: "draft" });
       expect((await a.request("GET", "/api/me")).body.user.gamePoints).toBe(0);
 
-      // 開始してから中断すると、全問が下書きに戻り、ほかを開始できる
+      // 開始してから下書きに戻すと、全問が下書きに戻り、ほかを開始できる
       await admin("POST", `/api/admin/rounds/${round.roundId}/open`);
       expect((await admin("POST", `/api/admin/rounds/${round.roundId}/stop`)).body.round.status).toBe("draft");
       expect(await statuses(admin)).toMatchObject({ Q1: "draft", Q2: "draft" });
@@ -154,6 +154,64 @@ describe("API", () => {
       expect((await admin("POST", `/api/admin/games/${q2.gameId}/open`)).status).toBe(200);
     });
 
+    it("まとめて出すラウンドは、終了できない問題があっても「ここで終了」でき、終了できる問題だけにポイントが入る。下書きに戻すと全問が下書きに戻る（#450）", async () => {
+      const admin = await t.adminClient();
+      const a = await participant("田中");
+      const q1 = await quiz(admin, "E1");
+      const number = (
+        await admin("POST", "/api/admin/games", {
+          format: "number",
+          name: "正解待ち",
+          ranks: [{ from: 1, to: 1, points: 10 }],
+        })
+      ).body.game;
+      const create = async (name: string, gameIds: string[]) =>
+        (await admin("POST", "/api/admin/rounds", { name, gameIds })).body.round.roundId;
+      const id = await create("途中まで", [q1.gameId, number.gameId]);
+      const step = (action: string, body?: object) => admin("POST", `/api/admin/rounds/${id}/${action}`, body);
+      const finish = () => step("finish", { currentGameId: null });
+      expect((await finish()).status).toBe(409);
+      await step("open");
+      expect((await step("finish", {})).status).toBe(400);
+      await a.request("PUT", `/api/game/${q1.gameId}/answer`, { choiceId: q1.choices[0].choiceId });
+      await a.request("PUT", `/api/game/${number.gameId}/answer`, { value: 5 });
+      expect((await step("confirm")).status).toBe(409);
+
+      expect((await finish()).body.round.status).toBe("confirmed");
+      expect(await statuses(admin)).toMatchObject({ E1: "confirmed", 正解待ち: "draft" });
+      // 終了できずに下書きに戻った問題の答えだけが、保存したものから消えている（#452）
+      const stored = async () => [
+        (await t.repo.listGameAnswersByGame(q1.gameId)).length,
+        (await t.repo.listGameAnswersByGame(number.gameId)).length,
+      ];
+      expect(await stored()).toEqual([1, 0]);
+      expect((await a.request("GET", "/api/me")).body.user.gamePoints).toBe(10);
+      expect(await t.repo.getOpenState()).toBeUndefined();
+      expect((await finish()).status).toBe(409);
+
+      expect((await step("unconfirm")).body.round.status).toBe("draft");
+      expect(await statuses(admin)).toMatchObject({ E1: "draft", 正解待ち: "draft" });
+      expect((await a.request("GET", "/api/me")).body.user.gamePoints).toBe(0);
+      // 全問の答えが消えている（#452）
+      expect(await stored()).toEqual([0, 0]);
+      await step("open");
+      const { games } = (await a.request("GET", "/api/game/current")).body;
+      expect(games.map((g: any) => g.myChoiceId ?? g.myValue)).toEqual([undefined, undefined]);
+      // 開始中から下書きに戻しても、全問の答えが消える
+      await a.request("PUT", `/api/game/${q1.gameId}/answer`, { choiceId: q1.choices[0].choiceId });
+      await a.request("PUT", `/api/game/${number.gameId}/answer`, { value: 5 });
+      expect(await stored()).toEqual([1, 1]);
+      await step("stop");
+      expect(await stored()).toEqual([0, 0]);
+
+      // 終了できる問題が 1 つも無ければ、終えられない
+      await admin("PUT", `/api/admin/rounds/${id}`, { name: "途中まで", gameIds: [number.gameId] });
+      await step("open");
+      const none = await finish();
+      expect([none.status, none.body.message]).toEqual([409, expect.stringContaining("下書きに戻す")]);
+      expect(await statuses(admin)).toMatchObject({ 正解待ち: "open" });
+    });
+
     describe("1 問ずつ出す（#367）", () => {
       const answerFirst = async (a: Awaited<ReturnType<typeof participant>>) => {
         const [g] = (await a.request("GET", "/api/game/current")).body.games;
@@ -168,7 +226,7 @@ describe("API", () => {
       const next = async (admin: Client, roundId: string, currentGameId: string | null) =>
         admin("POST", `/api/admin/rounds/${roundId}/next`, { currentGameId });
 
-      /** 問題と問題の間にする（前の版で、出している問題だけを中断した状態。今は新しくはできない。#417） */
+      /** 問題と問題の間にする（前の版で、出している問題だけを下書きに戻した状態。今は新しくはできない。#417） */
       const toBetween = async (roundId: string, currentGameId: string) =>
         t.repo.stepRound(
           (await t.repo.getRound(roundId))!,
@@ -217,7 +275,7 @@ describe("API", () => {
         expect(await statuses(admin)).toMatchObject({ S1: "confirmed", S2: "open", S3: "draft" });
         expect((await admin("POST", `/api/admin/rounds/${id}/next`, {})).status).toBe(400);
 
-        // 前の版で問題だけを中断した状態（問題と問題の間）からも、次の問題へで続けられる（答えは残る）
+        // 前の版で問題だけを下書きに戻した状態（問題と問題の間）からも、次の問題へで続けられる（前の答えは数えず、答え直せる。#452）
         await answerFirst(a);
         await toBetween(id, q2.gameId);
         expect(await statuses(admin)).toMatchObject({ S1: "confirmed", S2: "draft", S3: "draft" });
@@ -226,7 +284,8 @@ describe("API", () => {
         await next(admin, id, null);
         const again = (await a.request("GET", "/api/game/current")).body.games[0];
         expect(again.name).toBe("S2");
-        expect(again.myChoiceId).toBeDefined();
+        expect(again.myChoiceId).toBeUndefined();
+        await answerFirst(a);
         expect((await a.request("GET", "/api/me")).body.user.gamePoints).toBe(10);
         await next(admin, id, q2.gameId);
         expect(await statuses(admin)).toMatchObject({ S1: "confirmed", S2: "confirmed", S3: "open" });
@@ -240,7 +299,7 @@ describe("API", () => {
         expect((await admin("POST", `/api/admin/games/${other.gameId}/open`)).status).toBe(200);
         await admin("POST", `/api/admin/games/${other.gameId}/stop`);
 
-        // 終了の取り消しは、まとめて出すときと同じく全問を下書きに戻し、ポイントも消える
+        // 下書きに戻すのは、まとめて出すときと同じく全問を下書きに戻し、ポイントも消える
         expect((await step(admin, id, "unconfirm")).body.round.status).toBe("draft");
         expect(await statuses(admin)).toMatchObject({ S1: "draft", S2: "draft", S3: "draft" });
         expect((await a.request("GET", "/api/me")).body.user.gamePoints).toBe(0);
@@ -272,14 +331,91 @@ describe("API", () => {
         await step(admin, id, "stop");
       });
 
-      it("問題を出している間の中断で、ラウンドと全問が下書きに戻り、終了した問題のポイントは消えて答えは残る。1 問目から開始し直せる（#417）", async () => {
+      it("途中の「ここで終了」で、終わった問題と出している問題のポイントが残り、出していない問題は結果に出ない。古い画面からは断る（#450）", async () => {
+        const admin = await t.adminClient();
+        const { settings } = (await admin("GET", "/api/admin/settings")).body;
+        await admin("PUT", "/api/admin/settings", { ...settings, gameResultsVisible: true });
+        const a = await participant("田中");
+        const games = [await quiz(admin, "F1"), await quiz(admin, "F2"), await quiz(admin, "F3")];
+        const [q1, q2] = games as [any, any, any];
+        const id = (
+          await admin("POST", "/api/admin/rounds", {
+            name: "切り上げ",
+            mode: "sequential",
+            gameIds: games.map((g) => g.gameId),
+          })
+        ).body.round.roundId;
+        const finish = (currentGameId: string | null) =>
+          admin("POST", `/api/admin/rounds/${id}/finish`, { currentGameId });
+        await step(admin, id, "open");
+        await answerFirst(a);
+        await next(admin, id, q1.gameId);
+        await answerFirst(a);
+
+        // ほかの端末で先に進められた古い画面からは、出したばかりの問題を終えない
+        for (const stale of [q1.gameId, null]) {
+          const res = await finish(stale);
+          expect([res.status, res.body.message]).toEqual([409, expect.stringContaining("状態が変わりました")]);
+        }
+        expect(await statuses(admin)).toMatchObject({ F1: "confirmed", F2: "open", F3: "draft" });
+
+        expect((await finish(q2.gameId)).body.round).toMatchObject({ status: "confirmed" });
+        expect(await statuses(admin)).toMatchObject({ F1: "confirmed", F2: "confirmed", F3: "draft" });
+        expect((await a.request("GET", "/api/me")).body.user.gamePoints).toBe(20);
+        expect((await a.request("GET", "/api/game/current")).body).toEqual({ game: null, games: [], event: {} });
+        const [result] = (await a.request("GET", "/api/game-results")).body.rounds;
+        expect(result.games.map((g: any) => g.name)).toEqual(["F1", "F2"]);
+        const solo = await quiz(admin, "切り上げの後");
+        expect((await admin("POST", `/api/admin/games/${solo.gameId}/open`)).status).toBe(200);
+        await admin("POST", `/api/admin/games/${solo.gameId}/stop`);
+
+        // 下書きに戻すと全問が下書きに戻る
+        expect((await step(admin, id, "unconfirm")).body.round.status).toBe("draft");
+        expect(await statuses(admin)).toMatchObject({ F1: "draft", F2: "draft", F3: "draft" });
+        expect((await a.request("GET", "/api/me")).body.user.gamePoints).toBe(0);
+
+        // 問題と問題の間（今の問題が無い）からも、null を送って終えられる
+        await step(admin, id, "open");
+        await next(admin, id, q1.gameId);
+        await toBetween(id, q2.gameId);
+        expect((await finish(null)).body.round.status).toBe("confirmed");
+        expect(await statuses(admin)).toMatchObject({ F1: "confirmed", F2: "draft", F3: "draft" });
+        expect(await t.repo.getOpenState()).toBeUndefined();
+      });
+
+      it("抽選を出しているときの「ここで終了」でも、順番が決まってポイントが入る（#450）", async () => {
+        const admin = await t.adminClient();
+        const a = await participant("鈴木");
+        const lottery = (
+          await admin("POST", "/api/admin/games", {
+            format: "lottery",
+            name: "途中の抽選",
+            ranks: [{ from: 1, to: 1, points: 30 }],
+          })
+        ).body.game;
+        const q = await quiz(admin, "抽選の後");
+        const id = (
+          await admin("POST", "/api/admin/rounds", {
+            name: "抽選で切り上げ",
+            mode: "sequential",
+            gameIds: [lottery.gameId, q.gameId],
+          })
+        ).body.round.roundId;
+        await step(admin, id, "open");
+        await a.request("PUT", `/api/game/${lottery.gameId}/answer`, { entry: true });
+        await admin("POST", `/api/admin/rounds/${id}/finish`, { currentGameId: lottery.gameId });
+        expect((await t.repo.getGame(lottery.gameId))?.drawOrder).toEqual([a.userId]);
+        expect((await a.request("GET", "/api/me")).body.user.gamePoints).toBe(30);
+      });
+
+      it("問題を出している間に下書きに戻すと、ラウンドと全問が下書きに戻り、終了した問題のポイントも答えも消える（#452）。1 問目から開始し直せる（#417）", async () => {
         const admin = await t.adminClient();
         const a = await participant("田中");
         const games = [await quiz(admin, "R1"), await quiz(admin, "R2"), await quiz(admin, "R3")];
         const [q1, q2] = games as [any, any, any];
         const id = (
           await admin("POST", "/api/admin/rounds", {
-            name: "途中で中断",
+            name: "途中で戻す",
             mode: "sequential",
             gameIds: games.map((g) => g.gameId),
           })
@@ -296,26 +432,27 @@ describe("API", () => {
         expect((await a.request("GET", "/api/game/current")).body).toEqual({ game: null, games: [], event: {} });
         expect((await step(admin, id, "stop")).status).toBe(409);
         // ほかのゲームを開始できる
-        const solo = await quiz(admin, "中断の後");
+        const solo = await quiz(admin, "戻した後");
         expect((await admin("POST", `/api/admin/games/${solo.gameId}/open`)).status).toBe(200);
         await admin("POST", `/api/admin/games/${solo.gameId}/stop`);
 
-        // 開始し直すと 1 問目から出る。答えは残っていて、終了すればポイントが入り直す
+        // 開始し直すと 1 問目から出る。前の答えは無く、答え直せる
         await step(admin, id, "open");
         expect(await statuses(admin)).toMatchObject({ R1: "open", R2: "draft", R3: "draft" });
-        expect((await a.request("GET", "/api/game/current")).body.games[0].myChoiceId).toBeDefined();
+        expect((await a.request("GET", "/api/game/current")).body.games[0].myChoiceId).toBeUndefined();
+        await answerFirst(a);
         await next(admin, id, q1.gameId);
         expect((await a.request("GET", "/api/me")).body.user.gamePoints).toBe(10);
         expect((await a.request("GET", "/api/game/current")).body.games[0]).toMatchObject({ gameId: q2.gameId });
-        expect((await a.request("GET", "/api/game/current")).body.games[0].myChoiceId).toBeDefined();
-        // 1 問目だけを出している間の中断
+        expect((await a.request("GET", "/api/game/current")).body.games[0].myChoiceId).toBeUndefined();
+        // 1 問目だけを出している間に下書きに戻す
         await step(admin, id, "stop");
         await step(admin, id, "open");
         expect((await step(admin, id, "stop")).body.round.status).toBe("draft");
         expect(await t.repo.getOpenState()).toBeUndefined();
       });
 
-      it("画面が見ていた問題と今の問題が違う中断は断り、状態もポイントも変えない。問題を送らなければ確かめない（#420）", async () => {
+      it("画面が見ていた問題と今の問題が違えば、下書きに戻すのを断り、状態もポイントも変えない。問題を送らなければ確かめない（#420）", async () => {
         const admin = await t.adminClient();
         const a = await participant("伊藤");
         const [q1, q2] = [await quiz(admin, "P1"), await quiz(admin, "P2")];
@@ -346,13 +483,13 @@ describe("API", () => {
         expect((await stop(null)).body.round.status).toBe("draft");
       });
 
-      it("問題と問題の間（前の版で問題だけを中断した状態）の中断でも、ラウンドと全問が下書きに戻り、終了した問題のポイントも消える", async () => {
+      it("問題と問題の間（前の版で問題だけを下書きに戻した状態）から下書きに戻しても、ラウンドと全問が下書きに戻り、終了した問題のポイントも消える", async () => {
         const admin = await t.adminClient();
         const a = await participant("佐藤");
         const [q1, q2] = [await quiz(admin, "T1"), await quiz(admin, "T2")];
         const id = (
           await admin("POST", "/api/admin/rounds", {
-            name: "中断",
+            name: "戻す",
             mode: "sequential",
             gameIds: [q1.gameId, q2.gameId],
           })
@@ -372,7 +509,7 @@ describe("API", () => {
         expect((await admin("POST", `/api/admin/games/${solo.gameId}/open`)).status).toBe(200);
       });
 
-      it("開始中のラウンドのゲームは削除できない。中が空になったラウンドも中断でき、開催中の印が残らない", async () => {
+      it("開始中のラウンドのゲームは削除できない。中が空になったラウンドも下書きに戻せ、開催中の印が残らない", async () => {
         const admin = await t.adminClient();
         const [q1, q2] = [await quiz(admin, "V1"), await quiz(admin, "V2")];
         const id = (
@@ -392,7 +529,7 @@ describe("API", () => {
           (await admin("GET", `/api/admin/rounds`)).body.rounds.find((r: any) => r.roundId === id).gameIds,
         ).toEqual([q1.gameId, q2.gameId]);
 
-        // 前の版などで中が空になっても、中断で下書きに戻り、印も消える
+        // 前の版などで中が空になっても、下書きに戻す操作で下書きに戻り、印も消える
         const round = await t.repo.getRound(id);
         await t.repo.updateRound(id, { gameIds: [] }, "2026-01-01T00:00:00.000Z", { anyStatus: true });
         expect(round?.status).toBe("open");
@@ -524,28 +661,32 @@ describe("API", () => {
       const roundOf = async (admin: Client, roundId: string) =>
         (await admin("GET", "/api/admin/rounds")).body.rounds.find((r: any) => r.roundId === roundId);
 
-      it("制限時間は 1〜180 分の整数で、省くと無し・更新で省くと今のまま・null で無しにする", async () => {
+      it("制限時間は 30 秒〜180 分の整数の秒で、省くと無し・更新で省くと今のまま・null で無しにする", async () => {
         const admin = await t.adminClient();
         const q = await quiz(admin, "時間 Q");
         const body = { name: "時間", gameIds: [q.gameId] };
-        for (const bad of [0, 181, 1.5, "5"]) {
-          expect((await admin("POST", "/api/admin/rounds", { ...body, timeLimitMinutes: bad })).status).toBe(400);
+        for (const bad of [0, 29, 10801, 30.5, "60"]) {
+          expect((await admin("POST", "/api/admin/rounds", { ...body, timeLimitSeconds: bad })).status).toBe(400);
         }
         const plain = (await admin("POST", "/api/admin/rounds", { name: "無し", gameIds: [] })).body.round;
-        expect(plain).not.toHaveProperty("timeLimitMinutes");
-        const round = (await admin("POST", "/api/admin/rounds", { ...body, timeLimitMinutes: 5 })).body.round;
-        expect(round).toMatchObject({ timeLimitMinutes: 5 });
+        expect(plain).not.toHaveProperty("timeLimitSeconds");
+        const round = (await admin("POST", "/api/admin/rounds", { ...body, timeLimitSeconds: 300 })).body.round;
+        expect(round).toMatchObject({ timeLimitSeconds: 300 });
         // 開始していなければ、終了の時刻は無い
         expect(round).not.toHaveProperty("endsAt");
         const id = round.roundId;
-        expect((await admin("PUT", `/api/admin/rounds/${id}`, body)).body.round.timeLimitMinutes).toBe(5);
+        expect((await admin("PUT", `/api/admin/rounds/${id}`, body)).body.round.timeLimitSeconds).toBe(300);
         expect(
-          (await admin("PUT", `/api/admin/rounds/${id}`, { ...body, timeLimitMinutes: 180 })).body.round
-            .timeLimitMinutes,
-        ).toBe(180);
-        const cleared = (await admin("PUT", `/api/admin/rounds/${id}`, { ...body, timeLimitMinutes: null })).body.round;
-        expect(cleared).not.toHaveProperty("timeLimitMinutes");
-        expect((await t.repo.getRound(id))?.timeLimitMinutes).toBeUndefined();
+          (await admin("PUT", `/api/admin/rounds/${id}`, { ...body, timeLimitSeconds: 10800 })).body.round
+            .timeLimitSeconds,
+        ).toBe(10800);
+        expect(
+          (await admin("PUT", `/api/admin/rounds/${id}`, { ...body, timeLimitSeconds: 30 })).body.round
+            .timeLimitSeconds,
+        ).toBe(30);
+        const cleared = (await admin("PUT", `/api/admin/rounds/${id}`, { ...body, timeLimitSeconds: null })).body.round;
+        expect(cleared).not.toHaveProperty("timeLimitSeconds");
+        expect((await t.repo.getRound(id))?.timeLimitSeconds).toBeUndefined();
       });
 
       it("まとめて出すラウンドは、時間になると全問とラウンドが終了の時刻で終了し、時間を過ぎた答えは断る", async () => {
@@ -558,7 +699,7 @@ describe("API", () => {
             await admin("POST", "/api/admin/rounds", {
               name: "時間あり",
               gameIds: [q1.gameId, q2.gameId],
-              timeLimitMinutes: 3,
+              timeLimitSeconds: 180,
             })
           ).body.round;
           const opened = (await admin("POST", `/api/admin/rounds/${round.roundId}/open`)).body.round;
@@ -601,7 +742,7 @@ describe("API", () => {
           const a = await participant("読む 人");
           const q = await quiz(admin, "読む Q");
           const round = (
-            await admin("POST", "/api/admin/rounds", { name: "読む", gameIds: [q.gameId], timeLimitMinutes: 1 })
+            await admin("POST", "/api/admin/rounds", { name: "読む", gameIds: [q.gameId], timeLimitSeconds: 60 })
           ).body.round;
           await admin("POST", `/api/admin/rounds/${round.roundId}/open`);
           advance(MIN);
@@ -617,12 +758,12 @@ describe("API", () => {
       });
 
       describe("1 問ずつ出すラウンドは、1 問ごとの制限時間（#421）", () => {
-        const sequentialRound = async (admin: Client, games: { gameId: string }[], timeLimitMinutes = 1) => {
+        const sequentialRound = async (admin: Client, games: { gameId: string }[], timeLimitSeconds = 60) => {
           const created = await admin("POST", "/api/admin/rounds", {
             name: "1 問ずつ時間",
             mode: "sequential",
             gameIds: games.map((g) => g.gameId),
-            timeLimitMinutes,
+            timeLimitSeconds,
           });
           const id = created.body.round.roundId;
           const opened = await admin("POST", `/api/admin/rounds/${id}/open`);
@@ -640,7 +781,7 @@ describe("API", () => {
             const admin = await t.adminClient();
             const a = await participant("切替 内");
             const [s1, s2, s3] = [await quiz(admin, "U1"), await quiz(admin, "U2"), await quiz(admin, "U3")];
-            const { id, opened } = await sequentialRound(admin, [s1, s2, s3], 10);
+            const { id, opened } = await sequentialRound(admin, [s1, s2, s3], 600);
             expect(opened.endsAt).toBe(iso(10 * MIN));
             expect((await answerFirst(a)).status).toBe(200);
 
@@ -671,7 +812,7 @@ describe("API", () => {
             expect(await statuses(admin)).toMatchObject({ U1: "confirmed", U2: "confirmed", U3: "confirmed" });
             expect(await t.repo.getOpenState()).toBeUndefined();
 
-            // 終了の取り消しで、全問とラウンドが下書きに戻る
+            // 下書きに戻すと、全問とラウンドが下書きに戻る
             expect((await admin("POST", `/api/admin/rounds/${id}/unconfirm`)).body.round.status).toBe("draft");
             expect(await statuses(admin)).toMatchObject({ U1: "draft", U2: "draft", U3: "draft" });
           });
@@ -770,7 +911,7 @@ describe("API", () => {
               const admin = await t.adminClient();
               const a = await participant("終わり 人");
               const q = await quiz(admin, "E1");
-              const body = { name: "終わる", mode, gameIds: [q.gameId], timeLimitMinutes: 1 };
+              const body = { name: "終わる", mode, gameIds: [q.gameId], timeLimitSeconds: 60 };
               const { roundId } = (await admin("POST", "/api/admin/rounds", body)).body.round;
               await admin("POST", `/api/admin/rounds/${roundId}/open`);
               const [staleGame, staleState] = [await t.repo.getGame(q.gameId), await t.repo.getOpenState()];
@@ -799,7 +940,7 @@ describe("API", () => {
           spy.mockRestore();
         });
 
-        it("時間を過ぎた答えは断って次の問題に切り替える。時間を過ぎてから「次の問題へ」「中断」を押しても、自動の 1 問分だけ進んで知らせる", async () => {
+        it("時間を過ぎた答えは断って次の問題に切り替える。時間を過ぎてから「次の問題へ」「ここで終了」「下書きに戻す」を押しても、自動の 1 問分だけ進んで知らせる", async () => {
           await withClock(async (advance) => {
             const admin = await t.adminClient();
             const a = await participant("遅い 人");
@@ -808,6 +949,7 @@ describe("API", () => {
               await quiz(admin, "Y2"),
               await quiz(admin, "Y3"),
               await quiz(admin, "Y4"),
+              await quiz(admin, "Y5"),
             ];
             const { id } = await sequentialRound(admin, games);
             advance(MIN);
@@ -825,13 +967,19 @@ describe("API", () => {
             expect(await statuses(admin)).toMatchObject({ Y2: "confirmed", Y3: "open", Y4: "draft" });
 
             advance(MIN);
-            const stop = await admin("POST", `/api/admin/rounds/${id}/stop`, { currentGameId: games[2].gameId });
+            const finish = await admin("POST", `/api/admin/rounds/${id}/finish`, { currentGameId: games[2].gameId });
+            expect(finish.status).toBe(409);
+            expect(finish.body.message).toContain("次の問題に切り替わりました");
+            expect(await statuses(admin)).toMatchObject({ Y3: "confirmed", Y4: "open", Y5: "draft" });
+
+            advance(MIN);
+            const stop = await admin("POST", `/api/admin/rounds/${id}/stop`, { currentGameId: games[3].gameId });
             expect(stop.status).toBe(409);
             expect(stop.body.message).toContain("次の問題に切り替わりました");
-            expect(await statuses(admin)).toMatchObject({ Y3: "confirmed", Y4: "open" });
-            // 時間の前の中断・開始し直しは今までどおりで、開始し直すと 1 問目から数え直す
+            expect(await statuses(admin)).toMatchObject({ Y4: "confirmed", Y5: "open" });
+            // 時間の前の下書きに戻す・開始し直しは今までどおりで、開始し直すと 1 問目から数え直す
             expect(
-              (await admin("POST", `/api/admin/rounds/${id}/stop`, { currentGameId: games[3].gameId })).status,
+              (await admin("POST", `/api/admin/rounds/${id}/stop`, { currentGameId: games[4].gameId })).status,
             ).toBe(200);
             advance(5 * MIN);
             expect((await admin("POST", `/api/admin/rounds/${id}/open`)).body.round.endsAt).toBe(iso(MIN));
@@ -843,15 +991,15 @@ describe("API", () => {
           await withClock(async (advance) => {
             const admin = await t.adminClient();
             const games = [await quiz(admin, "Z1"), await quiz(admin, "Z2")];
-            const { id } = await sequentialRound(admin, games, 5);
+            const { id } = await sequentialRound(admin, games, 300);
             advance(4 * MIN);
             await admin("POST", `/api/admin/rounds/${id}/next`, { currentGameId: games[0].gameId });
             advance(2 * MIN);
             const body = { name: "直す", gameIds: games.map((g) => g.gameId) };
-            const short = await admin("PUT", `/api/admin/rounds/${id}`, { ...body, timeLimitMinutes: 2 });
+            const short = await admin("PUT", `/api/admin/rounds/${id}`, { ...body, timeLimitSeconds: 120 });
             expect(short.status).toBe(409);
             expect(short.body.message).toContain("今の問題を出してから");
-            const longer = await admin("PUT", `/api/admin/rounds/${id}`, { ...body, timeLimitMinutes: 3 });
+            const longer = await admin("PUT", `/api/admin/rounds/${id}`, { ...body, timeLimitSeconds: 180 });
             expect(longer.body.round.endsAt).toBe(iso(MIN));
           });
         });
@@ -942,13 +1090,13 @@ describe("API", () => {
         });
       });
 
-      it("時間の前は中断・終了ができ、開始中にも制限時間を直せる（過ぎている時間にはできない）。時間を過ぎてから押すと、押した操作の前に終了する", async () => {
+      it("時間の前は下書きに戻す・終了ができ、開始中にも制限時間を直せる（過ぎている時間にはできない）。時間を過ぎてから押すと、押した操作の前に終了する", async () => {
         await withClock(async (advance) => {
           const admin = await t.adminClient();
           const q = await quiz(admin, "前 Q");
           const body = { name: "前", gameIds: [q.gameId] };
-          const id = (await admin("POST", "/api/admin/rounds", { ...body, timeLimitMinutes: 5 })).body.round.roundId;
-          // 中断して開始し直すと、開始の時刻から数え直す
+          const id = (await admin("POST", "/api/admin/rounds", { ...body, timeLimitSeconds: 300 })).body.round.roundId;
+          // 下書きに戻して開始し直すと、開始の時刻から数え直す
           await admin("POST", `/api/admin/rounds/${id}/open`);
           advance(4 * MIN);
           expect((await admin("POST", `/api/admin/rounds/${id}/stop`)).body.round.status).toBe("draft");
@@ -956,16 +1104,16 @@ describe("API", () => {
           expect(reopened.endsAt).toBe(new Date(Date.parse(reopened.openedAt) + 5 * MIN).toISOString());
           advance(2 * MIN);
           // 開始からもう過ぎている時間にはできない。長くはできる
-          const short = await admin("PUT", `/api/admin/rounds/${id}`, { ...body, timeLimitMinutes: 2 });
+          const short = await admin("PUT", `/api/admin/rounds/${id}`, { ...body, timeLimitSeconds: 120 });
           expect(short.status).toBe(409);
-          const longer = (await admin("PUT", `/api/admin/rounds/${id}`, { ...body, timeLimitMinutes: 8 })).body.round;
+          const longer = (await admin("PUT", `/api/admin/rounds/${id}`, { ...body, timeLimitSeconds: 480 })).body.round;
           expect(longer.endsAt).toBe(new Date(Date.parse(reopened.openedAt) + 8 * MIN).toISOString());
           // 時間の前の終了は、今までどおり押した時刻
           const confirmed = (await admin("POST", `/api/admin/rounds/${id}/confirm`)).body.round;
           expect(confirmed.status).toBe("confirmed");
           expect(confirmed.confirmedAt).toBe(new Date(Date.now()).toISOString());
 
-          // 時間を過ぎてから中断を押すと、終了の時刻で終了したと知らせる
+          // 時間を過ぎてから下書きに戻す操作を押すと、終了の時刻で終了したと知らせる
           await admin("POST", `/api/admin/rounds/${id}/unconfirm`);
           const again = (await admin("POST", `/api/admin/rounds/${id}/open`)).body.round;
           advance(9 * MIN);
@@ -989,12 +1137,12 @@ describe("API", () => {
             })
           ).body.game;
           const id = (
-            await admin("POST", "/api/admin/rounds", { name: "抽選", gameIds: [lottery.gameId], timeLimitMinutes: 1 })
+            await admin("POST", "/api/admin/rounds", { name: "抽選", gameIds: [lottery.gameId], timeLimitSeconds: 60 })
           ).body.round.roundId;
           await admin("POST", `/api/admin/rounds/${id}/open`);
           expect((await a.request("PUT", `/api/game/${lottery.gameId}/answer`, { entry: true })).status).toBe(200);
 
-          // 待つ間に、幹事が中断して開始し直す（開始の時刻が変わる）
+          // 待つ間に、幹事が下書きに戻して開始し直す（開始の時刻が変わる）
           advance(MIN);
           let restarted = false;
           t.settle = async () => {
@@ -1010,7 +1158,9 @@ describe("API", () => {
           expect(reopened.status).toBe("open");
           expect(reopened.openedAt).toBe(new Date(Date.now()).toISOString());
 
-          // 開始し直したラウンドが時間になると、その終了の時刻までに参加した人で順番を決める（時間を過ぎた参加は断る）
+          // 開始し直したラウンドが時間になると、開始し直してから終了の時刻までに参加した人で順番を決める
+          // （開始し直す前の参加は数えず、もう一度参加できる。#452）。時間を過ぎた参加は断る
+          expect((await a.request("PUT", `/api/game/${lottery.gameId}/answer`, { entry: true })).status).toBe(200);
           advance(MIN);
           expect((await b.request("PUT", `/api/game/${lottery.gameId}/answer`, { entry: true })).status).toBe(409);
           const ended = (await t.repo.getRound(id))!;
@@ -1024,7 +1174,7 @@ describe("API", () => {
           const admin = await t.adminClient();
           const [q1, q2] = [await quiz(admin, "残り Q"), await quiz(admin, "次の Q")];
           const id = (
-            await admin("POST", "/api/admin/rounds", { name: "残る", gameIds: [q1.gameId], timeLimitMinutes: 1 })
+            await admin("POST", "/api/admin/rounds", { name: "残る", gameIds: [q1.gameId], timeLimitSeconds: 60 })
           ).body.round.roundId;
           await admin("POST", `/api/admin/rounds/${id}/open`);
           advance(MIN);
@@ -1034,7 +1184,7 @@ describe("API", () => {
         });
       });
 
-      it("終了できない問題があれば、時間を過ぎても自動では終了しない（答えは断る。幹事は中断できる）", async () => {
+      it("終了できない問題があれば、時間を過ぎても自動では終了しない（答えは断る。幹事は下書きに戻せる）", async () => {
         await withClock(async (advance) => {
           const admin = await t.adminClient();
           const a = await participant("枠 無し");
@@ -1044,7 +1194,7 @@ describe("API", () => {
             await admin("POST", "/api/admin/rounds", {
               name: "終われない",
               gameIds: [q.gameId, result.gameId],
-              timeLimitMinutes: 1,
+              timeLimitSeconds: 60,
             })
           ).body.round.roundId;
           expect((await admin("POST", `/api/admin/rounds/${id}/open`)).status).toBe(200);
