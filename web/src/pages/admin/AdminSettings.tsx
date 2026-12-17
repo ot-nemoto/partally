@@ -405,16 +405,16 @@ export function AdminSettings() {
 function announcementNote(settings: Settings | undefined, saved: Settings | undefined, ja: boolean) {
   if (!settings || !saved) {
     return ja
-      ? "「ホーム画面での発表」がオンなら、参加者のホームに順位・景品がすぐに出ます。"
-      : "If announcing on the home screen is on, ranks and prizes appear to participants right away.";
+      ? "「ホーム画面での発表」がオンなら、10〜15 秒ほどで参加者のホームに順位・景品が出ます。"
+      : "If announcing on the home screen is on, ranks and prizes appear on participants’ home screens within 10–15 seconds.";
   }
   const { homeRankVisible: rank, homePrizeVisible: prize } = saved;
   const note = ja
     ? rank || prize
-      ? `終了すると、参加者のホームに自分の${rank && prize ? "順位と景品" : rank ? "順位" : "景品"}がすぐに出ます。`
+      ? `終了すると、10〜15 秒ほどで参加者のホームに自分の${rank && prize ? "順位と景品" : rank ? "順位" : "順位の景品（景品のある順位の人だけ）"}が出ます。`
       : "参加者のホームに、順位・景品は出ません（「ホーム画面での発表」がオフです）。"
     : rank || prize
-      ? `Each participant’s ${rank && prize ? "rank and prize" : rank ? "rank" : "prize"} will appear on their home screen right away.`
+      ? `Within 10–15 seconds, each participant’s ${rank && prize ? "rank and prize" : rank ? "rank" : "prize for their rank (if there is one)"} will appear on their home screen.`
       : "Ranks and prizes won’t appear on participants’ home screens (announcing is off).";
   if (settings.homeRankVisible === rank && settings.homePrizeVisible === prize) return note;
   return (

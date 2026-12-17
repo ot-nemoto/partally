@@ -446,7 +446,7 @@ test.describe("参加者への公開", () => {
       // 保存していない変更があるうちは、終了の確認に、保存済みの値で出ることと、変更があることが書かれている
       await adm.getByRole("button", { name: "イベントを終了する" }).click();
       const confirm = adm.locator("dialog[open]");
-      await expect(confirm).toContainText("参加者のホームに自分の順位と景品がすぐに出ます");
+      await expect(confirm).toContainText("参加者のホームに自分の順位と景品が出ます");
       await expect(confirm).toContainText("まだ保存していない変更があります");
       await confirm.getByRole("button", { name: "キャンセル" }).click();
       await saveSettings(adm);
@@ -494,7 +494,7 @@ test.describe("参加者への公開", () => {
       await dialog.getByRole("button", { name: "保存" }).click();
       await expect(dialog).toHaveCount(0, { timeout: 20_000 });
       await adm.goto("/admin/settings");
-      await expect(rankSwitch).toBeEnabled();
+      await expect(rankSwitch).not.toBeChecked();
 
       // オフの間はホームに出ない。参加者はこのままホームを開いておく
       await a.page.goto("/");
@@ -631,7 +631,7 @@ test.describe("参加者への公開", () => {
 
       // オンのまま終了すると、幹事がほかに何もしなくても、続けて順位と景品が出る（#459）
       await adm.getByRole("button", { name: "イベントを終了する" }).click();
-      await expect(adm.locator("dialog[open]")).toContainText("参加者のホームに自分の順位と景品がすぐに出ます");
+      await expect(adm.locator("dialog[open]")).toContainText("参加者のホームに自分の順位と景品が出ます");
       await acceptConfirm(adm);
       await expect(card.locator(".home-rank-value")).toHaveText(`${rank} 位`, auto);
       await expect(card.locator(".home-prizes li", { hasText: prizeName })).toBeVisible();

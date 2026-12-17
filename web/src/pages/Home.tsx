@@ -124,7 +124,7 @@ export function Home() {
 }
 
 /**
- * イベントを終了した後、管理者がオンにしたときだけ、自分の順位とその順位の景品を見せる。
+ * イベントを終了した後、設定（既定はオン）でオンにしている項目だけ、自分の順位とその順位の景品を見せる。
  * 設定が変わったら取り直す（API も、終了していないかオフなら返さない）
  */
 function HomeStanding({ rules, userId }: { rules: Rules; userId: string }) {
