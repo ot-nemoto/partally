@@ -343,7 +343,8 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
             ? awards
             : // 選択肢から選ぶ形式は、誰がどれを選んだかを参加者に見せない（多数決の人数は choiceCounts で見せる。#469）
               // 代表チャレンジは回答者を responder で返す（不正解のときに、観客の全員の名前を並べない）
-              ["quiz", "dobon", "majority", "challenge"].includes(game.format)
+              // 数値予想は全員の答えの分布（numberValues）と自分の順位を見せ、順位ごとの人は並べない（長くなるため。#474）
+              ["quiz", "dobon", "majority", "challenge", "number"].includes(game.format)
               ? []
               : awards.filter((a) => a.points > 0 && a.slotName !== "投票");
         // 多数決の結果（多数派・少数派の選択肢。すべて同じ票数なら引き分け）
