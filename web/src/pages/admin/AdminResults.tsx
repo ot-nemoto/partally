@@ -20,6 +20,9 @@ import { pts, tr, useNames, useT } from "../../i18n";
 /** 最後に発表する人数 */
 const TOP = 5;
 
+/** 視差効果を減らす設定の端末では、推移を再生せずに発表を出す（参加者のホームの発表と同じ） */
+const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+
 /** 発表に使うもの。押したときに読み直す（画面を開いたまま、ほかで景品を直しても反映する） */
 interface Announcement {
   data: RankingResponse;
@@ -61,7 +64,7 @@ export function AdminResults() {
       ),
     ]);
     window.scrollTo({ top: 0 });
-    setStage({ kind: "race", data, prizes });
+    setStage({ kind: reducedMotion() ? "top" : "race", data, prizes });
   }
 
   async function run(action: () => Promise<void>) {
@@ -71,23 +74,29 @@ export function AdminResults() {
       await action();
     } catch (e) {
       setError(errorMessage(e));
+      // ほかの幹事が先に終了・取り消しをしたときなど、断られたら今の状態を読み直してボタンを合わせる
+      await api<EventStateResponse>("GET", "/admin/event").then(
+        (res) => setEndedAt(res.endedAt ?? null),
+        () => undefined,
+      );
     } finally {
       setBusy(false);
     }
   }
 
-  async function end() {
-    // 確認に、ホームでの発表（保存済みの設定）がどうなるかを出す。押したときに読み直し、読めなくても終了はできる
-    const saved = await api<SettingsResponse>("GET", "/admin/settings").then(
-      (res) => res.settings,
-      () => undefined,
-    );
-    const question = tr(
-      `イベントを終了します。今より後の写真・お気に入り・ゲームはポイントに数えません（受付は続きます）。確認待ちの写真でポイントに入れたいものは、先に承認してください。終了すると、順位の推移の再生に続けて 1〜${TOP} 位を発表します。\n\n${announcementNote(saved, true)}\n\nよろしいですか？`,
-      `End the event? Photos, favorites and games after now won’t count toward points (they’re still accepted). Approve any pending photos you want counted first. After ending, the ranking replays and then the top ${TOP} are announced.\n\n${announcementNote(saved, false)}`,
-    );
-    if (!(await confirmDialog(question))) return;
-    await run(async () => {
+  /** 終了する（確認の前に、ホームでの発表の設定を読み直す間も、ボタンを押せなくして二重に始めない） */
+  function end() {
+    return run(async () => {
+      // 確認に、ホームでの発表（保存済みの設定）がどうなるかを出す。読めなくても終了はできる
+      const saved = await api<SettingsResponse>("GET", "/admin/settings").then(
+        (res) => res.settings,
+        () => undefined,
+      );
+      const question = tr(
+        `イベントを終了します。今より後の写真・お気に入り・ゲームはポイントに数えません（受付は続きます）。確認待ちの写真でポイントに入れたいものは、先に承認してください。終了すると、順位の推移の再生に続けて 1〜${TOP} 位を発表します。\n\n${announcementNote(saved, true)}\n\nよろしいですか？`,
+        `End the event? Photos, favorites and games after now won’t count toward points (they’re still accepted). Approve any pending photos you want counted first. After ending, the ranking replays and then the top ${TOP} are announced.\n\n${announcementNote(saved, false)}`,
+      );
+      if (!(await confirmDialog(question))) return;
       const res = await api<EventStateResponse>("POST", "/admin/event/end");
       setEndedAt(res.endedAt ?? null);
       await play();
@@ -184,8 +193,14 @@ function TopRanks({ data, prizes }: Announcement) {
     <ol className="results-top" aria-label={t(`1〜${TOP} 位`, `Top ${TOP}`)}>
       {top.map(({ entry, position }) => {
         const rowPrizes = byPosition.get(position);
+        // 下の順位から 0.6 秒ずつ出し、1 位は少し間をおいて最後に出す（5 人に満たなくても、最初の行はすぐ出る）
+        const delay = (top.length - position) * 0.6 + (position === 1 && top.length > 1 ? 0.2 : 0);
         return (
-          <li key={entry.userId} className={`card results-top-row results-top-${position}`}>
+          <li
+            key={entry.userId}
+            className={`card results-top-row results-top-${position}`}
+            style={{ animationDelay: `${delay}s` }}
+          >
             <span className="results-top-rank">{t(`${position} 位`, `#${position}`)}</span>
             <span className="results-top-name">
               {tn.name(entry.displayName)}

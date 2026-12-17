@@ -1029,10 +1029,12 @@ test.describe("参加者への公開", () => {
   test("P1 結果発表（Result）の画面でイベントを終了すると、順位の推移の再生に続けて 1〜5 位を発表し、もう一度再生と終了の取り消しができる。ランキングに推移の再生は無く、設定には結果発表への案内が出る（#470）", async ({
     browser,
   }) => {
+    // 推移の再生（約 20 秒）を 1 回は最後まで待つので、デプロイした環境でも間に合うよう長めにする
+    test.setTimeout(180_000);
     await prepareEventEnd();
+    // 発表する人が少なくとも 1 人いるようにする（何位になるかは環境で変わるので、順位はランキングから決める）
     const a = await participant(browser, admin, unique("発表 首位"));
-    // ほかのテストの人より上（1〜5 位）に来るよう、点数を入れる
-    for (let i = 0; i < 3; i++) await award(a.user.userId, 100, "E2E の結果発表");
+    await award(a.user.userId, 100, "E2E の結果発表");
     const { page: adm } = await adminPage(browser);
     let prizeId: string | undefined;
     try {
@@ -1067,7 +1069,6 @@ test.describe("参加者への公開", () => {
       // 順位は景品と同じ数え方（解除した人と幹事を除く）で、上から 5 人。1 位には 1 位の景品が添えられる
       const { ranking }: RankingResponse = await admin.get("/admin/ranking");
       const counted = ranking.filter((r) => r.status !== "unbound" && !r.excluded).slice(0, 5);
-      expect(counted.map((r) => r.userId)).toContain(a.user.userId);
       await expect(top).toHaveCount(counted.length);
       await expect(top.locator(".results-top-rank")).toHaveText(counted.map((_, i) => `${i + 1} 位`));
       for (const [i, r] of counted.entries()) await expect(top.nth(i)).toContainText(r.name);
