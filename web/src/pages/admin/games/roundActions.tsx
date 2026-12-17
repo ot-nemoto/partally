@@ -34,6 +34,21 @@ export const ROUND_STATUS_LABEL: Record<GameStatus, [ja: string, en: string]> = 
 
 type Check = (game: GameDto, lang: Lang) => string | undefined;
 
+export type RoundGameMarkKind = "open" | "answered" | "confirmed";
+
+const ROUND_GAME_MARK_LABEL: Record<RoundGameMarkKind, [ja: string, en: string]> = {
+  open: ["出題中", "Live"],
+  answered: ["回答済", "Answered"],
+  confirmed: ["終了", "Ended"],
+};
+
+/** ラウンドの中のゲームの並びに付ける印（Game とスケジュールの画面で同じものを出す） */
+export function RoundGameMark({ mark }: { mark: RoundGameMarkKind | undefined }) {
+  const t = useT();
+  if (!mark) return null;
+  return <span className={`status status-${mark} small`}>{t(...ROUND_GAME_MARK_LABEL[mark])}</span>;
+}
+
 /** ラウンドの今の様子（中のゲームから決める）。ボタンを出すか・押せるか・理由を決めるのに使う */
 export interface RoundView {
   /** 入っているゲーム（出す順。見つからないゲームは除く） */
@@ -55,8 +70,11 @@ export interface RoundView {
   finish: ReturnType<typeof roundFinish<GameDto>>;
   /** 「ここで終了」を出す（「終了」を押せないときで、ポイントが入る問題があるとき） */
   showFinish: boolean;
-  /** 中のゲームの並びに付ける印（出題中・終了）。1 問ずつ出している間と、途中で終えたラウンドで出す */
-  markOf: (game: GameDto) => "open" | "confirmed" | undefined;
+  /**
+   * 中のゲームの並びに付ける印（出題中・回答済・終了）。1 問ずつ出している間と、途中で終えたラウンドで出す。
+   * 回答済は、判定した（ポイントは次へ進むかラウンドの終了で入る）出題中の代表チャレンジ（#468）
+   */
+  markOf: (game: GameDto) => RoundGameMarkKind | undefined;
   /** 見出しの横に出す、問題の数か進み具合 */
   progressText: string;
 }
@@ -123,7 +141,7 @@ export function roundView(r: RoundDto, allGames: GameDto[], lang: Lang): RoundVi
       r.status === "open" && !(showEnd && problems.length === 0) && finish.done.length + finish.ends.length > 0,
     markOf: (g) => {
       if (g.status === "draft") return undefined;
-      if (sequential && r.status === "open") return g.status;
+      if (sequential && r.status === "open") return g.status === "open" && g.verdict ? "answered" : g.status;
       // 終了した直後は、ゲームの一覧が古く「開催中」のままのことがあるので、終了した問題にだけ付ける
       return unplayed > 0 && g.status === "confirmed" ? g.status : undefined;
     },

@@ -2167,6 +2167,9 @@ test.describe("形式別", () => {
     await candidates.getByRole("button", { name: "承認" }).click();
     await acceptConfirm(adm);
     await expect(next).toBeDisabled();
+    // 判定するまで、並びの印は「出題中」
+    const marks = rCard.locator(".round-card-games li .status");
+    await expect(marks.nth(0)).toHaveText("出題中");
 
     // 判定しても問題は終わらず、点数も入らない。次へ進むまで判定を直せ、承認は取り消せない
     await rCard.getByRole("button", { name: "正解", exact: true }).click();
@@ -2174,6 +2177,9 @@ test.describe("形式別", () => {
     await acceptConfirm(adm);
     const verdict = rCard.locator(".game-challenge-verdict strong");
     await expect(verdict).toHaveText("正解");
+    // 判定した問題は、並びの印が「回答済」（出題中と別の色）になる（#468）
+    await expect(marks.nth(0)).toHaveText("回答済");
+    await expect(marks.nth(0)).toHaveClass(/status-answered/);
     await expect(rCard).toContainText("まだポイントは入っていません");
     await expect(rCard.getByRole("button", { name: "承認を取り消す" })).toHaveCount(0);
     expect((await getGame(g1.gameId)).status).toBe("open");
@@ -2188,6 +2194,8 @@ test.describe("形式別", () => {
     await next.click();
     await acceptConfirm(adm);
     await expect(header).toContainText("2 問中 2 問目を出しています");
+    await expect(marks.nth(0)).toHaveText("終了");
+    await expect(marks.nth(1)).toHaveText("出題中");
     expect(await homePoints(b.page)).toBe(3);
     // 次の問題は、また参加から始まる（同じ人も回答者になれる）。幹事のカードにも前の問題の人は残らない
     await expect(a.page.getByRole("button", { name: "回答者として参加" })).toBeVisible({ timeout: 15_000 });
