@@ -3549,7 +3549,9 @@ table.import-table td.nowrap {
   position: relative;
 }
 
-.game-result.has-stamp h4 {
+/* スタンプの下に文字が潜らないよう、見出しと表の右を空ける（細い画面で長い答えや名前が来ても） */
+.game-result.has-stamp h4,
+.game-result.has-stamp .game-result-rows {
   padding-right: 4.75rem;
 }
 
@@ -3565,7 +3567,6 @@ table.import-table td.nowrap {
   border-radius: 50%;
   font-size: 0.85rem;
   font-weight: 800;
-  letter-spacing: 0.05em;
   white-space: nowrap;
   transform: rotate(-14deg);
   opacity: 0.9;
@@ -3653,7 +3654,8 @@ table.import-table td.nowrap {
 
 .majority-counts {
   display: grid;
-  grid-template-columns: minmax(0, auto) 1fr auto;
+  /* 選択肢の文字が長くても棒が見えるよう、文字の列は幅の 45% までにする */
+  grid-template-columns: fit-content(45%) 1fr auto;
   align-items: center;
   gap: 0.35rem 0.6rem;
   padding: 0;

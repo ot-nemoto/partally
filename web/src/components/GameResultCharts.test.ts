@@ -17,7 +17,10 @@ describe("numberBins（数値予想の分布の区間。#469）", () => {
     expect(bins.counts.reduce((a, b) => a + b, 0)).toBe(4);
     expect(bins.binOf(0)).toBe(0);
     expect(bins.binOf(100)).toBe(19);
-    expect(bins.positionOf(50)).toBe(0.5);
+    // 正解の線は、その数が入る区間の棒の真ん中（区間の境目に来ても、棒と棒の間にしない）
+    expect(bins.binOf(50)).toBe(10);
+    expect(bins.positionOf(50)).toBeCloseTo(10.5 / 20);
+    expect(bins.positionOf(25)).toBeCloseTo(5.5 / 20);
   });
 
   it("小数を含むときと、全員が同じ数のときも区間を作れる", () => {

@@ -13,7 +13,7 @@ export interface NumberBins {
   counts: number[];
   /** 数が入る区間の番号 */
   binOf: (value: number) => number;
-  /** 数の位置（左端 0・右端 1）。正解の線に使う */
+  /** 数が入る棒の真ん中の位置（左端 0・右端 1）。正解の線に使う（区間にまとめても、線が棒と棒の間に来ないように） */
   positionOf: (value: number) => number;
 }
 
@@ -29,7 +29,7 @@ export function numberBins(values: readonly number[], correct?: number): NumberB
   const perValue = integers && hi - lo + 1 <= MAX_BINS;
   const n = perValue ? hi - lo + 1 : hi === lo ? 1 : MAX_BINS;
   const binOf = (v: number) => (perValue ? v - lo : Math.min(n - 1, Math.floor(((v - lo) / (hi - lo || 1)) * n)));
-  const positionOf = (v: number) => (perValue ? (v - lo + 0.5) / n : hi === lo ? 0.5 : (v - lo) / (hi - lo));
+  const positionOf = (v: number) => (binOf(v) + 0.5) / n;
   const counts = Array.from({ length: n }, () => 0);
   for (const v of values) counts[binOf(v)]! += 1;
   return { lo, hi, counts, binOf, positionOf };
@@ -62,6 +62,7 @@ export function NumberDistribution({ game: g }: { game: GameResultDto }) {
           />
         ))}
         {correct !== undefined && Number.isFinite(correct) && (
+          // 正解の数が入る棒の真ん中に線を引く
           <span className="number-distribution-correct" style={{ left: `${bins.positionOf(correct) * 100}%` }} />
         )}
       </div>
