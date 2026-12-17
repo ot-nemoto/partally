@@ -24,6 +24,7 @@ import {
   type GameStatus,
   isScheduleColor,
   type PhotoStatus,
+  readTimeLimitSeconds,
   type Settings,
   TIE_BREAK_KEYS,
   type TieBreakKey,
@@ -93,6 +94,12 @@ const BATCH_WRITE_MAX = 25;
 /** 管理者のログインの試行回数の記録をまとめるパーティション（解除のときにまとめて消す） */
 const ADMIN_LOGIN_PK = "ADMIN_LOGIN";
 const BATCH_GET_MAX = 100;
+
+/** 下書きに戻したゲームの答えを消すときに、同時に送る数 */
+const CLEAR_ANSWERS_PARALLEL = 25;
+
+/** gameStatusUpdate が statusUpdate にそのまま渡す項目 */
+type GameStatusUpdateRest = [at: string, drawOrder?: string[], confirmedAt?: string, judgement?: ChallengeJudgement];
 
 export class DynamoRepository implements Repository {
   constructor(
@@ -1079,6 +1086,14 @@ export class DynamoRepository implements Repository {
     };
   }
 
+  /** ゲームの状態の更新。開始するときは、この時刻からの答えだけを数えるように記録する（#452） */
+  private gameStatusUpdate(gameId: string, from: GameStatus, to: GameStatus, ...rest: GameStatusUpdateRest) {
+    const update = this.statusUpdate(keys.game(gameId), from, to, ...rest);
+    // 開始は下書きからだけなので REMOVE は付かない
+    if (to === "open") update.UpdateExpression += ", answersFrom = :at";
+    return update;
+  }
+
   async setResponder(gameId: string, from: string | undefined, to: string | undefined, at: string) {
     return this.updateChallenge(gameId, {
       UpdateExpression: `SET updatedAt = :at${to === undefined ? " REMOVE responderId" : ", responderId = :responder"}`,
@@ -1142,7 +1157,7 @@ export class DynamoRepository implements Repository {
     judgement?: ChallengeJudgement,
   ) {
     if (from === to) throw new InvalidStateError();
-    const update = this.statusUpdate(keys.game(gameId), from, to, at, drawOrder, at, judgement);
+    const update = this.gameStatusUpdate(gameId, from, to, at, drawOrder, at, judgement);
     try {
       if (to === "open") {
         // 開催中の印を「無いこと」を条件に作り、開催中を 1 つに限る（クイズの出題中と同じ）
@@ -1254,12 +1269,17 @@ export class DynamoRepository implements Repository {
       set.push("#position = :position");
       values[":position"] = changes.position;
     }
-    // 制限時間は、null なら項目ごと消す
-    if (typeof changes.timeLimitMinutes === "number") {
-      set.push("timeLimitMinutes = :limit");
-      values[":limit"] = changes.timeLimitMinutes;
+    // 制限時間は、null なら項目ごと消す。変えるときは、前の版が「分」で保存した項目も消す（#444）
+    if (typeof changes.timeLimitSeconds === "number") {
+      set.push("timeLimitSeconds = :limit");
+      values[":limit"] = changes.timeLimitSeconds;
     }
-    const remove = changes.timeLimitMinutes === null ? " REMOVE timeLimitMinutes" : "";
+    const remove =
+      changes.timeLimitSeconds === null
+        ? " REMOVE timeLimitSeconds, timeLimitMinutes"
+        : changes.timeLimitSeconds !== undefined
+          ? " REMOVE timeLimitMinutes"
+          : "";
     try {
       const { Attributes } = await this.client.send(
         new UpdateCommand({
@@ -1345,7 +1365,7 @@ export class DynamoRepository implements Repository {
             ...(marker ? [marker] : []),
             { Update: roundUpdate },
             ...round.gameIds.map((gameId) => ({
-              Update: this.statusUpdate(keys.game(gameId), from, to, at, drawOrders[gameId]),
+              Update: this.gameStatusUpdate(gameId, from, to, at, drawOrders[gameId]),
             })),
           ],
         }),
@@ -1423,7 +1443,7 @@ export class DynamoRepository implements Repository {
             ...(markerItem ? [markerItem] : []),
             { Update: roundUpdate },
             ...step.games.map((g) => ({
-              Update: this.statusUpdate(keys.game(g.gameId), g.from, g.to, at, g.drawOrder, step.confirmedAt),
+              Update: this.gameStatusUpdate(g.gameId, g.from, g.to, at, g.drawOrder, step.confirmedAt),
             })),
           ],
         }),
@@ -1476,7 +1496,12 @@ export class DynamoRepository implements Repository {
       expected === undefined
         ? {}
         : expected.answeredAt === undefined
-          ? { ConditionExpression: "attribute_not_exists(PK)" }
+          ? expected.staleBefore === undefined
+            ? { ConditionExpression: "attribute_not_exists(PK)" }
+            : {
+                ConditionExpression: "attribute_not_exists(PK) OR answeredAt < :staleBefore",
+                ExpressionAttributeValues: { ":staleBefore": expected.staleBefore },
+              }
           : {
               ConditionExpression: `answeredAt = :expected${missCheck?.expression ?? ""}`,
               ExpressionAttributeValues: { ":expected": expected.answeredAt, ...missCheck?.values },
@@ -1521,6 +1546,29 @@ export class DynamoRepository implements Repository {
 
   async listGameAnswersByGame(gameId: string) {
     return (await this.queryGsi1(`GANSWERS#${gameId}`)).map(toGameAnswerRecord);
+  }
+
+  async clearGameAnswers(gameId: string, before: string) {
+    const answers = (await this.listGameAnswersByGame(gameId)).filter((a) => a.answeredAt <= before);
+    // 一覧を読んだ後に開始し直して付いた新しい答えは消さないよう、1 件ずつ時刻を条件に消す（まとめて消す操作には条件を付けられない）
+    for (let i = 0; i < answers.length; i += CLEAR_ANSWERS_PARALLEL) {
+      await Promise.all(
+        answers.slice(i, i + CLEAR_ANSWERS_PARALLEL).map(async (a) => {
+          try {
+            await this.client.send(
+              new DeleteCommand({
+                TableName: this.tableName,
+                Key: keys.gameAnswer(a.userId, gameId),
+                ConditionExpression: "answeredAt <= :before",
+                ExpressionAttributeValues: { ":before": before },
+              }),
+            );
+          } catch (e) {
+            if (!isConditionalCheckFailed(e)) throw e;
+          }
+        }),
+      );
+    }
   }
 
   async getSettings(): Promise<Settings> {
@@ -1732,6 +1780,7 @@ function toPrizeRecord(item: Record<string, unknown>): PrizeRecord {
 }
 
 function toRoundRecord(item: Record<string, unknown>): RoundRecord {
+  const timeLimitSeconds = readTimeLimitSeconds(item);
   return {
     roundId: item.roundId as string,
     name: item.name as string,
@@ -1743,7 +1792,7 @@ function toRoundRecord(item: Record<string, unknown>): RoundRecord {
     openedAt: item.openedAt as string | undefined,
     confirmedAt: item.confirmedAt as string | undefined,
     ...(item.mode === "sequential" ? { mode: "sequential" as const } : {}),
-    ...(typeof item.timeLimitMinutes === "number" ? { timeLimitMinutes: item.timeLimitMinutes } : {}),
+    ...(timeLimitSeconds !== undefined ? { timeLimitSeconds } : {}),
     ...(typeof item.questionOpenedAt === "string" ? { questionOpenedAt: item.questionOpenedAt } : {}),
   };
 }
@@ -1791,6 +1840,7 @@ function toGameRecord(item: Record<string, unknown>): GameRecord {
     createdAt: item.createdAt as string,
     updatedAt: item.updatedAt as string,
     openedAt: item.openedAt as string | undefined,
+    answersFrom: item.answersFrom as string | undefined,
     confirmedAt: item.confirmedAt as string | undefined,
   };
 }

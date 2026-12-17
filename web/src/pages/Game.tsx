@@ -92,12 +92,12 @@ export function Game() {
 
   // 1 問ずつ出すラウンドでは round が無く、問題が直接切り替わるので、key で作り直して前の問題の表示を残さない
   // 制限時間があれば残り時間を出し、時間になったら読み直す（サーバがラウンドを終了する・次の問題に切り替える）
-  const timer = endsAt && <RoundTimer endsAt={endsAt} onTimeUp={() => void refreshGames()} />;
+  const timer = endsAt && <RoundTimer endsAt={endsAt} onTimeUp={refreshGames} />;
   if (!round) {
     return (
       <>
         {timer}
-        <GameItem key={games[0]!.gameId} game={games[0]!} />
+        <GameItem key={itemKey(games[0]!)} game={games[0]!} />
       </>
     );
   }
@@ -122,7 +122,7 @@ export function Game() {
       )}
       <ol className="round-games" ref={listRef}>
         {games.map((game, i) => (
-          <li key={game.gameId} className="round-game" data-game-id={game.gameId}>
+          <li key={itemKey(game)} className="round-game" data-game-id={game.gameId}>
             <GameItem game={game} number={i + 1} onUndecidedChange={changeUndecided} onDecided={setDecided} />
           </li>
         ))}
@@ -130,6 +130,9 @@ export function Game() {
     </>
   );
 }
+
+/** 下書きに戻して開始し直した問題は、前の入力や表示を残さないよう作り直す（#452） */
+const itemKey = (game: CurrentGameDto) => `${game.gameId}:${game.openedAt ?? ""}`;
 
 /** 1 問分。送っている間・誤りは問題ごとに持つ */
 function GameItem(props: {

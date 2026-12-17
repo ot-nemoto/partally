@@ -70,6 +70,7 @@ describe("API", () => {
       const current = (await a.request("GET", "/api/game/current")).body.game;
       expect(current).toEqual({
         gameId: game.gameId,
+        openedAt: expect.any(String),
         format: "majority",
         name: game.name,
         description: "",

@@ -5,6 +5,7 @@ import {
   type CurrentGameDto,
   type CurrentGameResponse,
   type EventAnnouncement,
+  finishRoundRequestSchema,
   formatDisplayName,
   GAME_FORMAT_RULES,
   type GameAnswerResponse,
@@ -24,6 +25,7 @@ import {
   type RoundResultDto,
   type RoundsResponse,
   roundEndsAt,
+  roundFinish,
   roundOrderRequestSchema,
   roundProgress,
   roundRequestSchema,
@@ -31,6 +33,7 @@ import {
   tallyMajority,
 } from "@partally/shared";
 import type { Context, Hono } from "hono";
+import { currentAnswer, currentAnswers } from "../current-answers.js";
 import { toCurrentGameDto, toGameDto, toRoundDto } from "../dto.js";
 import { type Env, fail, parseBody } from "../http.js";
 import {
@@ -96,7 +99,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     const closed = () => fail(c, 409, "game_closed", "回答者が決まったため、参加を締め切りました");
     if (game.responderId !== undefined) return closed();
     for (let tries = 0; ; tries++) {
-      const existing = await repo.getGameAnswer(userId, game.gameId, { consistent: true });
+      const existing = currentAnswer(game, await repo.getGameAnswer(userId, game.gameId, { consistent: true }));
       // 前の参加を読んだ後でも確かめる。承認の後に保存された参加（同じ人のもう 1 つの操作が、これから元に戻すもの）を
       // 「前の参加」として上書きし、元に戻すときに残してしまわないように（#429）
       if ((await repo.getGame(game.gameId))?.responderId !== undefined) return closed();
@@ -105,7 +108,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       }
       const answer: GameAnswerRecord = { gameId: game.gameId, userId, role, answeredAt: now().toISOString() };
       try {
-        await repo.putGameAnswer(answer, { answeredAt: existing?.answeredAt });
+        await repo.putGameAnswer(answer, { answeredAt: existing?.answeredAt, staleBefore: game.answersFrom });
       } catch (e) {
         if (!(e instanceof InvalidStateError)) throw e;
         if (tries >= 4) return fail(c, 409, "invalid_state", "続けて送られました。もう一度押してください");
@@ -178,7 +181,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       open.map(async (game) => {
         if (!hasGameAnswers(game)) return toCurrentGameDto(game, undefined, imageUrlOf);
         const answer = answers ? answers.get(game.gameId) : await repo.getGameAnswer(userId, game.gameId);
-        return toCurrentGameDto(game, answer, imageUrlOf, await responderOf(game, userId));
+        return toCurrentGameDto(game, currentAnswer(game, answer), imageUrlOf, await responderOf(game, userId));
       }),
     );
     return c.json({
@@ -244,7 +247,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       // 時刻と不正解の回数が読んだときのままなら保存する（変わっていたら読み直してやり直す）
       const correct = isKeywordCorrect(game, text);
       for (let tries = 0; ; tries++) {
-        const existing = await repo.getGameAnswer(userId, game.gameId, { consistent: true });
+        const existing = currentAnswer(game, await repo.getGameAnswer(userId, game.gameId, { consistent: true }));
         if (isKeywordCorrect(game, existing?.text)) {
           return c.json({ game: toCurrentGameDto(game, existing, imageUrlOf), correct });
         }
@@ -258,7 +261,11 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
             ? { ...existing, missCount }
             : { gameId: game.gameId, userId, missCount, answeredAt: now().toISOString() };
         try {
-          await repo.putGameAnswer(answer, { answeredAt: existing?.answeredAt, missCount: existing?.missCount });
+          await repo.putGameAnswer(answer, {
+            answeredAt: existing?.answeredAt,
+            missCount: existing?.missCount,
+            staleBefore: game.answersFrom,
+          });
         } catch (e) {
           // 同時に送られた別の答えが先に保存された（読み直して、その上でもう一度）
           if (!(e instanceof InvalidStateError)) throw e;
@@ -283,7 +290,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       answeredAt: now().toISOString(),
     };
     try {
-      await repo.putGameAnswer(answer, { answeredAt: undefined });
+      await repo.putGameAnswer(answer, { answeredAt: undefined, staleBefore: game.answersFrom });
     } catch (e) {
       if (!(e instanceof InvalidStateError)) throw e;
       return fail(c, 409, "already_answered");
@@ -444,7 +451,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
   app.get("/admin/games/:gameId/answers", async (c) => {
     const game = await repo.getGame(c.req.param("gameId"));
     if (!game) return fail(c, 404, "not_found");
-    const answers = await repo.listGameAnswersByGame(game.gameId);
+    const answers = currentAnswers(game, await repo.listGameAnswersByGame(game.gameId));
     const ids = new Set(answers.flatMap((a) => (a.targetUserId ? [a.userId, a.targetUserId] : [a.userId])));
     const users = new Map((await repo.getUsers([...ids])).map((u) => [u.userId, u]));
     const nameOf = (userId: string | undefined) => {
@@ -559,7 +566,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
   });
 
   // 開催中・確定済みでも直せる（ポイントは直した内容で数え直し、推移では確定した時刻のまま）。
-  // クイズの選択肢を増やす・減らすのは、答えと食い違わないよう、まだ答えが無い下書きの間だけ
+  // クイズの選択肢を増やす・減らすのは、答えと食い違わないよう、下書きの間だけ（下書きに戻すと答えは消える。#452）
   app.put("/admin/games/:gameId", async (c) => {
     const body = await parseBody(c, gameRequestSchema);
     if (!body.ok) return body.response;
@@ -577,18 +584,18 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     const structureChanged =
       choices.length !== game.choices.length || game.choices.some((ch) => !sentIds.has(ch.choiceId));
     const answers = hasGameAnswers(game) ? await repo.listGameAnswersByGame(game.gameId) : [];
-    if (structureChanged && (game.status !== "draft" || answers.length > 0)) {
-      return fail(c, 409, "invalid_state", "答えがある・開催した後のクイズは、選択肢を増やしたり減らしたりできません");
-    }
-    // 開始した後のゲームから合言葉を外すと、誰も正解できなくなる（終了後なら入ったポイントが黙って消える）ので受け付けない。
-    // 合言葉を変えるのはよい（今の合言葉で数え直す）
-    if (game.status !== "draft" && game.keyword !== undefined && body.data.keyword === undefined) {
+    if (structureChanged && game.status !== "draft") {
       return fail(
         c,
         409,
         "invalid_state",
-        "開催中・終了したゲームの合言葉は外せません。先に中断するか終了を取り消してください",
+        "開催した後のゲームは、選択肢を増やしたり減らしたりできません。先に下書きに戻してください",
       );
+    }
+    // 開始した後のゲームから合言葉を外すと、誰も正解できなくなる（終了後なら入ったポイントが黙って消える）ので受け付けない。
+    // 合言葉を変えるのはよい（今の合言葉で数え直す）
+    if (game.status !== "draft" && game.keyword !== undefined && body.data.keyword === undefined) {
+      return fail(c, 409, "invalid_state", "開催中・終了したゲームの合言葉は外せません。先に下書きに戻してください");
     }
     // 確定したゲームから、確定に要るもの（結果入力の枠、正解の数、点数の範囲）を全部外すと、
     // 入ったポイントが黙って消えるので受け付けない（確定できない形には直せない）。
@@ -609,7 +616,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
         c,
         409,
         "invalid_state",
-        "終了したゲームの枠・正解の数・点数の範囲は、全部は外せません。先に終了を取り消してください",
+        "終了したゲームの枠・正解の数・点数の範囲は、全部は外せません。先に下書きに戻してください",
       );
     }
     const changes = {
@@ -655,12 +662,22 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
    * 確定の時刻は 2 回目の読み取りの直前に決めるので、待っている間の参加も数える
    */
   const readLotteryEntrants = async (game: GameRecord) => {
-    const read = async () => (await repo.listGameAnswersByGame(game.gameId)).filter((a) => a.entry);
+    const read = async () => currentAnswers(game, await repo.listGameAnswersByGame(game.gameId)).filter((a) => a.entry);
     const first = await read();
     await settle();
     const at = now().toISOString();
     const entrants = [...first, ...(await read())].filter((a) => a.answeredAt <= at).map((a) => a.userId);
     return { at, entrants: [...new Set(entrants)] };
+  };
+
+  /**
+   * 下書きに戻したゲームの答えと参加を消す（#452）。消せなかった・消し漏れた答えも、開始し直した後には数えない（currentAnswers）ので、
+   * 失敗しても操作は成功のままにする
+   */
+  const clearAnswers = async (gameIds: string[], at: string) => {
+    for (const gameId of gameIds) {
+      await repo.clearGameAnswers(gameId, at).catch((e) => console.error("failed to clear game answers", e));
+    }
   };
 
   /** 状態を変える。from は今の状態の前提（違えば 409） */
@@ -677,12 +694,13 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       const at = lottery?.at ?? now().toISOString();
       const drawOrder = lottery ? await drawLottery(lottery.entrants) : undefined;
       const updated = await repo.changeGameStatus(game.gameId, game.status, to, at, drawOrder, judgement);
+      if (to === "draft") await clearAnswers([updated.gameId], at);
       const answers = hasGameAnswers(updated) ? await repo.listGameAnswersByGame(updated.gameId) : [];
       return c.json({ game: toGameDto(updated, answers, imageUrlOf, await roundIdOf(updated.gameId)) });
     } catch (e) {
       if (e instanceof NotFoundError) return fail(c, 404, "not_found");
       if (e instanceof GameAlreadyOpenError) {
-        return fail(c, 409, "invalid_state", "別のゲームが開催中です。終了するか中断してから開始してください");
+        return fail(c, 409, "invalid_state", "別のゲームが開催中です。終了するか下書きに戻してから開始してください");
       }
       if (e instanceof InvalidStateError) return fail(c, 409, "invalid_state", message);
       throw e;
@@ -776,11 +794,11 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     if (!game) return fail(c, 404, "not_found");
     if (game.format !== "challenge") return fail(c, 400, "bad_request", NOT_CHALLENGE_MESSAGE);
     const { userId } = body.data;
-    const [answer, user] = await Promise.all([
+    const [saved, user] = await Promise.all([
       repo.getGameAnswer(userId, game.gameId, { consistent: true }),
       repo.getUser(userId),
     ]);
-    if (answer?.role !== "responder" || user?.status !== "active") {
+    if (currentAnswer(game, saved)?.role !== "responder" || user?.status !== "active") {
       return fail(c, 409, "invalid_state", "その人は、今は回答者を希望していません");
     }
     return challengeResponse(c, CHALLENGE_CHANGED_MESSAGE, () =>
@@ -839,14 +857,14 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     const game = await repo.getGame(c.req.param("gameId"));
     if (!game) return fail(c, 404, "not_found");
     // 開始中のラウンドのゲームは消さない（1 問ずつ出すラウンドは、開始中でも下書き・終了のゲームがある。
-    // 消すとラウンドを進められず、終了・中断もできなくなる）
+    // 消すとラウンドを進められず、終了することも下書きに戻すこともできなくなる）
     const inOpenRound = (await repo.listRounds()).some((r) => r.status === "open" && r.gameIds.includes(game.gameId));
     if (inOpenRound) {
       return fail(
         c,
         409,
         "invalid_state",
-        "開始中のラウンドに入っているゲームは、ラウンドを終了するか中断してから削除してください",
+        "開始中のラウンドに入っているゲームは、ラウンドを終了するか下書きに戻してから削除してください",
       );
     }
     try {
@@ -895,7 +913,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
   };
 
   /** 代表チャレンジの入ったラウンドを、入れられない出し方・制限時間にしようとしていれば、409 のレスポンス（#441） */
-  const checkRoundChallenge = async (c: Context, round: Pick<RoundRecord, "gameIds" | "mode" | "timeLimitMinutes">) => {
+  const checkRoundChallenge = async (c: Context, round: Pick<RoundRecord, "gameIds" | "mode" | "timeLimitSeconds">) => {
     if (allowsChallengeInRound(round)) return undefined;
     const games = await Promise.all(round.gameIds.map((id) => repo.getGame(id)));
     const challenge = games.find((g) => g?.format === "challenge");
@@ -919,10 +937,10 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
   app.post("/admin/rounds", async (c) => {
     const body = await parseBody(c, roundRequestSchema);
     if (!body.ok) return body.response;
-    const { gameIds, mode, timeLimitMinutes } = body.data;
+    const { gameIds, mode, timeLimitSeconds } = body.data;
     const problem =
       (await checkRoundGames(c, gameIds)) ??
-      (await checkRoundChallenge(c, { gameIds, mode, timeLimitMinutes: timeLimitMinutes ?? undefined }));
+      (await checkRoundChallenge(c, { gameIds, mode, timeLimitSeconds: timeLimitSeconds ?? undefined }));
     if (problem) return problem;
     const rounds = await repo.listRounds();
     const at = now().toISOString();
@@ -936,7 +954,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       createdAt: at,
       updatedAt: at,
       ...(body.data.mode === "sequential" ? { mode: "sequential" as const } : {}),
-      ...(body.data.timeLimitMinutes ? { timeLimitMinutes: body.data.timeLimitMinutes } : {}),
+      ...(body.data.timeLimitSeconds ? { timeLimitSeconds: body.data.timeLimitSeconds } : {}),
     };
     await repo.createRound(round);
     return c.json({ round: toRoundDto(round) } satisfies RoundResponse, 201);
@@ -974,12 +992,12 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       return fail(c, 409, "invalid_state", "開始中・終了済みのラウンドは、出し方を変えられません（名前は直せます）");
     }
     // 制限時間は、省くか今と同じなら変えない。開始中に直すときは、開始（1 問ずつ出すなら今の問題を出した）時刻から数えてまだ過ぎていない時間だけ
-    const limit = body.data.timeLimitMinutes;
-    const timeLimitMinutes = limit !== undefined && limit !== (round.timeLimitMinutes ?? null) ? limit : undefined;
-    if (timeLimitMinutes && round.status === "open") {
+    const limit = body.data.timeLimitSeconds;
+    const timeLimitSeconds = limit !== undefined && limit !== (round.timeLimitSeconds ?? null) ? limit : undefined;
+    if (timeLimitSeconds && round.status === "open") {
       const expired = await expireRound(round);
       if (expired) return fail(c, 409, "invalid_state", ROUND_TIME_UP_MESSAGE[expired]);
-      const endsAt = roundEndsAt({ ...round, timeLimitMinutes });
+      const endsAt = roundEndsAt({ ...round, timeLimitSeconds });
       if (endsAt && endsAt <= now().toISOString()) {
         const from = round.mode === "sequential" ? "今の問題を出してから" : "開始から";
         return fail(c, 409, "invalid_state", `${from}もう過ぎている時間です。もっと長い制限時間にしてください`);
@@ -1000,7 +1018,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     const challengeProblem = await checkRoundChallenge(c, {
       gameIds: body.data.gameIds,
       mode: mode ?? round.mode,
-      timeLimitMinutes: (timeLimitMinutes === undefined ? round.timeLimitMinutes : timeLimitMinutes) ?? undefined,
+      timeLimitSeconds: (timeLimitSeconds === undefined ? round.timeLimitSeconds : timeLimitSeconds) ?? undefined,
     });
     if (challengeProblem) return challengeProblem;
     try {
@@ -1010,12 +1028,12 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
           name: body.data.name,
           ...(sameGames ? {} : { gameIds: body.data.gameIds }),
           ...(mode !== undefined ? { mode } : {}),
-          ...(timeLimitMinutes !== undefined ? { timeLimitMinutes } : {}),
+          ...(timeLimitSeconds !== undefined ? { timeLimitSeconds } : {}),
         },
         now().toISOString(),
       );
       // 開始中に制限時間を付けた・変えたら、新しい時間で見張りを始める（前の見張りは、時間が違うことに気づいて止まる。#443）
-      if (timeLimitMinutes) await startRoundTimer(updated);
+      if (timeLimitSeconds) await startRoundTimer(updated);
       return c.json({ round: toRoundDto(updated) } satisfies RoundResponse);
     } catch (e) {
       if (e instanceof NotFoundError) return fail(c, 404, "not_found");
@@ -1032,10 +1050,27 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     } catch (e) {
       if (e instanceof NotFoundError) return fail(c, 404, "not_found");
       if (e instanceof InvalidStateError)
-        return fail(c, 409, "invalid_state", "開始中のラウンドは、中断してから削除してください");
+        return fail(c, 409, "invalid_state", "開始中のラウンドは、終了するか下書きに戻してから削除してください");
       throw e;
     }
   });
+
+  /** 終了するゲームの中の抽選の順番を決める。終了までに参加した人を少し待って 2 回読む（待つのは 1 回だけ）。at は終了の時刻 */
+  const drawLotteries = async (ending: GameRecord[]) => {
+    const lotteries = ending.filter((g) => g.format === "lottery");
+    const entryOf = async (g: GameRecord) =>
+      currentAnswers(g, await repo.listGameAnswersByGame(g.gameId)).filter((a) => a.entry);
+    const first = await Promise.all(lotteries.map(entryOf));
+    if (lotteries.length > 0) await settle();
+    const at = now().toISOString();
+    const second = await Promise.all(lotteries.map(entryOf));
+    const drawOrders: Record<string, string[]> = {};
+    for (const [i, game] of lotteries.entries()) {
+      const entrants = [...first[i]!, ...second[i]!].filter((a) => a.answeredAt <= at).map((a) => a.userId);
+      drawOrders[game.gameId] = await drawLottery([...new Set(entrants)]);
+    }
+    return { at, drawOrders };
+  };
 
   /** ラウンドと中のゲームの状態をまとめて変える */
   const roundAction =
@@ -1050,7 +1085,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       const games = (await Promise.all(round.gameIds.map((id) => repo.getGame(id)))).filter(
         (g): g is GameRecord => g !== undefined,
       );
-      // 1 問ずつ出すラウンドの中断は、中が空になっていても通す（開催中の印を残さないように）
+      // 1 問ずつ出すラウンドを下書きに戻すのは、中が空になっていても通す（開催中の印を残さないように）
       if (round.mode === "sequential" && round.status === "open" && to === "draft") {
         const body = await parseBody(c, stopRoundRequestSchema);
         if (!body.ok) return body.response;
@@ -1062,10 +1097,11 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
         const problem = await checkRoundChallenge(c, round);
         if (problem) return problem;
       }
-      // 1 問ずつ出すラウンドは、開始・終了で 1 問ずつ進める。終了の取り消しは、終了した問題だけを戻す
+      // 1 問ずつ出すラウンドは、開始・終了で 1 問ずつ進める。終了したラウンドを下書きに戻すときは、終了した問題だけを戻す
       // （#421 より前の版で制限時間で終わったラウンドには、出していない問題が下書きのまま残っている）
       if (round.mode === "sequential" && to !== "draft") return sequentialStep(c, round, games, to);
-      if (round.mode === "sequential" && round.status === "confirmed") return sequentialStep(c, round, games, "draft");
+      // 途中で終えたラウンド（#450）にも下書きの問題が残るので、まとめて出すラウンドも同じにする
+      if (round.status === "confirmed") return sequentialStep(c, round, games, "draft");
       // 開始・終了できない問題があれば、まとめて知らせる
       const check = to === "open" ? gameStartProblem : to === "confirmed" ? gameConfirmProblem : undefined;
       if (check) {
@@ -1076,19 +1112,9 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
         if (problems.length > 0) return fail(c, 409, "invalid_state", problems.join("\n"));
       }
       try {
-        // 抽選は、終了までに参加した人を少し待って 2 回読み（1 回だけ待つ）、順番を決める
-        const lotteries = to === "confirmed" ? games.filter((g) => g.format === "lottery") : [];
-        const entryOf = async (g: GameRecord) => (await repo.listGameAnswersByGame(g.gameId)).filter((a) => a.entry);
-        const first = await Promise.all(lotteries.map(entryOf));
-        if (lotteries.length > 0) await settle();
-        const at = now().toISOString();
-        const second = await Promise.all(lotteries.map(entryOf));
-        const drawOrders: Record<string, string[]> = {};
-        for (const [i, game] of lotteries.entries()) {
-          const entrants = [...first[i]!, ...second[i]!].filter((a) => a.answeredAt <= at).map((a) => a.userId);
-          drawOrders[game.gameId] = await drawLottery([...new Set(entrants)]);
-        }
+        const { at, drawOrders } = await drawLotteries(to === "confirmed" ? games : []);
         const updated = await repo.changeRoundStatus(round, round.status, to, at, drawOrders);
+        if (to === "draft") await clearAnswers(round.gameIds, at);
         if (to === "open") await startRoundTimer(updated);
         return c.json({ round: toRoundDto(updated) } satisfies RoundResponse);
       } catch (e) {
@@ -1098,7 +1124,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
             c,
             409,
             "invalid_state",
-            "ほかのゲームかラウンドが開催中です。終了するか中断してから開始してください",
+            "ほかのゲームかラウンドが開催中です。終了するか下書きに戻してから開始してください",
           );
         }
         if (e instanceof InvalidStateError) return fail(c, 409, "invalid_state", message);
@@ -1107,8 +1133,8 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     };
 
   /**
-   * 1 問ずつ出すラウンドを 1 歩進める。to は押した操作（open: 開始、next: 今の問題を終了して次の問題を開始（問題の間なら開始だけ）、confirmed: 最後の問題とラウンドの終了、draft: 中断）。
-   * 中断は、ラウンドと全問を下書きに戻す（終了した問題のポイントも消える。#417）。問題と問題の間（前の版で問題だけを中断した状態）からも、次の問題へと中断はできる
+   * 1 問ずつ出すラウンドを 1 歩進める。to は押した操作（open: 開始、next: 今の問題を終了して次の問題を開始（問題の間なら開始だけ）、confirmed: 最後の問題とラウンドの終了、draft: 下書きに戻す）。
+   * 下書きに戻すと、終了した問題のポイントも消える（#417）。問題と問題の間（前の版で問題だけを下書きに戻した状態）からも、次の問題へと下書きに戻すことはできる
    */
   const sequentialStep = async (
     c: Context,
@@ -1172,7 +1198,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
         marker: { kind: "delete", expect: [current.gameId] },
       };
     } else if (round.status === "confirmed") {
-      // 終了の取り消し。開催中の印は無いので触れない
+      // 終了したラウンドを下書きに戻す。開催中の印は無いので触れない
       step = {
         round: { from: "confirmed", to: "draft" },
         games: confirmed.map((g) => ({ gameId: g.gameId, from: "confirmed" as const, to: "draft" as const })),
@@ -1192,9 +1218,18 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
         marker: { kind: "delete", expect: current ? [current.gameId] : [] },
       };
     }
+    return saveRoundStep(c, round, step, at);
+  };
+
+  /** 1 歩分の変更を保存し、保存したラウンドを返す。読んだときから変わっていれば断る */
+  const saveRoundStep = async (c: Context, round: RoundRecord, step: RoundStep, at: string) => {
     try {
       const updated = await repo.stepRound(round, step, at);
-      if (to === "open") await startRoundTimer(updated);
+      await clearAnswers(
+        step.games.filter((g) => g.to === "draft").map((g) => g.gameId),
+        at,
+      );
+      if (step.round?.to === "open") await startRoundTimer(updated);
       return c.json({ round: toRoundDto(updated) } satisfies RoundResponse);
     } catch (e) {
       if (e instanceof NotFoundError) return fail(c, 404, "not_found");
@@ -1203,7 +1238,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
           c,
           409,
           "invalid_state",
-          "ほかのゲームかラウンドが開催中です。終了するか中断してから開始してください",
+          "ほかのゲームかラウンドが開催中です。終了するか下書きに戻してから開始してください",
         );
       }
       if (e instanceof InvalidStateError) {
@@ -1228,6 +1263,48 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       (g): g is GameRecord => g !== undefined,
     );
     return sequentialStep(c, round, games, "next", body.data.currentGameId);
+  });
+
+  // 途中で終える（「ここで終了」。#450）。終了した問題のポイントを残し、出している問題は今の答えで終了する。
+  // 終了できない問題はポイント無しで下書きに戻し、まだ出していない問題は下書きのまま残す
+  app.post("/admin/rounds/:roundId/finish", async (c) => {
+    const body = await parseBody(c, finishRoundRequestSchema);
+    if (!body.ok) return body.response;
+    const round = await repo.getRound(c.req.param("roundId") ?? "");
+    if (!round) return fail(c, 404, "not_found");
+    const expired = await expireRound(round);
+    if (expired) return fail(c, 409, "invalid_state", ROUND_TIME_UP_MESSAGE[expired]);
+    if (round.status !== "open") return fail(c, 409, "invalid_state", "開始中のラウンドだけ終了できます");
+    const games = (await Promise.all(round.gameIds.map((id) => repo.getGame(id)))).filter(
+      (g): g is GameRecord => g !== undefined,
+    );
+    const current = games.filter((g) => g.status === "open").map((g) => g.gameId);
+    if (round.mode === "sequential" && (current[0] ?? null) !== body.data.currentGameId) {
+      return fail(c, 409, "invalid_state", "ラウンドの状態が変わりました。画面を読み直してください");
+    }
+    const { done, ends, drops } = roundFinish(games);
+    if (done.length + ends.length === 0) {
+      return fail(c, 409, "invalid_state", "終了できる問題がありません。やめるときは「下書きに戻す」を使ってください");
+    }
+    const { at, drawOrders } = await drawLotteries(ends);
+    return saveRoundStep(
+      c,
+      round,
+      {
+        round: { from: "open", to: "confirmed" },
+        games: [
+          ...ends.map((g) => ({
+            gameId: g.gameId,
+            from: "open" as const,
+            to: "confirmed" as const,
+            drawOrder: drawOrders[g.gameId],
+          })),
+          ...drops.map((g) => ({ gameId: g.gameId, from: "open" as const, to: "draft" as const })),
+        ],
+        marker: { kind: "delete", expect: current },
+      },
+      at,
+    );
   });
 
   app.post("/admin/rounds/:roundId/open", roundAction("open", ["draft"], "開始できるのは下書きのラウンドだけです"));

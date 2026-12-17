@@ -119,7 +119,7 @@ describe("API", () => {
       expect(after.佐藤).toEqual([1, 1, 0, 0, 0]);
     });
 
-    it("開催中のゲームやラウンドがあると終了できない（終了するか中断すれば終了できる）", async () => {
+    it("開催中のゲームやラウンドがあると終了できない（終了するか下書きに戻せば終了できる）", async () => {
       const admin = await t.adminClient();
       const game = (
         await admin("POST", "/api/admin/games", {
@@ -137,7 +137,7 @@ describe("API", () => {
       expect(blocked.body.error).toBe("invalid_state");
       expect((await admin("GET", "/api/admin/event")).body.endedAt).toBeUndefined();
 
-      // 中断して、ラウンドで開始しても終了できない
+      // 下書きに戻して、ラウンドで開始しても終了できない
       await admin("POST", `/api/admin/games/${game.gameId}/stop`);
       const round = (await admin("POST", "/api/admin/rounds", { name: "第 1 部", gameIds: [game.gameId] })).body.round;
       expect((await admin("POST", `/api/admin/rounds/${round.roundId}/open`)).status).toBe(200);

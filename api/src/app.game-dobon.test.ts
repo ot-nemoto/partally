@@ -35,6 +35,7 @@ describe("API", () => {
       // どれが外れか・点数は返さない
       expect(current).toEqual({
         gameId: game.gameId,
+        openedAt: expect.any(String),
         format: "dobon",
         name: game.name,
         description: "",

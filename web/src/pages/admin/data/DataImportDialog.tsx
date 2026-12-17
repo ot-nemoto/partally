@@ -210,8 +210,8 @@ export function DataImportDialog(props: {
       if ([...games.games, ...games.rounds].some((g) => g.status === "open")) {
         setError(
           t(
-            "開催中のゲーム（またはラウンド）があるので、ゲームを置き換えられません。Game の画面で終了するか中断してから、取り込んでください。",
-            "A game (or round) is in progress, so games can’t be replaced. End or pause it on the Game screen, then import.",
+            "開催中のゲーム（またはラウンド）があるので、ゲームを置き換えられません。Game の画面で終了するか下書きに戻してから、取り込んでください。",
+            "A game (or round) is in progress, so games can’t be replaced. End it or return it to draft on the Game screen, then import.",
           ),
         );
         return;

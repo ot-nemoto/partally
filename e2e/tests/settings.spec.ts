@@ -448,7 +448,7 @@ test.describe("参加者への公開", () => {
       await expect(adm.locator(".event-end .error")).toContainText("開催中のゲームがあります");
       expect((await admin.get("/admin/event")).endedAt).toBeUndefined();
 
-      // 中断すると終了でき、切り替えられるようになる
+      // 下書きに戻すと終了でき、切り替えられるようになる
       await admin.post(`/admin/games/${game.gameId}/stop`);
       await adm.getByRole("button", { name: "イベントを終了する" }).click();
       await acceptConfirm(adm);

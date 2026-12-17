@@ -27,6 +27,7 @@ import { formatRecentTime } from "../../format";
 import { useFreshList } from "../../hooks/useFreshList";
 import { people, pts, tr, useLang, useT } from "../../i18n";
 import { ChallengePanel } from "./games/ChallengePanel";
+import { backToDraftMessage } from "./games/draftMessage";
 import { FORMAT_ICON } from "./games/formats";
 import { GameAnswersDialog } from "./games/GameAnswersDialog";
 import { GameFormDialog } from "./games/GameFormDialog";
@@ -183,36 +184,19 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
       return;
     return post(g, "confirm");
   };
-  const stopGame = async (g: GameDto) => {
-    if (
-      !(await confirmDialog(
-        tr(
-          `「${g.name}」を中断して下書きに戻します。${g.format === "challenge" ? "参加は残りますが、回答者は選び直しになります。" : hasGameAnswers(g) ? "答えは残ります。" : ""}よろしいですか？`,
-          `Pause “${g.name}” and return it to draft?${g.format === "challenge" ? " Entries are kept, but you’ll choose the responder again." : hasGameAnswers(g) ? " Answers are kept." : ""}`,
-        ),
-      ))
-    )
-      return;
-    return post(g, "stop");
-  };
-  const unconfirmGame = async (g: GameDto) => {
-    const redraw =
-      g.format === "lottery"
-        ? tr(
-            "\n抽選の結果も消え、開始し直してもう一度終了すると引き直しになります（発表した後は取り消さないでください）。",
-            "\nThe draw results are also removed, and starting and ending it again redraws (don’t undo after announcing).",
-          )
-        : "";
-    if (
-      !(await confirmDialog(
-        tr(
-          `「${g.name}」の終了を取り消して下書きに戻します。入ったポイントも消えます。${redraw}\nよろしいですか？`,
-          `Undo ending “${g.name}” and return it to draft? The awarded points are removed.${redraw}`,
-        ),
-      ))
-    )
-      return;
-    return post(g, "unconfirm");
+  /** 下書きに戻す（開催中・終了のどちらからも）。答えと参加も消え、最初の状態になる（#452） */
+  const toDraft = async (g: GameDto) => {
+    setBusy(true);
+    const ended = g.status === "confirmed";
+    const message = await backToDraftMessage({
+      name: g.name,
+      ended,
+      games: [g],
+      points: ended ? tr("入ったポイント", "the awarded points") : undefined,
+      redraw: ended && g.format === "lottery",
+    }).finally(() => setBusy(false));
+    if (!(await confirmDialog(message))) return;
+    return post(g, ended ? "unconfirm" : "stop");
   };
   const remove = async (g: GameDto) => {
     const note =
@@ -531,7 +515,7 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
               </ul>
             )}
             <div className="actions game-actions">
-              {/* 削除（開催中は中断）はほかのボタンから離して左端に置く（押し間違えないように） */}
+              {/* 削除（開催中は下書きに戻す）はほかのボタンから離して左端に置く（押し間違えないように） */}
               {/* 開始中のラウンドのゲーム（1 問ずつ出すときは下書き・終了のものもある）は消せない */}
               {g.status !== "open" && !(g.roundId && openRoundIds.has(g.roundId)) && (
                 <button type="button" className="danger game-actions-left" onClick={() => remove(g)} disabled={busy}>
@@ -539,13 +523,13 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
                 </button>
               )}
               {!g.roundId && g.status === "open" && (
-                <button type="button" className="game-actions-left" onClick={() => stopGame(g)} disabled={busy}>
-                  {t("中断", "Pause")}
+                <button type="button" className="game-actions-left" onClick={() => toDraft(g)} disabled={busy}>
+                  {t("下書きに戻す", "Back to draft")}
                 </button>
               )}
               {!g.roundId && g.status === "confirmed" && (
-                <button type="button" onClick={() => unconfirmGame(g)} disabled={busy}>
-                  {t("終了を取り消す", "Undo end")}
+                <button type="button" onClick={() => toDraft(g)} disabled={busy}>
+                  {t("下書きに戻す", "Back to draft")}
                 </button>
               )}
               <button type="button" onClick={() => setPreviewing(g)}>
@@ -563,8 +547,8 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
             {g.status === "draft" && hasOpen && (
               <p className="muted small">
                 {t(
-                  "開催中のゲームを終了するか中断すると、開始できます。",
-                  "End or pause the live game to start this one.",
+                  "開催中のゲームを終了するか下書きに戻すと、開始できます。",
+                  "End the live game or return it to draft to start this one.",
                 )}
                 {liveRound
                   ? t("（開催中のラウンドは「ラウンド」にあります）", " (the live round is under “Rounds”)")

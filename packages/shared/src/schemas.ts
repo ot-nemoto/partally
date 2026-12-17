@@ -665,8 +665,9 @@ export const judgeChallengeRequestSchema = z.object({
 export const ROUND_NAME_MAX_LENGTH = 50;
 /** 1 ラウンドに入れられるゲームの数 */
 export const ROUND_GAMES_MAX = 20;
-/** ラウンドの制限時間（分）の上限（#380） */
-export const ROUND_TIME_LIMIT_MAX = 180;
+/** ラウンドの制限時間（秒）の下限（#444）と上限（180 分。#380） */
+export const ROUND_TIME_LIMIT_MIN_SECONDS = 30;
+export const ROUND_TIME_LIMIT_MAX_SECONDS = 180 * 60;
 
 /** ラウンドの出し方。all: 全問をまとめて出す。sequential: 1 問ずつ順に出す（#367） */
 export const ROUND_MODES = ["all", "sequential"] as const;
@@ -680,15 +681,15 @@ export const roundRequestSchema = z.object({
   name: normalized(ROUND_NAME_MAX_LENGTH),
   mode: z.enum(ROUND_MODES).optional(),
   /**
-   * 制限時間（分）。まとめて出すなら開始からの時間で、時間になるとラウンドを自動で終了する（#380）。
+   * 制限時間（秒。#444 より前は分の timeLimitMinutes で、保存済みのものと ZIP は読むときに直す）。まとめて出すなら開始からの時間で、時間になるとラウンドを自動で終了する（#380）。
    * 1 問ずつ出すなら 1 問ごとの時間で、時間になると次の問題に自動で切り替える（最後の問題なら終了。#421）。
    * 省くと作成では無し、更新では今のまま。null で無しにする。開始中でも直せる（同じ時刻から数え直す）
    */
-  timeLimitMinutes: z
+  timeLimitSeconds: z
     .number()
-    .int("制限時間は分（整数）で入れてください")
-    .min(1, "制限時間は 1 分以上にしてください")
-    .max(ROUND_TIME_LIMIT_MAX, `制限時間は ${ROUND_TIME_LIMIT_MAX} 分までです`)
+    .int("制限時間は秒（整数）で入れてください")
+    .min(ROUND_TIME_LIMIT_MIN_SECONDS, `制限時間は ${ROUND_TIME_LIMIT_MIN_SECONDS} 秒以上にしてください`)
+    .max(ROUND_TIME_LIMIT_MAX_SECONDS, `制限時間は ${ROUND_TIME_LIMIT_MAX_SECONDS / 60} 分までです`)
     .nullable()
     .optional(),
   gameIds: z
@@ -709,8 +710,15 @@ export const nextQuestionRequestSchema = z.object({ currentGameId: idSchema.null
 export type NextQuestionRequest = z.infer<typeof nextQuestionRequestSchema>;
 
 /**
- * ラウンドの中断。1 問ずつ出すラウンドでは、currentGameId（画面が見ている問題。問題と問題の間なら null）が今の問題と違えば断る
+ * ラウンドを下書きに戻す。1 問ずつ出すラウンドでは、currentGameId（画面が見ている問題。問題と問題の間なら null）が今の問題と違えば断る
  * （古い画面から、終了した問題のポイントを知らないまま消さないように。#420）。本文や currentGameId を省くと確かめない
  */
 export const stopRoundRequestSchema = z.object({ currentGameId: idSchema.nullable().optional() }).optional();
 export type StopRoundRequest = NonNullable<z.infer<typeof stopRoundRequestSchema>>;
+
+/**
+ * ラウンドを途中で終える（「ここで終了」。#450）。1 問ずつ出すラウンドでは、currentGameId（画面が見ている問題。問題と問題の間なら null）が
+ * 今の問題と違えば断る（ほかの端末で出したばかりの問題を終えないため）。まとめて出すラウンドでは見ない
+ */
+export const finishRoundRequestSchema = z.object({ currentGameId: idSchema.nullable() });
+export type FinishRoundRequest = z.infer<typeof finishRoundRequestSchema>;

@@ -18,6 +18,7 @@ import {
   tallyMajority,
   tallyVotes,
 } from "@partally/shared";
+import { currentAnswers } from "./current-answers.js";
 import type {
   EventEndRecord,
   FavoriteRecord,
@@ -35,7 +36,13 @@ export interface GameWithAnswers {
 
 /** ゲームを、そのゲームに答えた分だけと組にする（1 人分の答えから点数を数えるとき） */
 export function withAnswers(games: GameRecord[], answers: GameAnswerRecord[]): GameWithAnswers[] {
-  return games.map((game) => ({ game, answers: answers.filter((a) => a.gameId === game.gameId) }));
+  return games.map((game) => ({
+    game,
+    answers: currentAnswers(
+      game,
+      answers.filter((a) => a.gameId === game.gameId),
+    ),
+  }));
 }
 
 export interface GameStats {

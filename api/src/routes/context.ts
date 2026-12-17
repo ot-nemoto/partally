@@ -13,6 +13,7 @@ import {
 import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { ulid } from "ulid";
+import { currentAnswers } from "../current-answers.js";
 import { toParticipantUserDto, toUserDto, type VisiblePhoto } from "../dto.js";
 import { type Env, fail } from "../http.js";
 import { type PhotoStorage, photoPath, prizeImagePath } from "../photo-storage.js";
@@ -277,7 +278,10 @@ export function createContext(deps: AppDeps) {
     const entries = await Promise.all(
       withAnswers(games, mine).map(async (entry) =>
         needsAll(entry.game)
-          ? { game: entry.game, answers: await repo.listGameAnswersByGame(entry.game.gameId) }
+          ? {
+              game: entry.game,
+              answers: currentAnswers(entry.game, await repo.listGameAnswersByGame(entry.game.gameId)),
+            }
           : entry,
       ),
     );
@@ -290,7 +294,7 @@ export function createContext(deps: AppDeps) {
     const answers = await Promise.all(
       games.map((g) => (hasGameAnswers(g) ? repo.listGameAnswersByGame(g.gameId) : Promise.resolve([]))),
     );
-    return games.map((game, i) => ({ game, answers: answers[i]! }));
+    return games.map((game, i) => ({ game, answers: currentAnswers(game, answers[i]!) }));
   };
 
   const listAllApprovedPhotos = async () => {

@@ -49,6 +49,7 @@ describe("API", () => {
       const current = (await a.request("GET", "/api/game/current")).body.game;
       expect(current).toEqual({
         gameId: quiz.gameId,
+        openedAt: expect.any(String),
         format: "quiz",
         name: "第 1 問",
         description: quiz.description,
@@ -85,7 +86,7 @@ describe("API", () => {
         gameId: quiz.gameId,
         userId: a.userId,
         choiceId: c3,
-        answeredAt: "2000-01-01T00:00:00.000Z",
+        answeredAt: confirmed.body.game.openedAt,
       });
       expect((await a.request("GET", "/api/game/current")).body.game).toBeNull();
       expect((await answer(a, c1)).body.error).toBe("game_closed");
@@ -112,14 +113,14 @@ describe("API", () => {
         ["鈴木", 0, 0],
       ]);
 
-      // 取り消すとポイントが消える。もう一度開始しても、前の答えのまま（答え直せない）
+      // 下書きに戻すとポイントも答えも消える。もう一度開始すると、答え直せる（#452）
       expect((await admin("POST", `/api/admin/games/${quiz.gameId}/unconfirm`)).body.game.status).toBe("draft");
       expect((await me(a.request)).user.points).toBe(0);
       await admin("POST", `/api/admin/games/${quiz.gameId}/open`);
-      expect((await a.request("GET", "/api/game/current")).body.game.myChoiceId).toBe(c3);
-      expect((await answer(a, c1)).status).toBe(409);
+      expect((await a.request("GET", "/api/game/current")).body.game.myChoiceId).toBeUndefined();
+      expect((await answer(a, c1)).status).toBe(200);
       await admin("POST", `/api/admin/games/${quiz.gameId}/confirm`);
-      expect((await me(a.request)).user.points).toBe(5);
+      expect((await me(a.request)).user.points).toBe(10);
     });
 
     /** 管理画面と同じく、アップロード URL をもらって画像を置く */
@@ -308,7 +309,7 @@ describe("API", () => {
       ]);
     });
 
-    it("開催した後も文言と点数は直せて、点数を直すと数え直す。選択肢の増減は答えが無い下書きの間だけ", async () => {
+    it("開催した後も文言と点数は直せて、点数を直すと数え直す。選択肢の増減は下書きの間だけ（下書きに戻すと答えが消えて、できるようになる。#452）", async () => {
       const admin = await t.adminClient();
       const a = await participant("田中");
       const quiz = await createQuiz(admin);
@@ -327,10 +328,13 @@ describe("API", () => {
       await admin("POST", `/api/admin/games/${quiz.gameId}/open`);
       await admin("POST", `/api/admin/games/${quiz.gameId}/confirm`);
       expect((await me(a.request)).user.points).toBe(10);
-      // 答えがあれば、下書きに戻しても増減はできない
-      await admin("POST", `/api/admin/games/${quiz.gameId}/unconfirm`);
       expect((await put({ choices: kept.slice(0, 3) })).status).toBe(409);
+      await admin("POST", `/api/admin/games/${quiz.gameId}/unconfirm`);
+      expect((await put({ choices: kept.slice(0, 3) })).status).toBe(200);
+      const restored = await put({ choices: [...kept.slice(0, 3), { text: "選択肢4", points: 1 }] });
+      kept[3] = choicesOf(restored.body.game)[3];
       await admin("POST", `/api/admin/games/${quiz.gameId}/open`);
+      await a.request("PUT", `/api/game/${quiz.gameId}/answer`, { choiceId: c1 });
       await admin("POST", `/api/admin/games/${quiz.gameId}/confirm`);
 
       expect((await put({ choices: [...kept.slice(0, 3), { choiceId: "NOPE", text: "x", points: 0 }] })).status).toBe(
