@@ -57,6 +57,7 @@ describe("API", () => {
         gameResultsVisible: false,
         homeRankVisible: true,
         homePrizeVisible: true,
+        homeRaceVisible: true,
         scheduleDate: "",
       });
 

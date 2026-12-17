@@ -140,12 +140,14 @@ test("P1 ZIP に書き出したゲーム（ラウンドを含む）・景品（�
     hidden: true,
     columnName,
   });
-  // ホームでの発表は、終了する前でも取り込みでオンになり得る（順位だけオン・景品はオフで、取り違えないことも確かめる）
+  // ホームでの発表（順位だけオン・景品と演出はオフ。既定はどれもオンなので、取り違えないことも確かめる。#459・#460）
   await updateSettings(admin, {
     uploadPoints: 7,
     rankingVisible: true,
     scheduleDate: date,
     homeRankVisible: true,
+    homePrizeVisible: false,
+    homeRaceVisible: false,
     rankingFromTime: "21:30",
   });
   const { page: adm } = await adminPage(browser);
@@ -197,7 +199,11 @@ test("P1 ZIP に書き出したゲーム（ラウンドを含む）・景品（�
   expect(items.map((i) => [i.hidden, i.columnName])).toEqual([[true, columnName]]);
   expect(manifest.schedule.date).toBe(date);
   expect(manifest.settings.uploadPoints).toBe(7);
-  expect([manifest.settings.homeRankVisible, manifest.settings.homePrizeVisible]).toEqual([true, false]);
+  expect([
+    manifest.settings.homeRankVisible,
+    manifest.settings.homePrizeVisible,
+    manifest.settings.homeRaceVisible,
+  ]).toEqual([true, false, false]);
   // ランキングの開始時刻は、時刻だけが入る（#403）
   expect(manifest.settings.rankingFromTime).toBe("21:30");
 
@@ -283,7 +289,7 @@ test("P1 ZIP に書き出したゲーム（ラウンドを含む）・景品（�
   // 設定と日付も戻る
   const { settings } = await admin.get("/admin/settings");
   expect([settings.uploadPoints, settings.rankingVisible, settings.scheduleDate]).toEqual([7, true, date]);
-  expect([settings.homeRankVisible, settings.homePrizeVisible]).toEqual([true, false]);
+  expect([settings.homeRankVisible, settings.homePrizeVisible, settings.homeRaceVisible]).toEqual([true, false, false]);
   expect(settings.rankingFromTime).toBe("21:30");
   expect((await admin.get("/admin/settings/qr-image")).imageId).toBeTruthy();
 });

@@ -363,6 +363,8 @@ export const DEFAULT_SETTINGS: Settings = {
   // 自分の順位・景品は、イベントを終了したら続けて発表する（終了するまではオンでも見せない。#459）
   homeRankVisible: true,
   homePrizeVisible: true,
+  // 順位の発表を、推移の再生とクラッカーで盛り上げる（#460）
+  homeRaceVisible: true,
   scheduleDate: "",
   // 管理画面の Ranking・Trend は、幹事が開始時刻を入れるまで全期間で出す（#403）
   rankingFromTime: "",

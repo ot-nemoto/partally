@@ -71,6 +71,12 @@ export async function issueToken(admin: AdminApi): Promise<string> {
   return tokens[0].token;
 }
 
+/**
+ * テストの前提の設定。既定値から、ホームでの結果発表の演出（#460）だけを切る。
+ * 演出はイベントを終了したホームでダイアログを開き、ほかの操作をふさぐので、演出を確かめるテストだけでオンにする
+ */
+const TEST_SETTINGS = { ...DEFAULT_SETTINGS, homeRaceVisible: false };
+
 /** 設定の一部を変える（ほかの項目は今のまま） */
 export async function updateSettings(admin: AdminApi, changes: Record<string, unknown>) {
   const { settings } = await admin.get("/admin/settings");
@@ -78,7 +84,7 @@ export async function updateSettings(admin: AdminApi, changes: Record<string, un
 }
 
 /**
- * テストの前提の設定（既定値）にそろえる。spec の初めに 1 回呼ぶ。
+ * テストの前提の設定（既定値。結果発表の演出だけは切る）にそろえる。spec の初めに 1 回呼ぶ。
  * - 初めに今の設定を取っておき、既定値にそろえる
  * - テストが updateSettings() で変えた設定は、テストのたびに既定値へ戻す（後のテストに持ち越さない）
  * - 終わったら、取っておいた設定に戻す（データの入った環境の設定を変えたままにしない）
@@ -92,11 +98,11 @@ export function useDefaultSettings() {
     // 既定の設定（イベントの日付を含む）への保存が断られるため。#379）
     await api.put("/admin/schedule/lock", { locked: false });
     original = (await api.get("/admin/settings")).settings;
-    await api.put("/admin/settings", DEFAULT_SETTINGS);
+    await api.put("/admin/settings", TEST_SETTINGS);
   });
   // beforeAll のログインに失敗したときは何もしない（本当の原因のエラーを、ここのエラーで隠さない）
   test.afterEach(async () => {
-    if (api) await api.put("/admin/settings", DEFAULT_SETTINGS);
+    if (api) await api.put("/admin/settings", TEST_SETTINGS);
   });
   test.afterAll(async () => {
     if (!api) return;

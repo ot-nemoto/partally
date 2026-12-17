@@ -259,6 +259,65 @@ describe("API", () => {
       expect((await next.request("GET", "/api/me/standing")).body.rank).toBe(2);
     });
 
+    it("発表の推移は、終了した後に順位の発表と再生がどちらもオンのときだけ返し、終了した時刻で終わり、名前・ポイントは推移の設定で伏せる（#460）", async () => {
+      now = Date.now();
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const admin = await t.adminClient();
+      const boss = await participant("幹事");
+      const a = await participant("甲");
+      const b = await participant("乙");
+      await finishGame(admin, boss.userId, 50);
+      await finishGame(admin, a.userId, 30);
+      await finishGame(admin, b.userId, 20);
+      await admin("PATCH", `/api/admin/users/${boss.userId}`, { excluded: true });
+      const settings = (await admin("GET", "/api/admin/settings")).body.settings;
+      // 設定を保存していなければ、再生もオン
+      expect(settings.homeRaceVisible).toBe(true);
+      const set = (changes: object) => admin("PUT", "/api/admin/settings", { ...settings, ...changes });
+      const race = async (request: Client) => {
+        const res = await request("GET", "/api/me/standing/race");
+        return res.status === 200 ? res.body : res.status;
+      };
+
+      // 終了する前は返さない
+      expect(await race(a.request)).toBe(404);
+      tick();
+      const { endedAt } = (await admin("POST", "/api/admin/event/end")).body;
+      tick();
+      // 終了した後のゲームは推移に入らない
+      await finishGame(admin, b.userId, 100);
+      tick();
+
+      const body = await race(b.request);
+      expect(body.generatedAt).toBe(endedAt);
+      expect(body.hideNames).toBe(false);
+      // 対象外の人は並ばず、順位は景品と同じ数え方
+      expect(body.ranking.map((r: any) => [r.userId, r.rank, r.points])).toEqual([
+        [a.userId, 1, 30],
+        [b.userId, 2, 20],
+      ]);
+      expect(body.me).toBe(b.userId);
+      for (const r of body.ranking) for (const h of r.history) expect(h.at <= endedAt).toBe(true);
+      // 対象外の人には、自分の位置が無い
+      expect((await race(boss.request)).me).toBeUndefined();
+
+      // 名前・ポイントは推移の設定で伏せ、自分の位置は置き換えた ID で返す
+      await set({ trendHideNames: true, trendHidePoints: true });
+      const hidden = await race(b.request);
+      expect(hidden.ranking.map((r: any) => [r.userId, r.name, r.points])).toEqual([
+        ["r1", "???", 100],
+        ["r2", "???", 66.7],
+      ]);
+      expect(hidden.me).toBe("r2");
+
+      // 再生か順位の発表がオフなら返さない（景品だけの発表では再生しない）
+      await set({ homeRaceVisible: false });
+      expect(await race(a.request)).toBe(404);
+      await set({ homeRankVisible: false });
+      expect(await race(a.request)).toBe(404);
+      expect((await createClient(t.app)("GET", "/api/me/standing/race")).status).toBe(401);
+    });
+
     it("開催中のゲームの確認で、終了と発表の状態だけを知らせる。開催中のゲームがある間は読まない（#435）", async () => {
       const admin = await t.adminClient();
       const a = await participant("田中");

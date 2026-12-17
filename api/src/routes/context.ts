@@ -8,6 +8,7 @@ import {
   type PrizeDto,
   prizePositions,
   type RandomInt,
+  type RankingResponse,
   type Settings,
 } from "@partally/shared";
 import type { Context } from "hono";
@@ -50,10 +51,11 @@ import {
 import { waitToSettle } from "../settle.js";
 import type { UrlSigner } from "../url-signer.js";
 
-/** 発表する順位の計算の結果。userIds は計算のときに登録されていた人 */
+/** 発表する順位の計算の結果。userIds は計算のときに登録されていた人。ranking は推移の再生にも使う（#460） */
 interface Standings {
   userIds: Set<string>;
   positions: Map<string, number>;
+  ranking: RankingResponse;
 }
 
 export interface AppDeps {
@@ -380,12 +382,13 @@ export function createContext(deps: AppDeps) {
    * ランキングの計算は全員の写真・ゲームの答えを読むので重い（develop で 1 秒以上）。終了した後の順位はほとんど変わらないので、
    * 少しの間だけ使い回す（#435）。設定と終了の時刻が変わったとき・計算の後に登録した人のときは、計算し直す
    */
-  async function loadStandings(settings: Settings, endedAt: string, userId: string): Promise<Standings["positions"]> {
+  async function loadStandings(settings: Settings, endedAt: string, userId: string): Promise<Standings> {
     const key = JSON.stringify([settings, endedAt]);
     const load = () => {
-      const value = loadRanking(settings).then(({ ranking }) => ({
-        userIds: new Set(ranking.map((e) => e.userId)),
-        positions: prizePositions(ranking),
+      const value = loadRanking(settings).then((ranking) => ({
+        userIds: new Set(ranking.ranking.map((e) => e.userId)),
+        positions: prizePositions(ranking.ranking),
+        ranking,
       }));
       const entry = { key, loadedAt: now().getTime(), value };
       standings = entry;
@@ -396,10 +399,10 @@ export function createContext(deps: AppDeps) {
       return value;
     };
     if (standings?.key !== key || now().getTime() - standings.loadedAt >= STANDING_CACHE_MS) {
-      return (await load()).positions;
+      return await load();
     }
     const cached = await standings.value;
-    return (cached.userIds.has(userId) ? cached : await load()).positions;
+    return cached.userIds.has(userId) ? cached : await load();
   }
 
   /** 管理画面で何かを変えたら、使い回している順位を捨てる（紐づけの解除・対象外などで順位が変わるため） */

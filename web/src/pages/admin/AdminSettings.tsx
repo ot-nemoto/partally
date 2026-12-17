@@ -535,6 +535,19 @@ function EventEndCard({
             checked={settings.homePrizeVisible}
             onChange={(v) => update("homePrizeVisible", v)}
           />
+          <SwitchField
+            label={t(
+              "イベントを終了したとき、順位の推移の再生とクラッカーの演出で発表する",
+              "When the event ends, announce with a replay of the ranking and confetti",
+            )}
+            description={t(
+              "参加者のホームで、全員の順位の移り変わりを約 20 秒再生してから、自分の順位を紙吹雪と一緒に出します（音は出ません）。ほかの人の名前と順位も見えます。名前・ポイントは「ポイントの推移」の伏せる設定に従います。自分の順位を表示するときだけ使えます。",
+              "Participants’ home screens replay everyone’s ranking for about 20 seconds, then show their own rank with confetti (no sound). Others’ names and ranks are visible too; names and points follow the trend’s hide settings. Only available when ranks are shown.",
+            )}
+            checked={settings.homeRaceVisible}
+            disabled={!settings.homeRankVisible}
+            onChange={(v) => update("homeRaceVisible", v)}
+          />
         </div>
       )}
     </div>

@@ -642,6 +642,132 @@ test.describe("参加者への公開", () => {
     }
   });
 
+  test("P1 イベントを終了すると、ホームを開いたままの参加者に結果発表が開き、推移の再生の後に自分の順位と紙吹雪が出る。飛ばす・もう一度見る・閉じるができ、読み込み直しても自動では開かない（#460）", async ({
+    browser,
+  }) => {
+    test.setTimeout(240_000);
+    await prepareEventEnd();
+    const a = await participant(browser, admin, unique("結果発表"));
+    await award(a.user.userId, 100, "E2E の結果発表");
+    // 名前を伏せたときに、ほかの人の行を確かめるための相手
+    const other = await participant(browser, admin, unique("結果発表 相手"));
+    await award(other.user.userId, 50, "E2E の結果発表 相手");
+    await updateSettings(admin, { homeRaceVisible: true });
+    const { page } = a;
+    const dialog = page.locator("dialog.announce-dialog[open]");
+    const result = dialog.locator(".announce-result");
+    const card = page.locator(".home-standing-card");
+    const auto = { timeout: 30_000 };
+    let prizeId: string | undefined;
+    try {
+      await page.goto("/");
+      await expect(page.locator(".points-value")).toBeVisible();
+      const { ranking }: RankingResponse = await admin.get("/admin/ranking");
+      const rank =
+        ranking.filter((r) => r.status !== "unbound" && !r.excluded).findIndex((r) => r.userId === a.user.userId) + 1;
+      expect(rank).toBeGreaterThan(0);
+      const prizeName = unique("E2E 結果発表の景品");
+      prizeId = (await admin.post("/admin/prizes", { name: prizeName, quantity: 1, positions: [rank] })).prize.prizeId;
+
+      // 終了すると（発表の設定は既定のオン）、読み込み直さなくても発表が開き、推移の再生が始まる
+      await admin.post("/admin/event/end");
+      await expect(dialog).toBeVisible(auto);
+      await expect(dialog.getByRole("heading", { name: "結果発表" })).toBeVisible();
+      const myRow = dialog.locator(".race-row.me");
+      await expect(myRow.locator(".race-person")).toHaveText(a.user.name);
+      await expect(myRow.locator(".race-you")).toHaveText("あなた");
+      // 再生の間は、順位はダイアログにもホームにも出ていない
+      await expect(result).toHaveCount(0);
+      await expect(card).toHaveCount(0);
+
+      // 飛ばすと、自分の順位と景品が紙吹雪と一緒に出る
+      await dialog.getByRole("button", { name: "飛ばす" }).click();
+      await expect(result.locator(".announce-rank")).toHaveText(`${rank} 位`);
+      await expect(result.locator(".home-prize-name", { hasText: prizeName })).toBeVisible();
+      await expect(page.locator(".confetti canvas")).toBeAttached();
+
+      // もう一度見ると、再生し直し、終わると自分から順位が出る
+      await dialog.getByRole("button", { name: "もう一度見る" }).click();
+      await expect(result).toHaveCount(0);
+      await expect(myRow).toBeVisible();
+      await expect(result.locator(".announce-rank")).toHaveText(`${rank} 位`, auto);
+
+      // 閉じるとホームに順位と景品が残る
+      await dialog.getByRole("button", { name: "閉じる" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(card.locator(".home-rank-value")).toHaveText(`${rank} 位`);
+      await expect(card.locator(".home-prize-name", { hasText: prizeName })).toBeVisible();
+
+      // 読み込み直しても、自動では開かない
+      await page.reload();
+      await expect(card.locator(".home-rank-value")).toHaveText(`${rank} 位`);
+      await expect(dialog).toHaveCount(0);
+
+      // 推移の名前を伏せる設定なら、ほかの人は ??? になり、自分の行は「あなた」と出る
+      await updateSettings(admin, { trendHideNames: true });
+      await card.getByRole("button", { name: "▶ 結果発表をもう一度見る" }).click();
+      await expect(dialog).toBeVisible();
+      await expect(myRow.locator(".race-you")).toHaveText("あなた");
+      await expect(myRow.locator(".race-person")).toHaveText("???");
+      await expect(dialog.locator(".race-row:not(.me)").first().locator(".race-person")).toHaveText("???");
+      await expect(dialog).not.toContainText(a.user.name);
+      await expect(dialog).not.toContainText(other.user.name);
+      await dialog.getByRole("button", { name: "飛ばす" }).click();
+      await dialog.getByRole("button", { name: "閉じる" }).click();
+      await expect(card.locator(".home-rank-value")).toHaveText(`${rank} 位`);
+    } finally {
+      await reopenIfEnded();
+      if (prizeId) await admin.del(`/admin/prizes/${prizeId}`);
+    }
+  });
+
+  test("P2 結果発表は、視差効果を減らす端末では再生せずに順位だけを出し、推移を読めなければ順位だけを出す。演出をオフにすると、今までどおりホームに順位だけが出る（#460）", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    await prepareEventEnd();
+    const a = await participant(browser, admin, unique("結果発表 控えめ"));
+    await award(a.user.userId, 100, "E2E の結果発表 控えめ");
+    await updateSettings(admin, { homeRaceVisible: true });
+    const { page } = a;
+    const dialog = page.locator("dialog.announce-dialog[open]");
+    const card = page.locator(".home-standing-card");
+    try {
+      // 視差効果を減らす端末では、開いたときから順位が出て、再生も紙吹雪も無い
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await admin.post("/admin/event/end");
+      await page.goto("/");
+      await expect(dialog.locator(".announce-rank")).toHaveText(/^\d+ 位$/);
+      await expect(dialog.locator(".race-row")).toHaveCount(0);
+      await expect(page.locator(".confetti")).toHaveCount(0);
+      await expect(dialog.getByRole("button", { name: "もう一度見る" })).toHaveCount(0);
+      await dialog.getByRole("button", { name: "閉じる" }).click();
+      await expect(card.locator(".home-rank-value")).toBeVisible();
+
+      // 推移を読めなかったときは、再生を省いて順位を出す
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      await page.route("**/api/me/standing/race", (route) => route.fulfill({ status: 503, json: { error: "x" } }), {
+        times: 1,
+      });
+      await card.getByRole("button", { name: "▶ 結果発表をもう一度見る" }).click();
+      await expect(dialog.locator(".announce-rank")).toHaveText(/^\d+ 位$/);
+      await expect(dialog.locator(".race-row")).toHaveCount(0);
+      await dialog.getByRole("button", { name: "閉じる" }).click();
+
+      // 演出をオフにして終了し直すと、発表は開かず、ホームに順位だけが出る。もう一度見るボタンも無い
+      await admin.post("/admin/event/reopen");
+      await updateSettings(admin, { homeRaceVisible: false });
+      await admin.post("/admin/event/end");
+      await page.reload();
+      await expect(card.locator(".home-rank-value")).toBeVisible();
+      await expect(dialog).toHaveCount(0);
+      await expect(card.getByRole("button", { name: "▶ 結果発表をもう一度見る" })).toHaveCount(0);
+      expect((await page.request.get("/api/me/standing/race")).status()).toBe(404);
+    } finally {
+      await reopenIfEnded();
+    }
+  });
+
   test("P1 ラウンドが開始中だと、English の管理画面でもイベントを終了できない理由が出る。ラウンド（ゲーム）を終了すると終了できる", async ({
     browser,
   }) => {
