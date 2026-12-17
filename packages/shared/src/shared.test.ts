@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  displayNameInEnglish,
   EPITHET_PREFIXES,
+  EPITHET_PREFIXES_EN,
   EPITHET_TITLES,
+  EPITHET_TITLES_EN,
+  epithetInEnglish,
   formatDisplayName,
   nameSchema,
   randomEpithet,
@@ -40,6 +44,38 @@ describe("randomEpithet", () => {
 describe("formatDisplayName", () => {
   it("〈二つ名〉名前 の形式にする", () => {
     expect(formatDisplayName("疾風の魔術師", "田中")).toBe("〈疾風の魔術師〉田中");
+  });
+});
+
+describe("二つ名の英語（#465）", () => {
+  it("前半・後半のすべての語に、空でない重ならない英訳がある", () => {
+    for (const [words, en] of [
+      [EPITHET_PREFIXES, EPITHET_PREFIXES_EN],
+      [EPITHET_TITLES, EPITHET_TITLES_EN],
+    ] as const) {
+      const translated = words.map((w) => (en as Record<string, string>)[w]);
+      expect(translated.every((t) => !!t?.trim())).toBe(true);
+      expect(new Set(translated).size).toBe(words.length);
+    }
+  });
+
+  it("抽選のどの組み合わせも「前半 後半」の英語になる。書き換えた二つ名はそのまま", () => {
+    for (const prefix of EPITHET_PREFIXES) {
+      for (const title of EPITHET_TITLES) {
+        expect(epithetInEnglish(`${prefix}${title}`)).toBe(
+          `${EPITHET_PREFIXES_EN[prefix]} ${EPITHET_TITLES_EN[title]}`,
+        );
+      }
+    }
+    expect(epithetInEnglish("疾風の魔術師")).toBe("Gale Wizard");
+    expect(epithetInEnglish("月影の月")).toBe("Moonlit Moon");
+    for (const free of ["王", "疾風の", "疾風の社長", "", "Gale Wizard"]) expect(epithetInEnglish(free)).toBe(free);
+  });
+
+  it("表示名の〈二つ名〉だけを英語にし、名前と、ほかの文字はそのまま", () => {
+    expect(displayNameInEnglish("〈疾風の魔術師〉田中")).toBe("〈Gale Wizard〉田中");
+    expect(displayNameInEnglish("〈疾風の魔術師〉田中、〈幹事〉鈴木")).toBe("〈Gale Wizard〉田中、〈幹事〉鈴木");
+    expect(displayNameInEnglish("田中")).toBe("田中");
   });
 });
 

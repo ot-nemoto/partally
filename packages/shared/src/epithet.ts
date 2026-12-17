@@ -120,3 +120,131 @@ export function randomEpithet(randomInt: RandomInt): string {
 export function formatDisplayName(epithet: string, name: string): string {
   return `〈${epithet}〉${name}`;
 }
+
+/** 二つ名の前半の英訳（EPITHET_PREFIXES と同じ並び。英語では称号の前に置く。#465） */
+export const EPITHET_PREFIXES_EN: Record<(typeof EPITHET_PREFIXES)[number], string> = {
+  疾風の: "Gale",
+  紅蓮の: "Crimson",
+  蒼穹の: "Azure",
+  白銀の: "Silver",
+  黄金の: "Golden",
+  漆黒の: "Jet-Black",
+  翠玉の: "Emerald",
+  暁の: "Dawn",
+  黄昏の: "Twilight",
+  月影の: "Moonlit",
+  星降る: "Starfall",
+  雷鳴の: "Thunder",
+  氷結の: "Frozen",
+  灼熱の: "Blazing",
+  深淵の: "Abyssal",
+  天空の: "Sky",
+  大地の: "Earth",
+  大海の: "Ocean",
+  森羅の: "Forest",
+  百戦錬磨の: "Veteran",
+  不屈の: "Unyielding",
+  孤高の: "Lone",
+  神速の: "Lightning-Fast",
+  無敵の: "Invincible",
+  伝説の: "Legendary",
+  幻の: "Phantom",
+  眠れる: "Sleeping",
+  目覚めし: "Awakened",
+  微笑みの: "Smiling",
+  陽だまりの: "Sunny",
+  真夜中の: "Midnight",
+  朝焼けの: "Sunrise",
+  春風の: "Spring Breeze",
+  夏空の: "Summer Sky",
+  秋月の: "Autumn Moon",
+  冬晴れの: "Winter Sun",
+  虹色の: "Rainbow",
+  鋼鉄の: "Steel",
+  水晶の: "Crystal",
+  疾走する: "Racing",
+  舞い踊る: "Dancing",
+  歌う: "Singing",
+  さすらいの: "Wandering",
+  約束の: "Promised",
+  希望の: "Hopeful",
+  奇跡の: "Miracle",
+  宴の: "Feasting",
+  乾杯の: "Toasting",
+  全力の: "All-Out",
+  常勝の: "Ever-Winning",
+};
+
+/** 二つ名の後半の英訳（EPITHET_TITLES と同じ並び。#465） */
+export const EPITHET_TITLES_EN: Record<(typeof EPITHET_TITLES)[number], string> = {
+  魔術師: "Wizard",
+  剣士: "Swordfighter",
+  騎士: "Knight",
+  賢者: "Sage",
+  勇者: "Hero",
+  旅人: "Traveler",
+  吟遊詩人: "Bard",
+  錬金術師: "Alchemist",
+  狩人: "Hunter",
+  守護者: "Guardian",
+  預言者: "Prophet",
+  航海士: "Navigator",
+  冒険者: "Adventurer",
+  侍: "Samurai",
+  忍: "Ninja",
+  軍師: "Strategist",
+  料理人: "Chef",
+  職人: "Artisan",
+  番人: "Gatekeeper",
+  覇者: "Champion",
+  王: "King",
+  女王: "Queen",
+  皇帝: "Emperor",
+  獅子: "Lion",
+  龍: "Dragon",
+  鳳凰: "Phoenix",
+  狼: "Wolf",
+  鷹: "Hawk",
+  虎: "Tiger",
+  白鳥: "Swan",
+  黒猫: "Black Cat",
+  流れ星: "Shooting Star",
+  彗星: "Comet",
+  太陽: "Sun",
+  月: "Moon",
+  嵐: "Storm",
+  稲妻: "Lightning",
+  旋風: "Whirlwind",
+  炎: "Flame",
+  風: "Wind",
+  司令塔: "Playmaker",
+  切り札: "Trump Card",
+  エース: "Ace",
+  ルーキー: "Rookie",
+  マエストロ: "Maestro",
+  スナイパー: "Sniper",
+  ファンタジスタ: "Fantasista",
+  ムードメーカー: "Mood Maker",
+  盛り上げ役: "Hype Master",
+  幹事: "Organizer",
+};
+
+/**
+ * 二つ名を英語にする（#465）。抽選の前半と後半の組み合わせなら「前半 後半」の英語にし、
+ * 幹事が書き換えて組み合わせでなくなったものは、そのまま返す
+ */
+export function epithetInEnglish(epithet: string): string {
+  for (const prefix of EPITHET_PREFIXES) {
+    if (!epithet.startsWith(prefix)) continue;
+    const title = epithet.slice(prefix.length);
+    if (Object.hasOwn(EPITHET_TITLES_EN, title)) {
+      return `${EPITHET_PREFIXES_EN[prefix]} ${EPITHET_TITLES_EN[title as (typeof EPITHET_TITLES)[number]]}`;
+    }
+  }
+  return epithet;
+}
+
+/** 表示名（formatDisplayName の形）の中の〈二つ名〉を、すべて英語にする（名前はそのまま。#465） */
+export function displayNameInEnglish(text: string): string {
+  return text.replace(/〈([^〈〉]*)〉/g, (_, epithet: string) => `〈${epithetInEnglish(epithet)}〉`);
+}
