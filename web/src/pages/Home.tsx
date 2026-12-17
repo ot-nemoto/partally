@@ -1,14 +1,43 @@
-import { ordinal, type Rules, type StandingResponse } from "@partally/shared";
-import { useEffect, useState } from "react";
+import { type AnnouncementRaceResponse, ordinal, type Rules, type StandingResponse } from "@partally/shared";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
+import { AnnouncementDialog } from "../components/AnnouncementDialog";
 import { CaptureButtons } from "../components/CaptureButtons";
 import { useParticipant } from "../components/ParticipantLayout";
 import { PrizeImage } from "../components/PrizeChips";
-import { useLang, useT } from "../i18n";
+import { useLang, useNames, useT } from "../i18n";
 import { subscribeQueue } from "../photos/queue";
 
+/** 自分の順位・景品を読めなかったときに、取り直すまでの間（この回数だけ取り直す） */
+const STANDING_RETRY_MS = [3_000, 6_000, 12_000];
+
+/** 発表を自動で開いたことを覚えておく localStorage のキー（終了した時刻と参加者ごと。#460） */
+const announcedKey = (endedAt: string, userId: string) => `partally:announced:${endedAt}:${userId}`;
+
+/** この端末で、この発表をもう見せたか（覚えられない設定のブラウザでは、まだ見せていないことにする） */
+function announced(endedAt: string, userId: string) {
+  try {
+    return localStorage.getItem(announcedKey(endedAt, userId)) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** この発表を見せたことを覚える。推移を読んでいる間に画面を離れたときは、まだ見せていないので覚えない */
+function markAnnounced(endedAt: string, userId: string) {
+  try {
+    localStorage.setItem(announcedKey(endedAt, userId), "1");
+  } catch {
+    // 覚えられなくても、発表は見せる
+  }
+}
+
+/** 推移をこれより長く待たない。通信が止まっても、順位だけは出す */
+const RACE_TIMEOUT_MS = 15_000;
+
 export function Home() {
+  const tn = useNames();
   const { user, rules, reloadUser } = useParticipant();
   const t = useT();
 
@@ -30,7 +59,7 @@ export function Home() {
   return (
     <>
       <section className="card profile">
-        <p className="epithet">〈{user.epithet}〉</p>
+        <p className="epithet">〈{tn.epithet(user.epithet)}〉</p>
         <p className="name">{user.name}</p>
       </section>
       <HomeStanding rules={rules} userId={user.userId} />
@@ -121,8 +150,10 @@ export function Home() {
 }
 
 /**
- * イベントを終了した後、管理者がオンにしたときだけ、自分の順位とその順位の景品を見せる。
- * 設定が変わったら取り直す（API も、終了していないかオフなら返さない）
+ * イベントを終了した後、設定（既定はオン）でオンにしている項目だけ、自分の順位とその順位の景品を見せる。
+ * 設定が変わったら取り直す（API も、終了していないかオフなら返さない）。
+ * 順位を発表し、推移の再生もオンなら、この端末で初めて見たときに発表のダイアログを自動で開く（#460）。
+ * ダイアログを閉じるまでは、カードを出さない（再生の前に順位が分からないように）
  */
 function HomeStanding({ rules, userId }: { rules: Rules; userId: string }) {
   const t = useT();
@@ -134,22 +165,66 @@ function HomeStanding({ rules, userId }: { rules: Rules; userId: string }) {
     ? [rules.eventEndedAt, rules.homeRankVisible, rules.homePrizeVisible, userId].join("|")
     : "";
 
+  /** 発表のダイアログ（推移を読んでいる間は loading。読めなければ race 無しで順位だけを出す） */
+  const [announce, setAnnounce] = useState<"loading" | { race?: AnnouncementRaceResponse }>();
+  const raceEnabled = rules.homeRankVisible && rules.homeRaceVisible === true;
+  const openAnnouncement = useCallback(() => {
+    setAnnounce("loading");
+    let settled = false;
+    const settle = (next: { race?: AnnouncementRaceResponse }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      setAnnounce((prev) => prev && next);
+    };
+    const timer = setTimeout(() => settle({}), RACE_TIMEOUT_MS);
+    api<AnnouncementRaceResponse>("GET", "/me/standing/race")
+      .then((race) => settle({ race }))
+      .catch(() => settle({}));
+  }, []);
+
   useEffect(() => {
     setStanding(undefined);
+    setAnnounce(undefined);
     if (!requestKey) return;
     let active = true;
-    // 読めなかったとき（設定が変わった直後の 404 など）は出さない
-    api<StandingResponse>("GET", "/me/standing")
-      .then((res) => active && setStanding(res))
-      .catch(() => {});
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // 読めなかったとき（混み合っている・設定が変わった直後の 404 など）は出さず、間をあけて取り直す
+    const load = (attempt: number) =>
+      api<StandingResponse>("GET", "/me/standing")
+        .then((res) => active && setStanding(res))
+        .catch(() => {
+          const delay = STANDING_RETRY_MS[attempt];
+          if (active && delay !== undefined) timer = setTimeout(() => void load(attempt + 1), delay);
+        });
+    void load(0);
     return () => {
       active = false;
+      clearTimeout(timer);
     };
   }, [requestKey]);
+
+  // 順位が分かったら、この端末で初めてなら発表を開く
+  const endedAt = rules.eventEndedAt;
+  const autoOpen = enabled && raceEnabled && standing?.rank !== undefined && endedAt !== undefined;
+  useEffect(() => {
+    if (autoOpen && endedAt && !announced(endedAt, userId)) openAnnouncement();
+  }, [autoOpen, endedAt, userId, openAnnouncement]);
+  // 見せた時点で覚える（読み込み直したり、ほかの画面から戻ったりしても、自動では開き直さない）
+  const shown = announce !== undefined && announce !== "loading";
+  useEffect(() => {
+    if (shown && endedAt) markAnnounced(endedAt, userId);
+  }, [shown, endedAt, userId]);
 
   if (!enabled || !standing) return null;
   const { rank, prizes } = standing;
   if (rank === undefined && !prizes?.length) return null;
+  if (announce !== undefined) {
+    if (announce === "loading" || rank === undefined) return null;
+    return (
+      <AnnouncementDialog race={announce.race} rank={rank} prizes={prizes} onClose={() => setAnnounce(undefined)} />
+    );
+  }
   return (
     <section className="card home-standing-card">
       {rank !== undefined && (
@@ -167,6 +242,11 @@ function HomeStanding({ rules, userId }: { rules: Rules; userId: string }) {
             </li>
           ))}
         </ul>
+      )}
+      {raceEnabled && rank !== undefined && (
+        <button type="button" className="announce-replay" onClick={openAnnouncement}>
+          {t("▶ 結果発表をもう一度見る", "▶ Watch the results again")}
+        </button>
       )}
     </section>
   );

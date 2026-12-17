@@ -14,6 +14,7 @@ import {
   type TokenDto,
   type UserDto,
 } from "@partally/shared";
+import { currentAnswers } from "./current-answers.js";
 import type {
   EventEndRecord,
   GameAnswerRecord,
@@ -24,7 +25,14 @@ import type {
   TokenRecord,
   UserRecord,
 } from "./repository.js";
-import { calculatePoints, countedAnswers, countsAtEnd, type GameStats, isKeywordCorrect } from "./scoring.js";
+import {
+  calculatePoints,
+  countedAnswers,
+  countsAtEnd,
+  type GameStats,
+  isAudienceAll,
+  isKeywordCorrect,
+} from "./scoring.js";
 
 /** 参加者・管理画面に出す写真（削除済みの記録は出さない） */
 export type VisiblePhoto = PhotoRecord & { status: PhotoStatus };
@@ -49,6 +57,7 @@ export function toUserDto(user: UserRecord, settings: Settings, game: GameStats,
     gamePoints: game.points,
     points: calculatePoints(counted, settings, game),
     pin: !user.pinHash ? "none" : isPinLocked(user.pinFailures) ? "locked" : "set",
+    ...(user.excluded ? { excluded: true } : {}),
     createdAt: user.createdAt,
   };
 }
@@ -63,8 +72,15 @@ export function toParticipantUserDto(
   game: GameStats,
   end?: EventEndRecord,
 ): UserDto {
-  // 暗証番号の状態は管理画面だけに返す
-  const { points, favoritesReceived, gamePoints, pin: _pin, ...rest } = toUserDto(user, settings, game, end);
+  // 暗証番号の状態と、ランキング・景品の対象外かどうかは管理画面だけに返す
+  const {
+    points,
+    favoritesReceived,
+    gamePoints,
+    pin: _pin,
+    excluded: _excluded,
+    ...rest
+  } = toUserDto(user, settings, game, end);
   return {
     ...rest,
     ...(settings.showPoints ? { points, favoritesReceived } : {}),
@@ -99,10 +115,11 @@ type ImageUrlOf = (imageId: string | undefined) => string | undefined;
 
 export function toGameDto(
   game: GameRecord,
-  allAnswers: GameAnswerRecord[],
+  savedAnswers: GameAnswerRecord[],
   imageUrlOf: ImageUrlOf,
   roundId?: string,
 ): GameDto {
+  const allAnswers = currentAnswers(game, savedAnswers);
   const answers = countedAnswers(game, allAnswers);
   const counts = new Map<string, number>();
   // 選択肢ごとに選んだ人数（ドボンは 1 人がいくつも選ぶので、選んだ選択肢ごとに数える）
@@ -130,6 +147,11 @@ export function toGameDto(
     voterPoints: game.voterPoints,
     majorityPoints: game.majorityPoints,
     minorityPoints: game.minorityPoints,
+    responderPoints: game.responderPoints,
+    audiencePoints: game.audiencePoints,
+    audienceAll: isAudienceAll(game),
+    responderId: game.responderId,
+    verdict: game.verdict,
     keyword: game.keyword,
     keywordAliases: game.keywordAliases ?? [],
     keywordMaxAttempts: game.keywordMaxAttempts,
@@ -147,17 +169,28 @@ export function toGameDto(
 export function toCurrentGameDto(
   game: GameRecord,
   answer:
-    | Pick<GameAnswerRecord, "choiceId" | "choiceIds" | "value" | "targetUserId" | "text" | "entry" | "missCount">
+    | Pick<
+        GameAnswerRecord,
+        "choiceId" | "choiceIds" | "value" | "targetUserId" | "text" | "entry" | "role" | "missCount"
+      >
     | undefined,
   imageUrlOf: ImageUrlOf,
+  /** 代表チャレンジの回答者（承認した後だけ） */
+  responder?: CurrentGameDto["responder"],
 ): CurrentGameDto {
+  // 代表チャレンジは、回答者が決まるまで問題文と画像を返さない（答えを知っている人だけが立候補しないように。#427）
+  const hidden = game.format === "challenge" && responder === undefined;
+  const role = answer?.role === "none" ? undefined : answer?.role;
+  // 全員を観客にするゲームでは、回答者が決まったら回答者以外の全員が観客になる（#457）
+  const audienceAll = isAudienceAll(game);
   return {
     gameId: game.gameId,
     format: game.format,
     name: game.name,
-    description: game.description,
-    imageUrl: imageUrlOf(game.imageId),
+    description: hidden ? "" : game.description,
+    imageUrl: hidden ? undefined : imageUrlOf(game.imageId),
     choices: game.choices.map(({ choiceId, text, imageId }) => ({ choiceId, text, imageUrl: imageUrlOf(imageId) })),
+    openedAt: game.openedAt,
     myChoiceId: answer?.choiceId,
     myChoiceIds: answer?.choiceIds,
     myValue: answer?.value,
@@ -168,11 +201,20 @@ export function toCurrentGameDto(
     myKeywordAttemptsLeft:
       game.format === "keyword" ? keywordAttemptsLeft(game.keywordMaxAttempts, answer?.missCount) : undefined,
     myEntry: game.format === "lottery" ? answer?.entry === true : undefined,
+    // 回答者が決まったら、選ばれなかった希望者は観客になる
+    ...(game.format === "challenge"
+      ? {
+          myRole: responder ? (responder.me ? "responder" : audienceAll || role ? "audience" : undefined) : role,
+          audienceAll,
+          responder,
+        }
+      : {}),
   };
 }
 
 export function toRules(settings: Settings, end?: EventEndRecord): Rules {
-  const { moderation: _moderation, ...rules } = settings;
+  // 写真の公開方法と、管理画面のランキングの開始時刻は参加者に返さない
+  const { moderation: _moderation, rankingFromTime: _rankingFromTime, ...rules } = settings;
   return { ...rules, ...(end ? { eventEndedAt: end.endedAt } : {}) };
 }
 
@@ -183,7 +225,7 @@ export function toRoundDto(round: RoundRecord): RoundDto {
     mode: round.mode ?? "all",
     gameIds: round.gameIds,
     status: round.status,
-    ...(round.timeLimitMinutes ? { timeLimitMinutes: round.timeLimitMinutes } : {}),
+    ...(round.timeLimitSeconds ? { timeLimitSeconds: round.timeLimitSeconds } : {}),
     ...(roundEndsAt(round) ? { endsAt: roundEndsAt(round) } : {}),
     openedAt: round.openedAt,
     confirmedAt: round.confirmedAt,

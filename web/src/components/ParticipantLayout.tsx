@@ -3,6 +3,7 @@ import "@fontsource/righteous/latin-400.css";
 import {
   type CurrentGameDto,
   type CurrentGameResponse,
+  type EventAnnouncement,
   gameBannerText,
   type MeResponse,
   type Rules,
@@ -18,6 +19,15 @@ import { UserSwitch } from "./UserSwitch";
 
 /** 開催・確定にすぐ気づけるよう、表示中はこの間隔で開催中のゲームを確認する（文字だけの小さな通信） */
 const GAME_REFRESH_MS = 5_000;
+/**
+ * イベントの終了・発表に気づいてから取り直すまでの、ばらつきの幅。全員の画面が同時に気づくので、
+ * 取り直し（自分の情報と、重い順位の計算）が一斉に重ならないようにする（#435）
+ */
+const ANNOUNCEMENT_SPREAD_MS = 5_000;
+
+/** 終了と発表の状態を比べるための文字列。終了していなければ空（発表の設定は、終了した後だけ効く） */
+const announcementKey = (e: EventAnnouncement) =>
+  e.endedAt ? [e.endedAt, e.homeRankVisible, e.homePrizeVisible, e.homeRaceVisible === true].join("|") : "";
 
 export interface ParticipantContext {
   user: UserDto;
@@ -31,12 +41,10 @@ export interface ParticipantContext {
   games: CurrentGameDto[] | undefined;
   /** 開催中のラウンド（1 問だけのときは無い） */
   round?: { roundId: string; name: string };
-  /** 開催中のラウンドに制限時間があれば、終了の時刻（#380） */
+  /** 開催中のラウンドに制限時間があれば、その時刻（#380。1 問ずつ出すラウンドでは、今の問題が終わる時刻） */
   endsAt?: string;
   /** 答えの応答で受け取った最新のゲームに差し替える */
   setGame: (game: CurrentGameDto) => void;
-  /** 終わったことが分かったとき、開催中のゲームを無くす */
-  closeGames: () => void;
   /** 開催中のゲームを読み直す */
   refreshGames: () => Promise<void>;
 }
@@ -109,10 +117,28 @@ export function ParticipantLayout() {
     gameVersion.current++;
     setCurrent((prev) => prev && { ...prev, games: prev.games.map((g) => (g.gameId === next.gameId ? next : g)) });
   }, []);
-  const closeGames = useCallback(() => {
-    gameVersion.current++;
-    setCurrent({ games: [] });
-  }, []);
+  /** 表示中の、終了と発表の状態（描画のたびに今の状態に合わせる） */
+  const shownAnnouncement = useRef("");
+  shownAnnouncement.current =
+    state.kind === "user" ? announcementKey({ ...state.rules, endedAt: state.rules.eventEndedAt }) : "";
+  const announcementTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(announcementTimer.current), []);
+  /** 幹事がイベントを終了した・順位や景品を発表した（取り消した）ら、開いたままでも自分の情報を取り直して画面に出す（#435） */
+  const checkAnnouncement = useCallback(
+    (event: EventAnnouncement) => {
+      if (announcementKey(event) === shownAnnouncement.current) {
+        clearTimeout(announcementTimer.current);
+        announcementTimer.current = undefined;
+        return;
+      }
+      // 取り直しを待っている間に次の確認が来ても、延ばさない
+      announcementTimer.current ??= setTimeout(() => {
+        announcementTimer.current = undefined;
+        reloadUser();
+      }, Math.random() * ANNOUNCEMENT_SPREAD_MS);
+    },
+    [reloadUser],
+  );
   const refreshGame = useCallback(async () => {
     if (!loggedIn.current) return;
     const version = ++gameVersion.current;
@@ -121,6 +147,8 @@ export function ParticipantLayout() {
         // 前の版の API（games が無い）でも 1 問として読む
         if (gameVersion.current === version) {
           setCurrent({ games: res.games ?? (res.game ? [res.game] : []), round: res.round, endsAt: res.endsAt });
+          // 開催中のゲームがある間と、前の版の API では付いていない
+          if (res.event) checkAnnouncement(res.event);
         }
       })
       .catch((e) => {
@@ -128,13 +156,13 @@ export function ParticipantLayout() {
         // いなければ案内の画面になり、確認も止まる）。通信エラーは次の確認に任せる
         if (e instanceof ApiError && e.status === 401) reloadUser();
       });
-  }, [reloadUser]);
+  }, [reloadUser, checkAnnouncement]);
   useEffect(() => {
     if (state.kind === "user") void refreshGame();
   }, [state.kind, refreshGame]);
   useAutoRefresh(refreshGame, GAME_REFRESH_MS);
 
-  // ゲーム以外は自動では取り直さない。最新にするときは、ブラウザで画面を下に引っ張って読み込み直す（#294）
+  // ゲームと、イベントの終了・発表（#435）以外は自動では取り直さない。最新にするときは、ブラウザで画面を下に引っ張って読み込み直す（#294）
   const location = useLocation();
   const t = useT();
   const lang = useLang();
@@ -213,7 +241,6 @@ export function ParticipantLayout() {
               round: current?.round,
               endsAt: current?.endsAt,
               setGame,
-              closeGames,
               refreshGames: refreshGame,
             } satisfies ParticipantContext
           }

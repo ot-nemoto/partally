@@ -57,7 +57,8 @@ function wrap(ctx: APIRequestContext) {
     get: (path: string) => send("GET", path),
     post: (path: string, data?: unknown) => send("POST", path, data),
     put: (path: string, data?: unknown) => send("PUT", path, data),
-    del: (path: string) => send("DELETE", path),
+    patch: (path: string, data?: unknown) => send("PATCH", path, data),
+    del: (path: string, data?: unknown) => send("DELETE", path, data),
     dispose: () => ctx.dispose(),
   };
 }
@@ -70,6 +71,12 @@ export async function issueToken(admin: AdminApi): Promise<string> {
   return tokens[0].token;
 }
 
+/**
+ * テストの前提の設定。既定値から、ホームでの結果発表の演出（#460）だけを切る。
+ * 演出はイベントを終了したホームでダイアログを開き、ほかの操作をふさぐので、演出を確かめるテストだけでオンにする
+ */
+const TEST_SETTINGS = { ...DEFAULT_SETTINGS, homeRaceVisible: false };
+
 /** 設定の一部を変える（ほかの項目は今のまま） */
 export async function updateSettings(admin: AdminApi, changes: Record<string, unknown>) {
   const { settings } = await admin.get("/admin/settings");
@@ -77,7 +84,7 @@ export async function updateSettings(admin: AdminApi, changes: Record<string, un
 }
 
 /**
- * テストの前提の設定（既定値）にそろえる。spec の初めに 1 回呼ぶ。
+ * テストの前提の設定（既定値。結果発表の演出だけは切る）にそろえる。spec の初めに 1 回呼ぶ。
  * - 初めに今の設定を取っておき、既定値にそろえる
  * - テストが updateSettings() で変えた設定は、テストのたびに既定値へ戻す（後のテストに持ち越さない）
  * - 終わったら、取っておいた設定に戻す（データの入った環境の設定を変えたままにしない）
@@ -91,11 +98,11 @@ export function useDefaultSettings() {
     // 既定の設定（イベントの日付を含む）への保存が断られるため。#379）
     await api.put("/admin/schedule/lock", { locked: false });
     original = (await api.get("/admin/settings")).settings;
-    await api.put("/admin/settings", DEFAULT_SETTINGS);
+    await api.put("/admin/settings", TEST_SETTINGS);
   });
   // beforeAll のログインに失敗したときは何もしない（本当の原因のエラーを、ここのエラーで隠さない）
   test.afterEach(async () => {
-    if (api) await api.put("/admin/settings", DEFAULT_SETTINGS);
+    if (api) await api.put("/admin/settings", TEST_SETTINGS);
   });
   test.afterAll(async () => {
     if (!api) return;
@@ -104,17 +111,64 @@ export function useDefaultSettings() {
   });
 }
 
+/** QR コードのカードの画像（#413）を、画面を通さずに登録する。null なら外す */
+export async function setQrImage(admin: AdminApi, image: Buffer | null) {
+  if (!image) return void (await admin.put("/admin/settings/qr-image", { imageId: null }));
+  const { imageId, upload } = await admin.post("/admin/settings/qr-image/image-upload");
+  const ctx = await request.newContext({ baseURL: BASE_URL });
+  try {
+    const sent = await ctx.post(upload.url, {
+      multipart: { ...upload.fields, file: { name: "image.jpg", mimeType: "image/jpeg", buffer: image } },
+    });
+    expect(sent.ok()).toBe(true);
+  } finally {
+    await ctx.dispose();
+  }
+  await admin.put("/admin/settings/qr-image", { imageId });
+}
+
+/**
+ * QR コードのカードの画像を使うテストの前提。テストのたびに画像なしから始めて画像なしに戻し（テストが失敗しても、
+ * テストの画像を環境に残さない）、終わったら、初めに登録してあった画像に戻す（データの入った環境の画像を消したままに
+ * しない）。spec の初めに 1 回呼ぶ
+ */
+export function useNoQrImage() {
+  let api: AdminApi;
+  let original: Buffer | null = null;
+  // 初めの画像を読み終えたか（読めずに止まったときは、登録してある画像に触らない）
+  let ready = false;
+  test.beforeAll(async () => {
+    api = await adminApi();
+    const { imageUrl } = await api.get("/admin/settings/qr-image");
+    if (imageUrl) {
+      const ctx = await request.newContext({ baseURL: BASE_URL });
+      const res = await ctx.get(imageUrl);
+      // 戻せない画像は消さない（ここで止める）
+      expect(res.ok(), "登録してある QR コードのカードの画像を読めない").toBe(true);
+      original = await res.body();
+      await ctx.dispose();
+    }
+    ready = true;
+  });
+  test.beforeEach(() => setQrImage(api, null));
+  test.afterEach(async () => {
+    if (ready) await setQrImage(api, null);
+  });
+  test.afterAll(async () => {
+    if (!api) return;
+    if (original) await setQrImage(api, original);
+    await api.dispose();
+  });
+}
+
 /**
  * 開始中のラウンドを止め、ラウンドに入っていない開催中のゲームも止める（後のテストがゲームを開始できるように）。
  * E2E は 1 つずつ順に流すので、残すと後のテストの開始が「別のゲームが開催中です」になる。前のテストや、検証用の環境で
- * 手で開始したものも止める（#374）。1 問ずつ出すラウンドは、問題の途中の中断ではその問題だけが戻ってラウンドは開始中の
- * ままなので、もう一度中断して（問題の間の「ラウンドを中断」）下書きに戻す
+ * 手で開始したものも止める（#374）
  */
 export async function stopOpenGamesAndRounds(admin: AdminApi) {
   for (const r of (await admin.get("/admin/rounds")).rounds) {
-    if (r.status !== "open") continue;
-    const { round } = await admin.post(`/admin/rounds/${r.roundId}/stop`);
-    if (round.status === "open") await admin.post(`/admin/rounds/${r.roundId}/stop`);
+    if (r.status === "open") await admin.post(`/admin/rounds/${r.roundId}/stop`);
   }
   for (const g of (await admin.get("/admin/games")).games) {
     if (g.status === "open" && !g.roundId) await admin.post(`/admin/games/${g.gameId}/stop`);
@@ -126,8 +180,9 @@ export async function stopOpenGamesAndRounds(admin: AdminApi) {
  * 残すと同じ時刻に流すたびに列が増え（上限 50 列）、後のテストの「いま」も変わるので、テストの終わりに片付ける
  */
 export async function deleteScheduleItems(admin: AdminApi, titles: string[]) {
-  const { items } = await admin.get("/admin/schedule");
-  for (const item of items as { itemId: string; title: string }[]) {
+  // ラウンドの列の項目（#388）も、タイトル（ラウンドの名前）で消す
+  const { items, roundItems = [] } = await admin.get("/admin/schedule");
+  for (const item of [...items, ...roundItems] as { itemId: string; title: string }[]) {
     if (titles.includes(item.title)) await admin.del(`/admin/schedule/${item.itemId}`);
   }
 }
@@ -246,4 +301,32 @@ export async function choosePhoto(page: Page, file?: { name: string; mimeType: s
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "写真を選ぶ" }).click();
   await (await chooser).setFiles(chosen);
+}
+
+/** 管理画面のゲームのカード（名前で探す） */
+export const gameCard = (page: Page, name: string) =>
+  page.locator("article.game-card").filter({ has: page.getByRole("heading", { name, exact: true }) });
+
+/** 参加者のホームの、そのゲームで点数が入った行 */
+export const awardOf = (page: Page, gameName: string) => page.locator(".game-awards li", { hasText: gameName });
+
+/** 管理画面で、そのゲームの「回答者を見る」を開く */
+export async function openAnswers(adm: Page, name: string) {
+  await adm.goto("/admin/games");
+  await gameCard(adm, name).getByRole("button", { name: "回答者を見る" }).click();
+  return adm.locator("dialog.game-dialog[open]");
+}
+
+/**
+ * 幹事の画面が読む答えがそろうまで待つ。デプロイした環境では、答えた直後の一覧は少し遅れて反映される（DynamoDB の索引）。
+ * 「終了」の確認の人数と「回答者を見る」は開いたときに 1 回しか読まないので、開く前に呼ぶ（#433）
+ */
+export async function waitForAnswers(
+  admin: AdminApi,
+  gameId: string,
+  ready: (answers: { userId: string; role?: string }[]) => boolean,
+) {
+  await expect
+    .poll(async () => ready((await admin.get(`/admin/games/${gameId}/answers`)).answers), { timeout: 15_000 })
+    .toBe(true);
 }

@@ -1,10 +1,12 @@
 import {
+  allowsChallengeInRound,
   type GameDto,
   type GameStatus,
   gameFormatLabel,
   ROUND_GAMES_MAX,
   ROUND_NAME_MAX_LENGTH,
-  ROUND_TIME_LIMIT_MAX,
+  ROUND_TIME_LIMIT_MAX_SECONDS,
+  ROUND_TIME_LIMIT_MIN_SECONDS,
   type RoundDto,
   type RoundMode,
   type RoundResponse,
@@ -17,7 +19,13 @@ import { Modal } from "../../../components/Modal";
 import { NumberField } from "../../../components/NumberField";
 import { tr, useLang, useT } from "../../../i18n";
 import { FORMAT_ICON } from "./formats";
-import { RoundControls, roundPauseLabel, roundView, useRoundActions } from "./roundActions";
+import { RoundChallenge, RoundControls, RoundStopButtons, roundView, useRoundActions } from "./roundActions";
+
+/**
+ * 制限時間の「秒」の欄に入れられる数。90 と入れたら 1 分 30 秒とみなす。範囲は分と合わせて確かめ、外れたら理由を出す。
+ * この数を超えると黙って小さくなるので、上限（180 分）より十分大きくして、必ず理由が出るようにする（#448）
+ */
+const LIMIT_SECONDS_INPUT_MAX = 99_999;
 
 /** ラウンドの出し方の選択肢 */
 const ROUND_MODE_OPTIONS: { value: RoundMode; label: [string, string]; description: [string, string] }[] = [
@@ -67,7 +75,7 @@ export function RoundsSection(props: {
   const lang = useLang();
   const [editing, setEditing] = useState<RoundDto>();
   const actions = useRoundActions({ onSaved: props.onSaved, onChanged: props.onChanged });
-  const { busy, run, pause, undo } = actions;
+  const { busy, run, toDraft } = actions;
   const remove = async (r: RoundDto) => {
     if (
       !(await confirmDialog(
@@ -120,17 +128,12 @@ export function RoundsSection(props: {
       )}
       {visible.map((r, i) => {
         const view = roundView(r, games, lang);
-        const { games: inRound, sequential } = view;
+        const { games: inRound } = view;
         return (
           <article key={r.roundId} className={`card round-card game-${r.status}`}>
-            <RoundControls
-              round={r}
-              view={view}
-              actions={actions}
-              hasOpen={props.hasOpen}
-              onTimeUp={() => void props.onChanged()}
-            />
+            <RoundControls round={r} view={view} actions={actions} hasOpen={props.hasOpen} onTimeUp={props.onChanged} />
             <h3 className="game-name">{r.name}</h3>
+            <RoundChallenge round={r} view={view} actions={actions} />
             {inRound.length === 0 ? (
               <p className="muted small">
                 {t("まだゲームが入っていません。「編集」で入れてください。", "No games yet. Add them in “Edit”.")}
@@ -146,8 +149,8 @@ export function RoundsSection(props: {
                         <span className="muted small">
                           {t(`（${gameFormatLabel(g.format, lang)}）`, ` (${gameFormatLabel(g.format, lang)})`)}
                         </span>
-                        {/* 1 問ずつ出すときは、どの問題を出している・終了したかを並びに出す */}
-                        {sequential && r.status === "open" && g.status !== "draft" && (
+                        {/* 1 問ずつ出すときと途中で終えたときは、どの問題を出している・終了したかを並びに出す */}
+                        {view.markOf(g) && (
                           <span className={`status status-${g.status} small`}>
                             {g.status === "open" ? t("出題中", "Live") : t("終了", "Ended")}
                           </span>
@@ -179,9 +182,7 @@ export function RoundsSection(props: {
             )}
             <div className="actions game-actions">
               {r.status === "open" ? (
-                <button type="button" className="game-actions-left" onClick={() => pause(r, view)} disabled={busy}>
-                  {roundPauseLabel(view)}
-                </button>
+                <RoundStopButtons round={r} view={view} actions={actions} />
               ) : (
                 <button type="button" className="danger game-actions-left" onClick={() => remove(r)} disabled={busy}>
                   {t("削除", "Delete")}
@@ -204,8 +205,8 @@ export function RoundsSection(props: {
                 ↓
               </button>
               {r.status === "confirmed" && (
-                <button type="button" onClick={() => undo(r)} disabled={busy}>
-                  {t("終了を取り消す", "Undo end")}
+                <button type="button" onClick={() => toDraft(r, view)} disabled={busy}>
+                  {t("下書きに戻す", "Back to draft")}
                 </button>
               )}
               <button type="button" onClick={() => setEditing(r)} disabled={busy}>
@@ -245,8 +246,16 @@ function RoundDialog(props: {
   const [name, setName] = useState(props.round?.name ?? "");
   const [gameIds, setGameIds] = useState<string[]>(props.round?.gameIds ?? []);
   const [mode, setMode] = useState<RoundMode>(props.round?.mode ?? "all");
-  // 制限時間（分）。空欄（NaN）は無し
-  const [timeLimit, setTimeLimit] = useState(props.round?.timeLimitMinutes ?? Number.NaN);
+  // 制限時間（分と秒。#444）。両方が空欄（NaN）なら無し。0 の側は空欄で出す（「5 分」なら、分を消すだけで無しにできるように）
+  const savedLimit = props.round?.timeLimitSeconds;
+  const [limitMinutes, setLimitMinutes] = useState(Math.floor((savedLimit ?? 0) / 60) || Number.NaN);
+  const [limitSeconds, setLimitSeconds] = useState((savedLimit ?? 0) % 60 || Number.NaN);
+  const timeLimit =
+    Number.isNaN(limitMinutes) && Number.isNaN(limitSeconds)
+      ? undefined
+      : (limitMinutes || 0) * 60 + (limitSeconds || 0);
+  const limitOutOfRange =
+    timeLimit !== undefined && (timeLimit < ROUND_TIME_LIMIT_MIN_SECONDS || timeLimit > ROUND_TIME_LIMIT_MAX_SECONDS);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const editable = (props.round?.status ?? "draft") === "draft";
@@ -256,6 +265,14 @@ function RoundDialog(props: {
   const addable = props.games.filter(
     (g) => g.status === "draft" && !inOthers.has(g.gameId) && !gameIds.includes(g.gameId),
   );
+
+  const challengeAllowed = allowsChallengeInRound({ mode, timeLimitSeconds: timeLimit });
+  const challengeRule = t(
+    "代表チャレンジは、承認と判定を待つので、「1 問ずつ出す」で制限時間の無いラウンドにだけ入れられます。",
+    "Challenge games wait for you to approve and judge, so they can only be in a one-at-a-time round without a time limit.",
+  );
+  /** 入れた後で、入れられない出し方・制限時間に変えた */
+  const challengeConflict = !challengeAllowed && gameIds.some((id) => byId.get(id)?.format === "challenge");
 
   const move = (index: number, delta: number) =>
     setGameIds((prev) => {
@@ -270,7 +287,7 @@ function RoundDialog(props: {
     setSaving(true);
     setError(undefined);
     try {
-      const body = { name, gameIds, mode, timeLimitMinutes: Number.isNaN(timeLimit) ? null : timeLimit };
+      const body = { name, gameIds, mode, timeLimitSeconds: timeLimit ?? null };
       const res = props.round
         ? await api<RoundResponse>("PUT", `/admin/rounds/${props.round.roundId}`, body)
         : await api<RoundResponse>("POST", "/admin/rounds", body);
@@ -314,19 +331,44 @@ function RoundDialog(props: {
             </label>
           ))}
         </fieldset>
-        <NumberField
-          label={t("制限時間（分）", "Time limit (minutes)")}
-          value={timeLimit}
-          min={1}
-          max={ROUND_TIME_LIMIT_MAX}
-          onChange={setTimeLimit}
-          optional
-        />
+        <div className="round-time-limit-fields">
+          <NumberField
+            label={
+              mode === "sequential"
+                ? t("1 問ごとの制限時間（分）", "Time limit per question (minutes)")
+                : t("制限時間（分）", "Time limit (minutes)")
+            }
+            value={limitMinutes}
+            max={ROUND_TIME_LIMIT_MAX_SECONDS / 60}
+            onChange={setLimitMinutes}
+            optional
+          />
+          <NumberField
+            label={t("（秒）", "(seconds)")}
+            value={limitSeconds}
+            max={LIMIT_SECONDS_INPUT_MAX}
+            onChange={setLimitSeconds}
+            optional
+          />
+        </div>
+        {limitOutOfRange && (
+          <p className="error">
+            {t(
+              `制限時間は ${ROUND_TIME_LIMIT_MIN_SECONDS} 秒〜${ROUND_TIME_LIMIT_MAX_SECONDS / 60} 分にしてください（無しにするなら、分も秒も空欄にします）。`,
+              `Use ${ROUND_TIME_LIMIT_MIN_SECONDS} seconds to ${ROUND_TIME_LIMIT_MAX_SECONDS / 60} minutes, or leave both empty for no limit.`,
+            )}
+          </p>
+        )}
         <p className="muted small round-time-limit-note">
-          {t(
-            "開始からこの時間がたつと、自動で終了してポイントが入ります（1 問ずつ出すときは、出している問題で終わり、残りの問題は出しません）。空欄なら自動では終了しません。開始中にも直せます。",
-            "When this much time has passed since the start, the round ends automatically and points are awarded (one at a time: it ends on the current question, and the rest aren’t shown). Leave it empty to never end automatically. You can change it while the round is live.",
-          )}
+          {mode === "sequential"
+            ? t(
+                "問題を出してからこの時間がたつと、自動でその問題を終了してポイントを入れ、次の問題に切り替わります（最後の問題なら、ラウンドも終わります）。時間は問題ごとに数え直します。空欄なら自動では切り替わりません。開始中にも直せます。",
+                "When this much time has passed since a question was shown, it ends automatically, points are awarded, and the next question is shown (the last question also ends the round). The time restarts for each question. Leave it empty to never switch automatically. You can change it while the round is live.",
+              )
+            : t(
+                "開始からこの時間がたつと、自動で終了してポイントが入ります。空欄なら自動では終了しません。開始中にも直せます。",
+                "When this much time has passed since the start, the round ends automatically and points are awarded. Leave it empty to never end automatically. You can change it while the round is live.",
+              )}
         </p>
         <h3 className="small">
           {t(`入れるゲーム（出す順。${ROUND_GAMES_MAX} 問まで）`, `Games (in order, up to ${ROUND_GAMES_MAX})`)}
@@ -388,6 +430,9 @@ function RoundDialog(props: {
                 "Games you can add (drafts not in another round)",
               )}
             </h3>
+            {!challengeAllowed && addable.some((g) => g.format === "challenge") && (
+              <p className="muted small">{challengeRule}</p>
+            )}
             {addable.length === 0 ? (
               <p className="muted small">{t("ありません。", "None.")}</p>
             ) : (
@@ -403,7 +448,7 @@ function RoundDialog(props: {
                     <button
                       type="button"
                       onClick={() => setGameIds((prev) => [...prev, g.gameId])}
-                      disabled={gameIds.length >= ROUND_GAMES_MAX}
+                      disabled={gameIds.length >= ROUND_GAMES_MAX || (g.format === "challenge" && !challengeAllowed)}
                     >
                       {t("追加", "Add")}
                     </button>
@@ -413,12 +458,21 @@ function RoundDialog(props: {
             )}
           </>
         )}
+        {challengeConflict && (
+          <p className="error">
+            {challengeRule}
+            {t(
+              "出し方か制限時間を戻すか、代表チャレンジを外してください。",
+              " Change how it’s shown or the time limit back, or remove the Challenge games.",
+            )}
+          </p>
+        )}
         {error && <p className="error">{error}</p>}
         <div className="buttons">
           <button type="button" onClick={props.onClose} disabled={saving}>
             {t("キャンセル", "Cancel")}
           </button>
-          <button type="submit" className="primary" disabled={saving}>
+          <button type="submit" className="primary" disabled={saving || challengeConflict || limitOutOfRange}>
             {t("保存", "Save")}
           </button>
         </div>

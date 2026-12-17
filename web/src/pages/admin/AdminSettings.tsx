@@ -3,12 +3,13 @@ import {
   FAVORITE_LIMIT_MAX,
   type ModerationMode,
   POINTS_MAX,
+  type QrImageResponse,
   type Settings,
   type SettingsResponse,
   TIE_BREAK_LABEL,
   TIE_BREAK_LABEL_EN,
 } from "@partally/shared";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../../api";
 import { confirmDialog } from "../../components/ConfirmDialog";
 import { NumberField } from "../../components/NumberField";
@@ -17,6 +18,8 @@ import { SortableList } from "../../components/SortableList";
 import { SwitchField } from "../../components/SwitchField";
 import { formatRecentTime } from "../../format";
 import { tr, useLang, useT } from "../../i18n";
+import { type ImageDraft, ImageField } from "./ImageField";
+import { ImageUploads, uploadQrImage } from "./prizeImage";
 
 type Text = [ja: string, en: string];
 
@@ -78,8 +81,30 @@ export function AdminSettings() {
   /** イベントを終了した時刻（読み込み中は undefined、終了していなければ null）。ホーム画面での発表の切り替えに使う */
   const [endedAt, setEndedAt] = useState<string | null>();
   const [eventError, setEventError] = useState<string>();
+  /** QR コードのカードの画像（読み込み中は undefined。#413）。設定とは別に保存するが、「保存」は 1 つにまとめる */
+  const [qrImage, setQrImage] = useState<ImageDraft>();
+  const [savedQrImage, setSavedQrImage] = useState<ImageDraft>();
+  const [processing, setProcessing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  /** 保存し直すときに、同じ画像をアップロードし直さない */
+  const [uploads] = useState(() => new ImageUploads(uploadQrImage));
+  // 新しく選んだ画像の表示用 URL は、画面を離れるときにまとめて解放する
+  const created = useRef<string[]>([]);
+  useEffect(
+    () => () => {
+      for (const url of created.current) URL.revokeObjectURL(url);
+    },
+    [],
+  );
 
   useEffect(() => {
+    api<QrImageResponse>("GET", "/admin/settings/qr-image")
+      .then((res) => {
+        const image = { imageId: res.imageId, url: res.imageUrl };
+        setQrImage(image);
+        setSavedQrImage(image);
+      })
+      .catch((e) => setError(errorMessage(e)));
     api<SettingsResponse>("GET", "/admin/settings")
       .then((res) => {
         setSettings(res.settings);
@@ -98,20 +123,34 @@ export function AdminSettings() {
 
   async function save(e: FormEvent) {
     e.preventDefault();
-    if (!settings) return;
+    if (!settings || saving) return;
     setError(undefined);
     setMessage(undefined);
+    setSaving(true);
     try {
-      const res = await api<SettingsResponse>("PUT", "/admin/settings", settings);
+      // ランキングの開始時刻は Ranking・Trend の画面で変えるので送らない（この画面を開いた後に変わっていても戻さない。#403）
+      const { rankingFromTime: _rankingFromTime, ...changes } = settings;
+      const res = await api<SettingsResponse>("PUT", "/admin/settings", changes);
       setSettings(res.settings);
       setSaved(res.settings);
+      if (qrImage && qrImage !== savedQrImage) {
+        await uploads.save(async () => {
+          const imageId = qrImage.blob ? await uploads.idOf(qrImage.blob) : (qrImage.imageId ?? null);
+          const image = await api<QrImageResponse>("PUT", "/admin/settings/qr-image", { imageId });
+          const next = { imageId: image.imageId, url: image.imageUrl };
+          setQrImage(next);
+          setSavedQrImage(next);
+        });
+      }
       setMessage(["保存しました。", "Saved."]);
     } catch (err) {
       setError(errorMessage(err));
+    } finally {
+      setSaving(false);
     }
   }
 
-  const changed = JSON.stringify(settings) !== JSON.stringify(saved);
+  const changed = JSON.stringify(settings) !== JSON.stringify(saved) || qrImage !== savedQrImage;
   // 数値欄が空のときは NaN が入る
   const incomplete = settings !== undefined && Object.values(settings).some((v) => Number.isNaN(v));
 
@@ -120,8 +159,13 @@ export function AdminSettings() {
       {/* 項目が多くても保存できるよう、保存ボタンはスクロールしても画面の上に残るタイトルの行に置く */}
       <PageTitle en="Setting" ja="設定" className="settings-bar">
         {settings && (
-          <button type="submit" form="settings-form" className="primary" disabled={!changed || incomplete}>
-            {t("保存", "Save")}
+          <button
+            type="submit"
+            form="settings-form"
+            className="primary"
+            disabled={!changed || incomplete || processing || saving}
+          >
+            {saving ? t("保存中…", "Saving…") : t("保存", "Save")}
           </button>
         )}
         {/* 保存の結果を読み上げるため、中身が空でも置いておく */}
@@ -316,24 +360,68 @@ export function AdminSettings() {
               )}
             </p>
           </div>
+
+          {qrImage && (
+            <div className="card settings">
+              <h2>{t("QR コードのカード", "QR code cards")}</h2>
+              <p className="muted small">
+                {t(
+                  "QR の印刷で、名刺サイズのカードの左半分に入れる画像（イベントのロゴなど）です。切り抜かずに全体が入ります。登録しなければ、QR コードだけのカードになります。",
+                  "An image (such as the event logo) for the left half of the business-card-sized QR cards. It’s fitted without cropping. Without an image, cards show only the QR code.",
+                )}
+              </p>
+              <ImageField
+                label={t("カードの画像", "Card image")}
+                variant="qr"
+                image={qrImage}
+                onChange={(next) => {
+                  // 差し替え・外した、新しく選んだ画像の表示用 URL はすぐ解放する
+                  if (qrImage.blob && qrImage.url) URL.revokeObjectURL(qrImage.url);
+                  // 登録していないまま選び直して外したときは、変えていないことにする
+                  setQrImage(!next.url && !savedQrImage?.url ? savedQrImage : next);
+                  setMessage(undefined);
+                }}
+                onPicked={(url) => created.current.push(url)}
+                onProcessing={setProcessing}
+                disabled={saving}
+              />
+            </div>
+          )}
         </form>
       )}
       <EventEndCard
         endedAt={endedAt}
-        onEndedAtChange={(next) => {
-          setEndedAt(next);
-          // 終了を取り消すと、サーバでホームでの発表をオフに戻すので、画面の値（保存済みの値も）を合わせる
-          if (next === null) {
-            const off = { homeRankVisible: false, homePrizeVisible: false };
-            setSettings((prev) => prev && { ...prev, ...off });
-            setSaved((prev) => prev && { ...prev, ...off });
-          }
-        }}
+        onEndedAtChange={setEndedAt}
         loadError={eventError}
         settings={settings}
+        saved={saved}
         update={update}
       />
     </section>
+  );
+}
+
+/** 終了の確認に添える、ホームに順位・景品が出るかどうか。出るかは保存済みの設定で決まるので、保存していない変更があれば知らせる */
+function announcementNote(settings: Settings | undefined, saved: Settings | undefined, ja: boolean) {
+  if (!settings || !saved) {
+    return ja
+      ? "「ホーム画面での発表」がオンなら、10〜15 秒ほどで参加者のホームに順位・景品が出ます。"
+      : "If announcing on the home screen is on, ranks and prizes appear on participants’ home screens within 10–15 seconds.";
+  }
+  const { homeRankVisible: rank, homePrizeVisible: prize } = saved;
+  const note = ja
+    ? rank || prize
+      ? `終了すると、10〜15 秒ほどで参加者のホームに自分の${rank && prize ? "順位と景品" : rank ? "順位" : "順位の景品（景品のある順位の人だけ）"}が出ます。`
+      : "参加者のホームに、順位・景品は出ません（「ホーム画面での発表」がオフです）。"
+    : rank || prize
+      ? `Within 10–15 seconds, each participant’s ${rank && prize ? "rank and prize" : rank ? "rank" : "prize for their rank (if there is one)"} will appear on their home screen.`
+      : "Ranks and prizes won’t appear on participants’ home screens (announcing is off).";
+  if (settings.homeRankVisible === rank && settings.homePrizeVisible === prize) return note;
+  return (
+    note +
+    (ja
+      ? "「ホーム画面での発表」に、まだ保存していない変更があります。"
+      : " You have unsaved changes to announcing on the home screen.")
   );
 }
 
@@ -346,12 +434,15 @@ function EventEndCard({
   onEndedAtChange: setEndedAt,
   loadError,
   settings,
+  saved,
   update,
 }: {
   endedAt: string | null | undefined;
   onEndedAtChange: (endedAt: string | null) => void;
   loadError?: string;
   settings?: Settings;
+  /** 保存済みの設定。終了したときの発表は、画面で変えただけの値ではなくこちらで決まる */
+  saved?: Settings;
   update: <K extends keyof Settings>(key: K, value: Settings[K]) => void;
 }) {
   const t = useT();
@@ -363,8 +454,8 @@ function EventEndCard({
     const question =
       action === "end"
         ? tr(
-            "イベントを終了します。今より後の写真・お気に入り・ゲームはポイントに数えません（受付は続きます）。確認待ちの写真でポイントに入れたいものは、先に承認してください。よろしいですか？",
-            "End the event? Photos, favorites and games after now won’t count toward points (they’re still accepted). Approve any pending photos you want counted first.",
+            `イベントを終了します。今より後の写真・お気に入り・ゲームはポイントに数えません（受付は続きます）。確認待ちの写真でポイントに入れたいものは、先に承認してください。\n\n${announcementNote(settings, saved, true)}\n\nよろしいですか？`,
+            `End the event? Photos, favorites and games after now won’t count toward points (they’re still accepted). Approve any pending photos you want counted first.\n\n${announcementNote(settings, saved, false)}`,
           )
         : tr(
             "イベントの終了を取り消します。終了した後の写真・お気に入り・ゲームもポイントに数えます。よろしいですか？",
@@ -391,8 +482,8 @@ function EventEndCard({
         <>
           <p className="muted small">
             {t(
-              "押した時刻より後の写真の公開・お気に入り・ゲームの終了は、ポイントに数えません（ランキング・推移・景品の順位も止まります）。写真のアップロードやお気に入り、ゲームの回答の受付は続きます。参加者の画面には「イベントは終了しました」と出ます。開催中のゲーム（ラウンドを含む）があるときは、先に終了するか中断してください。",
-              "Photos published, favorites chosen and games ended after you press this don’t count toward points (the ranking, trend and prize positions stop too). Uploads, favorites and game answers are still accepted. Participants see “The event has ended”. If a game (or round) is running, end or stop it first.",
+              "押した時刻より後の写真の公開・お気に入り・ゲームの終了は、ポイントに数えません（ランキング・推移・景品の順位も止まります）。写真のアップロードやお気に入り、ゲームの回答の受付は続きます。参加者の画面には「イベントは終了しました」と出ます。開催中のゲーム（ラウンドを含む）があるときは、先に終了するか下書きに戻してください。",
+              "Photos published, favorites chosen and games ended after you press this don’t count toward points (the ranking, trend and prize positions stop too). Uploads, favorites and game answers are still accepted. Participants see “The event has ended”. If a game (or round) is running, end it or return it to draft first.",
             )}
           </p>
           <button type="button" className="danger" onClick={() => change("end")} disabled={busy}>
@@ -427,15 +518,13 @@ function EventEndCard({
                   "Turn on and press “Save” above to show it on each participant’s home screen. Ranks use the points when the event ended and, like prizes, skip unlinked people.",
                 )
               : t(
-                  "イベントを終了するとオンにできます（終了を取り消すと、どちらもオフに戻ります）。",
-                  "You can turn these on after the event ends (undoing the end turns both off).",
+                  "オンにして保存しておくと、イベントを終了したときに、参加者それぞれのホーム画面に続けて出ます（終了するまでは出ません）。順位を確かめてから発表したいときは、終了する前にオフにして保存してください。",
+                  "If these are on and saved, they appear on each participant’s home screen as soon as the event ends (not before). To check the ranks first, turn them off and save before ending.",
                 )}
           </p>
           <SwitchField
             label={t("参加者のホーム画面に自分の順位を表示する", "Show each participant’s rank on their home screen")}
             checked={settings.homeRankVisible}
-            // 終了していない間はオンにできない（取り込みなどでオンになっていたら、オフには戻せる）
-            disabled={!endedAt && !settings.homeRankVisible}
             onChange={(v) => update("homeRankVisible", v)}
           />
           <SwitchField
@@ -444,8 +533,20 @@ function EventEndCard({
               "Show the prize for their rank (image and name) on their home screen",
             )}
             checked={settings.homePrizeVisible}
-            disabled={!endedAt && !settings.homePrizeVisible}
             onChange={(v) => update("homePrizeVisible", v)}
+          />
+          <SwitchField
+            label={t(
+              "イベントを終了したとき、順位の推移の再生とクラッカーの演出で発表する",
+              "When the event ends, announce with a replay of the ranking and confetti",
+            )}
+            description={t(
+              "参加者のホームで、全員の順位の移り変わりを約 20 秒再生してから、自分の順位を紙吹雪と一緒に出します（音は出ません）。ほかの人の名前と順位も見えます。名前・ポイントは「ポイントの推移」の伏せる設定に従います。自分の順位を表示するときだけ使えます。",
+              "Participants’ home screens replay everyone’s ranking for about 20 seconds, then show their own rank with confetti (no sound). Others’ names and ranks are visible too; names and points follow the trend’s hide settings. Only available when ranks are shown.",
+            )}
+            checked={settings.homeRaceVisible}
+            disabled={!settings.homeRankVisible}
+            onChange={(v) => update("homeRaceVisible", v)}
           />
         </div>
       )}

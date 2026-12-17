@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SETTINGS } from "./repository.js";
+import { ROUND_ITEM_OVERLAP_MESSAGE } from "./routes/schedule.js";
 import { createClient, useApiTest } from "./test-support.js";
 
 describe("API", () => {
@@ -398,39 +399,103 @@ describe("API", () => {
       expect(columnsOf((await admin("GET", "/api/admin/schedule")).body.items)).toEqual({ A: 0, D: 1, F: 1 });
     });
 
-    it('項目にラウンドを紐づけられる。省くと今のまま、"" で外す。無いラウンドは 400。ラウンドを消しても残る。参加者には返さない（#381）', async () => {
+    it("ラウンドを付けて作ると、ラウンドの列の項目になる。付け替えられ、無いラウンドは 400。ラウンドを消しても残る。参加者には返さない（#381・#388）", async () => {
       const admin = await t.adminClient();
       const round = (await admin("POST", "/api/admin/rounds", { name: "第 1 部", gameIds: [] })).body.round;
-      const base = { title: "クイズ", detail: "", startMinute: 1140, durationMinutes: 30 };
-      const created = await admin("POST", "/api/admin/schedule", { ...base, roundId: round.roundId });
+      const round2 = (await admin("POST", "/api/admin/rounds", { name: "第 2 部", gameIds: [] })).body.round;
+      const base = { title: "第 1 部", detail: "", startMinute: 1140, durationMinutes: 30 };
+      // 列・見せるか・列の名前を送っても使わない（列は 0、参加者に見せない）
+      const created = await admin("POST", "/api/admin/schedule", {
+        ...base,
+        roundId: round.roundId,
+        column: 3,
+        hidden: false,
+        columnName: "進行",
+      });
       expect(created.status).toBe(201);
-      expect(created.body.item.roundId).toBe(round.roundId);
+      expect(created.body.item).toMatchObject({ roundId: round.roundId, column: 0, hidden: true });
+      expect(created.body.item).not.toHaveProperty("columnName");
       const id = created.body.item.itemId;
-      // 省くと今のまま
+      // ふつうの列の項目は、ラウンドの列の項目とは別の一覧に入り、列の番号はラウンドの列を数えない
+      await admin("POST", "/api/admin/schedule", { title: "開場", detail: "", startMinute: 1140, durationMinutes: 30 });
+      const listed = (await admin("GET", "/api/admin/schedule")).body;
+      expect(listed.items.map((i: { title: string; column: number }) => [i.title, i.column])).toEqual([["開場", 0]]);
+      expect(listed.roundItems.map((i: { itemId: string }) => i.itemId)).toEqual([id]);
+      // 省くと今のまま。別のラウンドに付け替えられる
       expect(
-        (await admin("PUT", `/api/admin/schedule/${id}`, { ...base, title: "クイズ大会" })).body.item.roundId,
+        (await admin("PUT", `/api/admin/schedule/${id}`, { ...base, title: "第 1 部（前半）" })).body.item.roundId,
       ).toBe(round.roundId);
-      expect((await admin("GET", "/api/admin/schedule")).body.items[0].roundId).toBe(round.roundId);
-      // 無いラウンド・形の違う ID は 400（今の紐づけは変わらない）
+      expect(
+        (await admin("PUT", `/api/admin/schedule/${id}`, { ...base, roundId: round2.roundId })).body.item.roundId,
+      ).toBe(round2.roundId);
+      // 無いラウンド・形の違う ID・"" は 400（今の紐づけは変わらない）
       expect((await admin("PUT", `/api/admin/schedule/${id}`, { ...base, roundId: "NOSUCHROUND" })).status).toBe(400);
       expect((await admin("PUT", `/api/admin/schedule/${id}`, { ...base, roundId: "a-b" })).status).toBe(400);
+      expect((await admin("PUT", `/api/admin/schedule/${id}`, { ...base, roundId: "" })).status).toBe(400);
       expect((await admin("POST", "/api/admin/schedule", { ...base, roundId: "NOSUCHROUND" })).status).toBe(400);
-      expect((await t.repo.listScheduleItems()).map((i) => i.roundId)).toEqual([round.roundId]);
+      expect((await t.repo.listScheduleItems()).find((i) => i.itemId === id)?.roundId).toBe(round2.roundId);
 
       // 参加者の一覧には入らない
       const a = await t.register("紐づけ 見る");
       await admin("PUT", "/api/admin/settings", { ...DEFAULT_SETTINGS, scheduleVisible: true });
       const shown = (await a.request("GET", "/api/schedule")).body.items;
-      expect(shown).toHaveLength(1);
-      expect(shown[0]).not.toHaveProperty("roundId");
+      expect(shown.map((i: { title: string }) => i.title)).toEqual(["開場"]);
 
-      // ラウンドを消しても紐づけは残る（画面が見つからないと出す）。"" で外す
-      expect((await admin("DELETE", `/api/admin/rounds/${round.roundId}`)).status).toBe(200);
-      expect((await admin("GET", "/api/admin/schedule")).body.items[0].roundId).toBe(round.roundId);
-      const cleared = await admin("PUT", `/api/admin/schedule/${id}`, { ...base, roundId: "" });
-      expect(cleared.status).toBe(200);
-      expect(cleared.body.item).not.toHaveProperty("roundId");
-      expect((await t.repo.listScheduleItems())[0]).not.toHaveProperty("roundId");
+      // ラウンドを消しても紐づけは残る（画面が見つからないと出す）。消せば無くなる
+      expect((await admin("DELETE", `/api/admin/rounds/${round2.roundId}`)).status).toBe(200);
+      expect((await admin("GET", "/api/admin/schedule")).body.roundItems[0].roundId).toBe(round2.roundId);
+      expect((await admin("DELETE", `/api/admin/schedule/${id}`)).status).toBe(200);
+      expect((await admin("GET", "/api/admin/schedule")).body.roundItems).toEqual([]);
+    });
+
+    it("ラウンドの列の項目どうしは時間を重ねられない。ふつうの列の項目にはラウンドを付けられない（#388）", async () => {
+      const admin = await t.adminClient();
+      const round = (await admin("POST", "/api/admin/rounds", { name: "第 1 部", gameIds: [] })).body.round;
+      const at = (startMinute: number, durationMinutes = 30) => ({
+        title: "R",
+        detail: "",
+        startMinute,
+        durationMinutes,
+      });
+      const first = (await admin("POST", "/api/admin/schedule", { ...at(1140), roundId: round.roundId })).body.item;
+      // 重なると 409（ふつうの列の項目とは重なってよい）
+      await admin("POST", "/api/admin/schedule", at(1140));
+      const overlap = await admin("POST", "/api/admin/schedule", { ...at(1155), roundId: round.roundId });
+      expect(overlap.status).toBe(409);
+      expect(overlap.body.message).toBe(ROUND_ITEM_OVERLAP_MESSAGE);
+      // 続けて置くのはよい。動かして重ねると 409、自分とは重ならない
+      const second = (await admin("POST", "/api/admin/schedule", { ...at(1170), roundId: round.roundId })).body.item;
+      expect((await admin("PUT", `/api/admin/schedule/${second.itemId}`, at(1160))).status).toBe(409);
+      expect((await admin("PUT", `/api/admin/schedule/${first.itemId}`, at(1145, 25))).status).toBe(200);
+
+      // 作った直後で一覧にまだ出ないときも、ラウンドの列の項目として扱う（一覧ではなく 1 件を読んで決める）
+      const list = t.repo.listScheduleItems.bind(t.repo);
+      t.repo.listScheduleItems = async () => (await list()).filter((i) => i.itemId !== second.itemId);
+      const fresh = await admin("PUT", `/api/admin/schedule/${second.itemId}`, {
+        ...at(1180),
+        column: 2,
+        hidden: false,
+      });
+      expect(fresh.status).toBe(200);
+      expect(fresh.body.item).toMatchObject({ roundId: round.roundId, column: 0, hidden: true });
+      t.repo.listScheduleItems = list;
+      expect((await t.repo.getScheduleItem(second.itemId))?.hidden).toBe(true);
+      expect((await admin("PUT", "/api/admin/schedule/NOSUCHITEM", at(1300))).status).toBe(404);
+
+      // ふつうの列の項目に付けると 400（付かない）
+      const plain = (await admin("POST", "/api/admin/schedule", at(1200))).body.item;
+      const linked = await admin("PUT", `/api/admin/schedule/${plain.itemId}`, { ...at(1200), roundId: round.roundId });
+      expect(linked.status).toBe(400);
+      expect((await t.repo.listScheduleItems()).find((i) => i.itemId === plain.itemId)).not.toHaveProperty("roundId");
+
+      // 列の操作（見せるか・名前・削除）は、ラウンドの列の項目に触れない
+      const res = await admin("PUT", "/api/admin/schedule/columns/0", { hidden: true, name: "進行" });
+      expect(res.status).toBe(200);
+      expect(res.body.roundItems.map((i: { itemId: string }) => i.itemId).sort()).toEqual(
+        [first.itemId, second.itemId].sort(),
+      );
+      const rounds = (await t.repo.listScheduleItems()).filter((i) => i.roundId);
+      expect(rounds.map((i) => i.columnName)).toEqual([undefined, undefined]);
     });
 
     it("ロック中も、紐づけたラウンドは操作できる（ロックで止めるのはスケジュールの変更だけ。#381）", async () => {

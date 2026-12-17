@@ -12,6 +12,8 @@ const base = {
   voterPoints: 0,
   majorityPoints: 0,
   minorityPoints: 0,
+  responderPoints: 0,
+  audiencePoints: 0,
 };
 const ranks = [
   { from: 1, to: 1, points: 10 },
@@ -57,6 +59,16 @@ const games: GameArchiveItem[] = [
     ],
     majorityPoints: 10,
     minorityPoints: 5,
+  },
+  { ...base, format: "challenge", name: "代表チャレンジ", responderPoints: 10, audiencePoints: 3 },
+  // 押した人だけを観客にする（#457）。全員を観客にするとき（既定）は項目を持たない
+  {
+    ...base,
+    format: "challenge",
+    name: "押した人だけ観客",
+    responderPoints: 10,
+    audiencePoints: 3,
+    audienceAll: false,
   },
 ];
 const manifest = (list: unknown[], extra: Record<string, unknown> = {}) =>
@@ -185,31 +197,47 @@ describe("ゲームの ZIP", () => {
 
   it("ラウンドの制限時間も書き出して読む。作成の決まりに合わない制限時間は、無しとして読む（#380）", () => {
     const withLimit: GameArchiveItem[] = [
-      { ...games[0]!, round: { name: "時間", position: 0, index: 0, timeLimitMinutes: 15 } },
+      { ...games[0]!, round: { name: "時間", position: 0, index: 0, timeLimitSeconds: 900 } },
     ];
     const read = readGameArchive(buildGameArchive(withLimit, "2026-01-01T00:00:00.000Z"));
     expect(read.ok && read.games.map((g) => g.round)).toEqual([
-      { name: "時間", position: 0, index: 0, timeLimitMinutes: 15 },
+      { name: "時間", position: 0, index: 0, timeLimitSeconds: 900 },
     ]);
     const bad = readGameArchive(
       zipSync({
         "games.json": manifest(
-          [0, 181, 1.5, "5"].map((timeLimitMinutes, i) => ({
+          [0, 29, 10801, 30.5, "60"].map((timeLimitSeconds, i) => ({
             ...base,
             format: "result",
             name: `A${i}`,
             slots: [],
-            round: { name: "R", position: 0, index: i, timeLimitMinutes },
+            round: { name: "R", position: 0, index: i, timeLimitSeconds },
           })),
         ),
       }),
     );
-    expect(bad.ok && bad.games.map((g) => g.round?.timeLimitMinutes)).toEqual([
+    expect(bad.ok && bad.games.map((g) => g.round?.timeLimitSeconds)).toEqual([
+      undefined,
       undefined,
       undefined,
       undefined,
       undefined,
     ]);
+    // 前の版のファイルは「分」で入っている（#444）
+    const old = readGameArchive(
+      zipSync({
+        "games.json": manifest([
+          {
+            ...base,
+            format: "result",
+            name: "A",
+            slots: [],
+            round: { name: "R", position: 0, index: 0, timeLimitMinutes: 3 },
+          },
+        ]),
+      }),
+    );
+    expect(old.ok && old.games[0]!.round).toEqual({ name: "R", position: 0, index: 0, timeLimitSeconds: 180 });
   });
 
   it("形の違うファイルや、作成の決まりに合わないゲームは、理由を出して何も取り込まない", () => {

@@ -34,9 +34,9 @@ import { useTimeUpRetry } from "../../components/RoundTimer";
 import { SCHEDULE_COLOR_LABELS, ScheduleBlockDetail, scheduleColorClass } from "../../components/ScheduleTimeline";
 import { SwitchField } from "../../components/SwitchField";
 import { useFreshList } from "../../hooks/useFreshList";
-import { useOnReload } from "../../hooks/useReload";
 import { MIN_PX_PER_MINUTE, useScheduleScale } from "../../hooks/useScheduleScale";
 import { tr, useT } from "../../i18n";
+import { ROUND_STATUS_LABEL } from "./games/roundActions";
 import { SchedulePreviewDialog } from "./schedule/SchedulePreviewDialog";
 import { BlockRoundStatus, ScheduleRoundDialog } from "./schedule/ScheduleRound";
 
@@ -56,8 +56,17 @@ const DRAG_THRESHOLD = 4;
 /** 所要時間のボタン（分） */
 const DURATION_CHOICES = [5, 10, 15, 20, 30, 45, 60, 90, 120];
 
-/** 編集中の項目。新しく作るときは、置く列（column）も持つ */
-type Editing = { item?: ScheduleItemDto; startMinute: number; durationMinutes: number; column?: number };
+/**
+ * 編集中の項目。新しく作るときは、置く列（column）も持つ。round はラウンドの列の項目か（新しく作るときはラウンドの列を押したか。
+ * 直すときは項目がラウンドを持つか。#388）
+ */
+type Editing = {
+  item?: ScheduleItemDto;
+  startMinute: number;
+  durationMinutes: number;
+  column?: number;
+  round?: boolean;
+};
 
 interface Drag {
   pointerId: number;
@@ -95,6 +104,22 @@ function arranged(items: ScheduleItemDto[], placedId?: string): ScheduleItemDto[
     return next;
   });
 }
+
+/** ふつうの列の項目だけを並べ直し、ラウンドの列の項目（列を持たない。#388）はそのまま残す */
+function arrangedAll(items: ScheduleItemDto[], placedId?: string): ScheduleItemDto[] {
+  const placed = items.find((i) => i.itemId === placedId);
+  if (placed?.roundId) return items;
+  return [
+    ...arranged(
+      items.filter((i) => !i.roundId),
+      placedId,
+    ),
+    ...items.filter((i) => i.roundId),
+  ];
+}
+
+/** 一覧の応答の、ふつうの列とラウンドの列の項目をまとめる（画面では 1 つの一覧で持ち、表示で分ける。#388） */
+const allItemsOf = (res: ScheduleResponse) => [...res.items, ...(res.roundItems ?? [])];
 
 /** 列の呼び名（名前が無ければ「列 N」） */
 function columnLabel(items: ScheduleItemDto[], column: number, t: ReturnType<typeof useT>): string {
@@ -138,12 +163,15 @@ export function AdminSchedule() {
 
   const load = useCallback(async () => {
     try {
-      const [res, roundList, gameList] = await Promise.all([
+      // ゲームはラウンドの後に読む。間に自動で次の問題へ切り替わっても、ラウンドだけが新しくなって前の問題の表示が残らないように
+      // （ラウンドのほうが古いだけなら、時間を過ぎているのでもう一度読み直す。#421）
+      const [res, [roundList, gameList]] = await Promise.all([
         api<ScheduleResponse>("GET", "/admin/schedule"),
-        api<RoundsResponse>("GET", "/admin/rounds"),
-        api<GamesResponse>("GET", "/admin/games"),
+        api<RoundsResponse>("GET", "/admin/rounds").then(
+          async (rounds) => [rounds, await api<GamesResponse>("GET", "/admin/games")] as const,
+        ),
       ]);
-      setItems(merge(res.items));
+      setItems(merge(allItemsOf(res)));
       setDate(res.date);
       setLocked(res.locked === true);
       setRounds(roundsFresh.merge(roundList.rounds));
@@ -156,10 +184,12 @@ export function AdminSchedule() {
   useEffect(() => {
     void load();
   }, [load]);
-  useOnReload(load);
-  // 紐づけたラウンドが開催中で制限時間があれば、時間になったら読み直す（一覧を読むとサーバが終了する。#381）。
+  // 紐づけたラウンドが開催中で制限時間があれば、時間になったら読み直す（一覧を読むとサーバが終了する・次の問題に切り替える。#381）。
   // 開催中にできるのは 1 つだけなので、同じラウンドを複数の項目に紐づけても、読み直しは 1 つにまとめる
   const linkedEndsAt = rounds.find((r) => r.status === "open" && items?.some((i) => i.roundId === r.roundId))?.endsAt;
+  // ラウンドの列の項目（#388）と、ふつうの列の項目
+  const roundList = (items ?? []).filter((i) => i.roundId);
+  const list = (items ?? []).filter((i) => !i.roundId);
   useTimeUpRetry(linkedEndsAt, load);
 
   async function toggleLock(next: boolean) {
@@ -204,15 +234,17 @@ export function AdminSchedule() {
     setItems(
       (list) =>
         list &&
-        arranged(
+        arrangedAll(
           list.map((i) => (i.itemId === updated.itemId ? updated : i)),
           updated.itemId,
         ),
     );
     try {
       // 列の名前・見せるかは送らない（サーバが置いた列に合わせて決める。手元の古い値で、列の名前の変更を戻さないため）。
-      // 紐づけたラウンドも送らない（今のまま。消したラウンドに紐づいた項目も動かせ、ほかの画面で直した紐づけを戻さないため）
-      const { itemId, columnName: _name, hidden: _hidden, roundId: _roundId, ...body } = updated;
+      // 紐づけたラウンドも送らない（今のまま。消したラウンドに紐づいた項目も動かせ、ほかの画面で直した紐づけを戻さないため）。
+      // ラウンドの列の項目は列も送らない（ラウンドの列から動かさない。#388）
+      const { itemId, columnName: _name, hidden: _hidden, roundId, column, ...rest } = updated;
+      const body = roundId ? rest : { ...rest, column };
       saved(
         (await api<ScheduleItemResponse>("PUT", `/admin/schedule/${itemId}`, body satisfies ScheduleItemRequest)).item,
       );
@@ -224,12 +256,13 @@ export function AdminSchedule() {
 
   /** 列を参加者に見せるかを切り替える（その列の項目をまとめて）。先に画面を変え、保存できたらサーバの内容にする */
   async function toggleColumn(column: number, hidden: boolean) {
-    setItems((list) => list?.map((i) => (i.column === column ? { ...i, hidden } : i)));
+    setItems((list) => list?.map((i) => (!i.roundId && i.column === column ? { ...i, hidden } : i)));
     try {
       const res = await api<ScheduleResponse>("PUT", `/admin/schedule/columns/${column}`, {
         hidden,
       } satisfies ScheduleColumnRequest);
-      setItems(merge(savedColumn(res.items, column)));
+      savedColumn(res.items, column);
+      setItems(merge(allItemsOf(res)));
     } catch (e) {
       alert(errorMessage(e));
       await load();
@@ -240,16 +273,15 @@ export function AdminSchedule() {
    * 列をまとめて変えた応答の、その列の項目を保存したものとして覚える。項目を保存した直後（FRESH_MS の間）は
    * 手元に覚えた古い項目が一覧より優先されるので、覚え直さないと、変えた名前・見せるかが画面で元に戻る
    */
-  function savedColumn(list: ScheduleItemDto[], column: number): ScheduleItemDto[] {
+  function savedColumn(list: ScheduleItemDto[], column: number) {
     for (const i of list) if (i.column === column) saved(i);
-    return list;
   }
 
   /** 列の名前を変える（"" は名前なし。その列の項目をまとめて）。先に画面を変え、保存できたらサーバの内容にする */
   async function renameColumn(column: number, name: string) {
     setItems((list) =>
       list?.map((i) => {
-        if (i.column !== column) return i;
+        if (i.roundId || i.column !== column) return i;
         const { columnName: _, ...rest } = i;
         return name ? { ...rest, columnName: name } : rest;
       }),
@@ -258,7 +290,8 @@ export function AdminSchedule() {
       const res = await api<ScheduleResponse>("PUT", `/admin/schedule/columns/${column}`, {
         name,
       } satisfies ScheduleColumnRequest);
-      setItems(merge(savedColumn(res.items, column)));
+      savedColumn(res.items, column);
+      setItems(merge(allItemsOf(res)));
     } catch (e) {
       alert(errorMessage(e));
       await load();
@@ -270,7 +303,7 @@ export function AdminSchedule() {
    * サーバへは確認で件数を見せた項目を送り、その項目だけを消してもらう（サーバの一覧は保存の直後に遅れて、列の中身が画面とずれることがあるため）
    */
   async function deleteColumn(column: number) {
-    const targets = (items ?? []).filter((i) => i.column === column);
+    const targets = list.filter((i) => i.column === column);
     if (targets.length === 0) return;
     const name = scheduleColumnName(targets, column);
     if (
@@ -287,17 +320,17 @@ export function AdminSchedule() {
         itemIds: targets.map((i) => i.itemId),
       });
       for (const i of targets) removed(i.itemId);
-      setItems(merge(res.items));
+      setItems(merge(allItemsOf(res)));
     } catch (e) {
       alert(errorMessage(e));
       await load();
     }
   }
 
-  const list = items ?? [];
-  // 見せる時間帯は、項目の前後に 1 時間の余白を取り、時間の区切りにそろえる
-  const first = list.length ? Math.min(...list.map((i) => i.startMinute)) : DEFAULT_RANGE.start;
-  const last = list.length ? Math.max(...list.map((i) => i.startMinute + i.durationMinutes)) : DEFAULT_RANGE.end;
+  // 見せる時間帯は、項目（ラウンドの列の項目も）の前後に 1 時間の余白を取り、時間の区切りにそろえる
+  const all = items ?? [];
+  const first = all.length ? Math.min(...all.map((i) => i.startMinute)) : DEFAULT_RANGE.start;
+  const last = all.length ? Math.max(...all.map((i) => i.startMinute + i.durationMinutes)) : DEFAULT_RANGE.end;
   const rangeStart = clamp(Math.floor((first - 60) / 60) * 60 - extra.before, 0, DAY_MINUTES);
   const rangeEnd = clamp(Math.ceil((last + 60) / 60) * 60 + extra.after, rangeStart + 60, DAY_MINUTES);
   const hours: number[] = [];
@@ -310,6 +343,10 @@ export function AdminSchedule() {
   function moved(item: ScheduleItemDto, d: Drag): ScheduleItemDto {
     if (d.itemId !== item.itemId || !d.moved) return item;
     const delta = snap(d.dy / d.pxPerMinute);
+    if (d.mode === "move" && item.roundId) {
+      // ラウンドの列の項目は、上下（開始時刻）だけ動かす（ふつうの列とは行き来しない。#388）
+      return { ...item, startMinute: clamp(item.startMinute + delta, rangeStart, rangeEnd - item.durationMinutes) };
+    }
     if (d.mode === "move") {
       // 横は、指・ポインタがどの列の上にあるかで決める（列を超えて動かせる）
       // 動かしている間は右に空いた列を 1 つ見せ、そこに置くと新しい列になる
@@ -331,8 +368,10 @@ export function AdminSchedule() {
         drag.itemId,
       )
     : list;
-  // 動かしている間は、新しい列を作れるよう右に空いた列を 1 つ足して見せる
-  const dragSlots = drag?.moved && drag.mode === "move" ? columnCount + 1 : 0;
+  const shownRoundList = drag?.moved ? roundList.map((i) => moved(i, drag)) : roundList;
+  // 動かしている間は、新しい列を作れるよう右に空いた列を 1 つ足して見せる（ラウンドの列の項目を動かすときは足さない）
+  const draggingRound = roundList.some((i) => i.itemId === drag?.itemId);
+  const dragSlots = drag?.moved && drag.mode === "move" && !draggingRound ? columnCount + 1 : 0;
   const shownColumns = Math.max(1, dragSlots, ...shownList.map((i) => i.column + 1));
   /** 列ごとに参加者に見せないか（項目の無い列は undefined） */
   const columnHidden = Array.from({ length: shownColumns }, (_, c) => {
@@ -343,7 +382,7 @@ export function AdminSchedule() {
   /** 項目を開く。ラウンドを紐づけた項目はラウンドの操作を開き（ロック中も開ける）、ほかはロック中でなければ編集する */
   function open(item: ScheduleItemDto) {
     if (item.roundId) setOperating(item);
-    else if (!locked) setEditing({ item, startMinute: item.startMinute, durationMinutes: item.durationMinutes });
+    else if (!locked) setEditing(editingOf(item));
   }
 
   function onBlockPointerDown(e: ReactPointerEvent<HTMLElement>, item: ScheduleItemDto, mode: Drag["mode"]) {
@@ -397,18 +436,27 @@ export function AdminSchedule() {
   }
 
   // 空いている所を押して（指なら軽く触れて）離したら、その時刻に新しい項目を作る。スクロールしたときは作らない
-  const [press, setPress] = useState<{ pointerId: number; y: number; minute: number; column: number }>();
-  function onGridPointerDown(e: ReactPointerEvent<HTMLDivElement>) {
+  // ラウンドの列（round）を押したら、ラウンドの項目を作る（#388）
+  const [press, setPress] = useState<{
+    pointerId: number;
+    y: number;
+    minute: number;
+    column: number;
+    round: boolean;
+  }>();
+  function onGridPointerDown(e: ReactPointerEvent<HTMLDivElement>, round = false) {
     if (e.button !== 0 || e.target !== e.currentTarget || locked) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const top = rect.top;
-    const column = clamp(Math.floor(((e.clientX - rect.left) / (rect.width || 1)) * columnCount), 0, columnCount - 1);
+    const column = round
+      ? 0
+      : clamp(Math.floor(((e.clientX - rect.left) / (rect.width || 1)) * columnCount), 0, columnCount - 1);
     const minute = clamp(
       Math.floor((rangeStart + (e.clientY - top) / pxPerMinute) / SNAP) * SNAP,
       0,
       DAY_MINUTES - SNAP,
     );
-    setPress({ pointerId: e.pointerId, y: e.clientY, minute, column });
+    setPress({ pointerId: e.pointerId, y: e.clientY, minute, column, round });
   }
   function onGridPointerUp(e: ReactPointerEvent<HTMLDivElement>) {
     if (press?.pointerId !== e.pointerId) return;
@@ -417,8 +465,52 @@ export function AdminSchedule() {
     setEditing({
       startMinute: press.minute,
       durationMinutes: Math.min(NEW_DURATION, DAY_MINUTES - press.minute),
-      column: press.column,
+      ...(press.round ? { round: true } : { column: press.column }),
     });
+  }
+
+  /** 項目のブロック。left・width は置く所（ふつうの列は列の位置、ラウンドの列は列いっぱい） */
+  function renderBlock(shown: ScheduleItemDto, left: string, width: string) {
+    const item = all.find((i) => i.itemId === shown.itemId)!;
+    const round = item.roundId ? rounds.find((r) => r.roundId === item.roundId) : undefined;
+    const height = shown.durationMinutes * pxPerMinute;
+    return (
+      <button
+        type="button"
+        key={item.itemId}
+        className={`schedule-block${scheduleColorClass(shown.color)}${shown.hidden && !item.roundId ? " hidden-item" : ""}${drag?.itemId === item.itemId && drag.moved ? " dragging" : ""}${height < 24 ? " tiny" : height < 44 ? " short" : ""}`}
+        style={{ top: (shown.startMinute - rangeStart) * pxPerMinute, height, left, width }}
+        aria-label={`${formatScheduleRange(shown)} ${round?.name ?? item.title}${shown.hidden && !item.roundId ? t("（参加者に見せない）", " (hidden from participants)") : ""}${item.roundId ? t("（押すとラウンドの操作）", " (click to run the round)") : locked ? t("（ロック中）", " (locked)") : t("（押すと編集）", " (click to edit)")}`}
+        onPointerDown={(e) => onBlockPointerDown(e, item, "move")}
+        onPointerMove={onBlockPointerMove}
+        onPointerUp={(e) => onBlockPointerUp(e, item)}
+        onPointerCancel={() => setDrag(undefined)}
+        onLostPointerCapture={() => setDrag(undefined)}
+        // ロック中は押して動かせないので、ラウンドの操作はクリックで開く（ロックを外しているときは離したときに開く）
+        onClick={() => locked && item.roundId && setOperating(item)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            open(item);
+          }
+        }}
+      >
+        <span className="schedule-block-time">{formatScheduleRange(shown)}</span>
+        {/* ラウンドの列の項目は、今のラウンドの名前と状態を出す（ラウンドが見つからなければ、保存したタイトルも出す） */}
+        {(!item.roundId || !round) && <span className="schedule-block-title">{item.title}</span>}
+        {item.roundId && <BlockRoundStatus round={round} games={games} />}
+        {/* 下の端の持ち手の分を空ける */}
+        <ScheduleBlockDetail detail={item.detail} height={height} reserved={8} />
+        {/* 下の端をドラッグすると長さが変わる。短い項目には出さない（RESIZE_MIN_DURATION） */}
+        {shown.durationMinutes >= RESIZE_MIN_DURATION && !locked && (
+          <span
+            className="schedule-resize"
+            aria-hidden="true"
+            onPointerDown={(e) => onBlockPointerDown(e, item, "resize")}
+          />
+        )}
+      </button>
+    );
   }
 
   return (
@@ -445,7 +537,9 @@ export function AdminSchedule() {
             className="primary"
             disabled={locked}
             onClick={() => {
-              const start = list.length ? Math.min(last, DAY_MINUTES - NEW_DURATION) : DEFAULT_RANGE.start + 60;
+              // ふつうの列の項目を、いちばん遅く終わるふつうの項目の後ろに作る（ラウンドの列の項目は数えない）
+              const lastEnd = Math.max(...list.map((i) => i.startMinute + i.durationMinutes));
+              const start = list.length ? Math.min(lastEnd, DAY_MINUTES - NEW_DURATION) : DEFAULT_RANGE.start + 60;
               setEditing({ startMinute: start, durationMinutes: NEW_DURATION });
             }}
           >
@@ -455,8 +549,8 @@ export function AdminSchedule() {
       </PageTitle>
       <p className="muted small">
         {t(
-          "空いている所を押すと、その時刻・列に項目を作ります。項目を上下にドラッグすると開始時刻、左右にドラッグすると列、下の端をドラッグすると長さが変わります（5 分刻み。10 分以下の項目の長さは編集で変えます）。同じ列で時間が重なると、すぐ右に列を足して移し、何もない列は消えます。項目を押すと編集できます（ラウンドを紐づけた項目は、ラウンドの開始・終了などの操作が開きます。ロック中も開けます）。列の上の「列 N」（名前）を押すと、列に名前を付けられます（参加者のスケジュールにも出ます）。その下のボタンで、列ごとに参加者に見せるかを切り替えられます（見せない列は斜線。項目は置いた列の名前と見せるかに合わせます）。横の「×」で、その列の項目をまとめて削除できます（間違って取り込んだ列を消すときなど）。スケジュール全体を参加者に見せるかは Setting で決めます。",
-          "Click an empty spot to add an item at that time and column. Drag an item up/down to change its start time, left/right to change its column, and its bottom edge to change its length (in 5-minute steps; change items of 10 minutes or less in the editor). When items overlap in a column, the item moves to a new column right next to it, and empty columns disappear. Click an item to edit it (an item linked to a round opens the round controls, even while locked). Click “Column N” (or its name) above a column to name it (participants see the name too). Use the buttons below it to show or hide each column for participants (hidden columns are striped; an item follows the name and visibility of the column it’s placed in). The “×” next to it deletes all items in that column (for example, a column imported by mistake). Whether participants see the schedule at all is set in Setting.",
+          "空いている所を押すと、その時刻・列に項目を作ります。項目を上下にドラッグすると開始時刻、左右にドラッグすると列、下の端をドラッグすると長さが変わります（5 分刻み。10 分以下の項目の長さは編集で変えます）。同じ列で時間が重なると、すぐ右に列を足して移し、何もない列は消えます。項目を押すと編集できます。列の上の「列 N」（名前）を押すと、列に名前を付けられます（参加者のスケジュールにも出ます）。その下のボタンで、列ごとに参加者に見せるかを切り替えられます（見せない列は斜線。項目は置いた列の名前と見せるかに合わせます）。横の「×」で、その列の項目をまとめて削除できます（間違って取り込んだ列を消すときなど）。スケジュール全体を参加者に見せるかは Setting で決めます。左端の「ラウンド（管理者用）」の列は、進行に使うラウンドの項目を置く所で、参加者には出ません。空いている所を押してラウンドを選ぶと項目ができ、項目を押すとラウンドの開始・終了などができます（ロック中もできます）。ラウンドの項目どうしは時間を重ねられません。",
+          "Click an empty spot to add an item at that time and column. Drag an item up/down to change its start time, left/right to change its column, and its bottom edge to change its length (in 5-minute steps; change items of 10 minutes or less in the editor). When items overlap in a column, the item moves to a new column right next to it, and empty columns disappear. Click an item to edit it. Click “Column N” (or its name) above a column to name it (participants see the name too). Use the buttons below it to show or hide each column for participants (hidden columns are striped; an item follows the name and visibility of the column it’s placed in). The “×” next to it deletes all items in that column (for example, a column imported by mistake). Whether participants see the schedule at all is set in Setting. The “Rounds (organizers)” column on the left holds the rounds you run, and participants never see it. Click an empty spot there and choose a round to add one; click it to start or end the round (even while locked). Round items can’t overlap.",
         )}
       </p>
       {locked && (
@@ -479,7 +573,12 @@ export function AdminSchedule() {
           >
             {t("↑ 前に 1 時間広げる", "↑ Show 1 more hour before")}
           </button>
-          {list.length > 0 && (
+          <div className="schedule-heads">
+            {/* ラウンドの列（管理者用。項目が無くてもいつも出し、参加者には出さない。#388） */}
+            <div className="schedule-round-head">
+              {t("🎯 ラウンド", "🎯 Rounds")}
+              <span className="schedule-round-head-note">{t("（管理者用）", " (organizers)")}</span>
+            </div>
             <div className="schedule-column-heads" style={{ gridTemplateColumns: `repeat(${shownColumns}, 1fr)` }}>
               {columnHidden.map((hidden, c) =>
                 hidden === undefined ? (
@@ -538,7 +637,7 @@ export function AdminSchedule() {
                 ),
               )}
             </div>
-          )}
+          </div>
           <div className="schedule-timeline">
             <div className="schedule-hours" aria-hidden="true">
               {hours.map((m) => (
@@ -546,6 +645,18 @@ export function AdminSchedule() {
                   {formatMinute(m)}
                 </span>
               ))}
+            </div>
+            <div
+              className="schedule-grid schedule-round-lane"
+              style={{
+                height: (rangeEnd - rangeStart) * pxPerMinute,
+                backgroundSize: `100% ${30 * pxPerMinute}px, auto`,
+              }}
+              onPointerDown={(e) => onGridPointerDown(e, true)}
+              onPointerUp={onGridPointerUp}
+              onPointerCancel={() => setPress(undefined)}
+            >
+              {shownRoundList.map((shown) => renderBlock(shown, "0", "calc(100% - 4px)"))}
             </div>
             <div
               className="schedule-grid"
@@ -569,53 +680,9 @@ export function AdminSchedule() {
                     />
                   ),
               )}
-              {shownList.map((shown) => {
-                const item = list.find((i) => i.itemId === shown.itemId)!;
-                const height = shown.durationMinutes * pxPerMinute;
-                return (
-                  <button
-                    type="button"
-                    key={item.itemId}
-                    className={`schedule-block${scheduleColorClass(shown.color)}${shown.hidden ? " hidden-item" : ""}${drag?.itemId === item.itemId && drag.moved ? " dragging" : ""}${height < 24 ? " tiny" : height < 44 ? " short" : ""}`}
-                    style={{
-                      top: (shown.startMinute - rangeStart) * pxPerMinute,
-                      height,
-                      left: `${(shown.column / shownColumns) * 100}%`,
-                      width: `calc(${100 / shownColumns}% - 4px)`,
-                    }}
-                    aria-label={`${formatScheduleRange(shown)} ${item.title}${shown.hidden ? t("（参加者に見せない）", " (hidden from participants)") : ""}${item.roundId ? t("（押すとラウンドの操作）", " (click to run the round)") : locked ? t("（ロック中）", " (locked)") : t("（押すと編集）", " (click to edit)")}`}
-                    onPointerDown={(e) => onBlockPointerDown(e, item, "move")}
-                    onPointerMove={onBlockPointerMove}
-                    onPointerUp={(e) => onBlockPointerUp(e, item)}
-                    onPointerCancel={() => setDrag(undefined)}
-                    onLostPointerCapture={() => setDrag(undefined)}
-                    // ロック中は押して動かせないので、ラウンドの操作はクリックで開く（ロックを外しているときは離したときに開く）
-                    onClick={() => locked && item.roundId && setOperating(item)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        open(item);
-                      }
-                    }}
-                  >
-                    <span className="schedule-block-time">{formatScheduleRange(shown)}</span>
-                    <span className="schedule-block-title">{item.title}</span>
-                    {item.roundId && (
-                      <BlockRoundStatus round={rounds.find((r) => r.roundId === item.roundId)} games={games} />
-                    )}
-                    {/* 下の端の持ち手の分を空ける */}
-                    <ScheduleBlockDetail detail={item.detail} height={height} reserved={8} />
-                    {/* 下の端をドラッグすると長さが変わる。短い項目には出さない（RESIZE_MIN_DURATION） */}
-                    {shown.durationMinutes >= RESIZE_MIN_DURATION && !locked && (
-                      <span
-                        className="schedule-resize"
-                        aria-hidden="true"
-                        onPointerDown={(e) => onBlockPointerDown(e, item, "resize")}
-                      />
-                    )}
-                  </button>
-                );
-              })}
+              {shownList.map((shown) =>
+                renderBlock(shown, `${(shown.column / shownColumns) * 100}%`, `calc(${100 / shownColumns}% - 4px)`),
+              )}
             </div>
           </div>
           <button
@@ -626,10 +693,10 @@ export function AdminSchedule() {
           >
             {t("↓ 後ろに 1 時間広げる", "↓ Show 1 more hour after")}
           </button>
-          {list.length === 0 && <p className="muted">{t("まだ項目がありません。", "No items yet.")}</p>}
+          {all.length === 0 && <p className="muted">{t("まだ項目がありません。", "No items yet.")}</p>}
         </>
       )}
-      {previewing && items && <SchedulePreviewDialog items={items} date={date} onClose={() => setPreviewing(false)} />}
+      {previewing && items && <SchedulePreviewDialog items={list} date={date} onClose={() => setPreviewing(false)} />}
       {naming && (
         <ColumnNameDialog
           column={naming.column}
@@ -645,7 +712,7 @@ export function AdminSchedule() {
       )}
       {operating && (
         <ScheduleRoundDialog
-          item={list.find((i) => i.itemId === operating.itemId) ?? operating}
+          item={all.find((i) => i.itemId === operating.itemId) ?? operating}
           round={rounds.find((r) => r.roundId === operating.roundId)}
           games={games}
           hasOpen={games.some((g) => g.status === "open") || rounds.some((r) => r.status === "open")}
@@ -653,7 +720,7 @@ export function AdminSchedule() {
           onClose={() => setOperating(undefined)}
           onEdit={(item) => {
             setOperating(undefined);
-            setEditing({ item, startMinute: item.startMinute, durationMinutes: item.durationMinutes });
+            setEditing(editingOf(item));
           }}
           onSaved={(round) => {
             roundsFresh.saved(round);
@@ -681,6 +748,13 @@ export function AdminSchedule() {
 }
 
 const itemIdOf = (item: ScheduleItemDto) => item.itemId;
+/** 項目を直すときの編集中の状態（ラウンドを持つ項目は、ラウンドの列の項目として直す） */
+const editingOf = (item: ScheduleItemDto): Editing => ({
+  item,
+  startMinute: item.startMinute,
+  durationMinutes: item.durationMinutes,
+  ...(item.roundId ? { round: true } : {}),
+});
 const roundIdOf = (round: RoundDto) => round.roundId;
 
 /** 列の名前を入れるダイアログ。空にすると名前を消す */
@@ -734,7 +808,7 @@ function ColumnNameDialog(props: {
 
 function ScheduleItemDialog(props: {
   editing: Editing;
-  /** 紐づけられるラウンド（#381） */
+  /** ラウンドの列の項目に選べるラウンド（#381・#388） */
   rounds: RoundDto[];
   onClose: () => void;
   /** 保存した項目か、削除した項目の ID */
@@ -742,14 +816,19 @@ function ScheduleItemDialog(props: {
 }) {
   const t = useT();
   const { item } = props.editing;
+  /** ラウンドの列の項目か（タイトルの代わりにラウンドを選ぶ。#388） */
+  const isRound = props.editing.round === true;
   const [title, setTitle] = useState(item?.title ?? "");
   const [detail, setDetail] = useState(item?.detail ?? "");
   const [startMinute, setStartMinute] = useState(props.editing.startMinute);
   const [durationMinutes, setDurationMinutes] = useState(props.editing.durationMinutes);
   /** "" は標準（テーマの色） */
   const [color, setColor] = useState<ScheduleColor | "">(item?.color ?? "");
-  /** 紐づけるラウンド。"" は紐づけない */
+  /** 紐づけるラウンド（ラウンドの列の項目だけ）。"" はまだ選んでいない */
   const [roundId, setRoundId] = useState(item?.roundId ?? "");
+  const round = props.rounds.find((r) => r.roundId === roundId);
+  /** 紐づけたラウンドが見つからない（消した）。選び直すか、項目を削除する */
+  const roundMissing = isRound && roundId !== "" && !round;
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
 
@@ -762,7 +841,9 @@ function ScheduleItemDialog(props: {
         )
       : end > DAY_MINUTES
         ? t("終わりの時刻が 24:00 を越えています。", "It ends after 24:00.")
-        : undefined;
+        : isRound && roundId === ""
+          ? t("ラウンドを選んでください。", "Choose a round.")
+          : undefined;
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -771,16 +852,18 @@ function ScheduleItemDialog(props: {
     setError(undefined);
     // 新しく作るときは押した所の列に置く。直すときは列を送らない（今の列のまま）
     // 色は "" を送ると標準に戻る
-    const body: ScheduleItemRequest = {
-      title,
-      detail,
-      startMinute,
-      durationMinutes,
-      column: props.editing.column,
-      color,
-      // ラウンドは変えたときだけ送る（消したラウンドに紐づいたまま、ほかを直せるように）。"" は外す
-      ...(roundId !== (item?.roundId ?? "") ? { roundId } : {}),
-    };
+    const body: ScheduleItemRequest = isRound
+      ? {
+          // ラウンドの列の項目は、選んだラウンドの名前をタイトルにする（見つからなければ今のタイトルのまま）。
+          // ラウンドは変えたときだけ送る（消したラウンドに紐づいたまま、時刻などを直せるように）
+          title: round?.name ?? title,
+          detail,
+          startMinute,
+          durationMinutes,
+          color,
+          ...(roundId !== item?.roundId ? { roundId } : {}),
+        }
+      : { title, detail, startMinute, durationMinutes, column: props.editing.column, color };
     try {
       const res = item
         ? await api<ScheduleItemResponse>("PUT", `/admin/schedule/${item.itemId}`, body)
@@ -818,16 +901,56 @@ function ScheduleItemDialog(props: {
     >
       <form className="card" onSubmit={onSubmit}>
         <h2>{item ? t("項目の編集", "Edit item") : t("項目を追加", "Add item")}</h2>
-        <label className="field">
-          <span>{t("タイトル", "Title")}</span>
-          <input
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            maxLength={SCHEDULE_TITLE_MAX_LENGTH}
-            required
-            data-autofocus
-          />
-        </label>
+        {isRound ? (
+          <fieldset className="schedule-durations schedule-rounds">
+            <legend>{t("ラウンド", "Round")}</legend>
+            {props.rounds.map((r) => (
+              <button
+                key={r.roundId}
+                type="button"
+                className={roundId === r.roundId ? "on" : undefined}
+                aria-pressed={roundId === r.roundId}
+                onClick={() => setRoundId(r.roundId)}
+              >
+                {r.name}
+                <span className="schedule-round-choice-state">（{t(...ROUND_STATUS_LABEL[r.status])}）</span>
+              </button>
+            ))}
+            {props.rounds.length === 0 && (
+              <p className="muted small">
+                {t(
+                  "ラウンドがありません。先に Game の画面でラウンドを作ってください。",
+                  "There are no rounds yet. Create one on the Game screen first.",
+                )}
+              </p>
+            )}
+            {roundMissing && (
+              <p className="error small">
+                {t(
+                  "紐づけたラウンドが見つかりません（削除された可能性があります）。ラウンドを選び直すか、項目を削除してください。",
+                  "The linked round wasn’t found (it may have been deleted). Choose another round or delete the item.",
+                )}
+              </p>
+            )}
+            <p className="muted small schedule-rounds-note">
+              {t(
+                "ブロックを押すと、ラウンドの開始・終了などができます（ロック中もできます）。参加者には出ません。",
+                "Click the block to start or end the round (even while locked). Participants don’t see it.",
+              )}
+            </p>
+          </fieldset>
+        ) : (
+          <label className="field">
+            <span>{t("タイトル", "Title")}</span>
+            <input
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              maxLength={SCHEDULE_TITLE_MAX_LENGTH}
+              required
+              data-autofocus
+            />
+          </label>
+        )}
         <div className="schedule-time-fields">
           <label className="field">
             <span>{t("開始", "Start")}</span>
@@ -892,26 +1015,6 @@ function ScheduleItemDialog(props: {
             </button>
           ))}
         </fieldset>
-        <label className="field">
-          <span>{t("ラウンド（任意）", "Round (optional)")}</span>
-          <select value={roundId} onChange={(e) => setRoundId(e.target.value)}>
-            <option value="">{t("紐づけない", "None")}</option>
-            {props.rounds.map((r) => (
-              <option key={r.roundId} value={r.roundId}>
-                {r.name}
-              </option>
-            ))}
-            {roundId && !props.rounds.some((r) => r.roundId === roundId) && (
-              <option value={roundId}>{t("（見つからないラウンド）", "(round not found)")}</option>
-            )}
-          </select>
-          <span className="muted small">
-            {t(
-              "紐づけると、ブロックを押してラウンドの開始・終了などができます（ロック中もできます）。参加者には出ません。",
-              "Linked rounds can be started and ended from the block (even while locked). Participants don’t see this.",
-            )}
-          </span>
-        </label>
         <label className="field">
           <span>{t("詳細（任意）", "Details (optional)")}</span>
           <textarea

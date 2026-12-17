@@ -2,7 +2,7 @@ import type { GameDto, GameResponse, UserDto } from "@partally/shared";
 import { useMemo, useState } from "react";
 import { ApiError, api, errorMessage } from "../../../api";
 import { Modal } from "../../../components/Modal";
-import { people, pts, useT } from "../../../i18n";
+import { people, pts, useNames, useT } from "../../../i18n";
 
 /** 人を選ぶ画面に出す参加者（QR の通し番号つき） */
 export interface Member {
@@ -43,6 +43,7 @@ export function MemberPickerDialog(props: {
   onConflict: () => void;
 }) {
   const t = useT();
+  const tn = useNames();
   const { slotId } = props;
   // 開いたときのゲームで選び、その版（updatedAt）で保存する。開いている間に一覧が読み直されても、
   // 選び始めた後のほかの変更を、版の確かめをすり抜けて上書きしないように
@@ -65,7 +66,9 @@ export function MemberPickerDialog(props: {
   const q = query.normalize("NFKC").trim().toLowerCase();
   const shown = q
     ? candidates.filter((m) =>
-        [m.user.name, m.user.epithet, m.label ?? ""].some((text) => text.normalize("NFKC").toLowerCase().includes(q)),
+        [m.user.name, m.user.epithet, tn.epithet(m.user.epithet), m.label ?? ""].some((text) =>
+          text.normalize("NFKC").toLowerCase().includes(q),
+        ),
       )
     : candidates;
   const moving = [...selected].filter((id) => otherSlot.has(id)).length;
@@ -148,7 +151,7 @@ export function MemberPickerDialog(props: {
                   onChange={(e) => toggle(user.userId, e.target.checked)}
                 />
                 <span className="member-no muted small">{no ?? "-"}</span>
-                <span className="member-name">{user.displayName}</span>
+                <span className="member-name">{tn.name(user.displayName)}</span>
                 {otherSlot.has(user.userId) && (
                   <span className="member-other muted small">{otherSlot.get(user.userId)}</span>
                 )}

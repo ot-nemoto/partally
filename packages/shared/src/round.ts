@@ -1,3 +1,5 @@
+import { gameConfirmProblem } from "./game-rules.js";
+import type { RoundMode } from "./schemas.js";
 import type { GameStatus } from "./types.js";
 
 /** 1 問ずつ出すラウンドの進み具合を読むのに要る、ゲームの項目 */
@@ -8,7 +10,7 @@ export interface RoundStepGame {
 
 /** 1 問ずつ出すラウンドの、今の位置 */
 export interface RoundProgress<G extends RoundStepGame> {
-  /** 今出している問題（無ければ問題と問題の間か、まだ始めていない） */
+  /** 今出している問題（無ければ、まだ始めていないか、問題と問題の間。問題と問題の間は、前の版で問題だけを下書きに戻した状態で、新しくはできない。#417） */
   current?: G;
   /** 次に出す問題（出す順で最初の下書き） */
   next?: G;
@@ -20,7 +22,7 @@ export interface RoundProgress<G extends RoundStepGame> {
 
 /**
  * 1 問ずつ出すラウンドの進み具合。games は出す順に並べた中のゲーム（見つからないものは除く）。
- * 下書きの問題は出す順に出すので、次に出すのは最初の下書き（中断して下書きに戻した問題も、もう一度ここから出す）
+ * 下書きの問題は出す順に出すので、次に出すのは最初の下書き
  */
 export function roundProgress<G extends RoundStepGame>(games: G[]): RoundProgress<G> {
   return {
@@ -31,18 +33,62 @@ export function roundProgress<G extends RoundStepGame>(games: G[]): RoundProgres
   };
 }
 
+/** 途中で終えるとき（「ここで終了」。#450）に、中のゲームをどうするか */
+export interface RoundFinish<G> {
+  /** すでに終了した問題（ポイントはそのまま） */
+  done: G[];
+  /** 出していて、今の答えで終了する問題 */
+  ends: G[];
+  /** 出しているが終了できないので、ポイント無しで下書きに戻す問題（判定していない代表チャレンジなど） */
+  drops: G[];
+  /** まだ出していない問題（下書きのまま） */
+  skipped: G[];
+}
+
+/** 開始中のラウンドを途中で終えるときの、中のゲームの分け方。done と ends が無ければ、残る結果が無いので終えられない */
+export function roundFinish<G extends RoundStepGame & Parameters<typeof gameConfirmProblem>[0]>(
+  games: G[],
+): RoundFinish<G> {
+  const open = games.filter((g) => g.status === "open");
+  return {
+    done: games.filter((g) => g.status === "confirmed"),
+    ends: open.filter((g) => !gameConfirmProblem(g)),
+    drops: open.filter((g) => gameConfirmProblem(g)),
+    skipped: games.filter((g) => g.status === "draft"),
+  };
+}
+
 /** 制限時間を読むのに要る、ラウンドの項目 */
 export interface RoundDeadlineSource {
   status: GameStatus;
+  mode?: RoundMode;
   openedAt?: string;
-  timeLimitMinutes?: number;
+  /** 1 問ずつ出すラウンドで、今の問題を出した時刻（#421） */
+  questionOpenedAt?: string;
+  timeLimitSeconds?: number;
 }
 
 /**
- * 開始中のラウンドの終了の時刻（開始の時刻＋制限時間）。制限時間が無いか、開始中でなければ undefined（#380）。
- * 終了の時刻は保存せず、ここで決める（開始し直すと数え直し、開始中に制限時間を直すと変わる）
+ * 開始中のラウンドの、制限時間になる時刻。制限時間が無いか、開始中でなければ undefined（#380）。
+ * まとめて出すラウンドは開始の時刻から、1 問ずつ出すラウンドは今の問題を出した時刻から数える（1 問ごとの制限時間。#421）。
+ * この時刻は保存せず、ここで決める（開始し直す・次の問題を出すと数え直し、開始中に制限時間を直すと変わる）
  */
 export function roundEndsAt(round: RoundDeadlineSource): string | undefined {
-  if (round.status !== "open" || !round.openedAt || !round.timeLimitMinutes) return undefined;
-  return new Date(Date.parse(round.openedAt) + round.timeLimitMinutes * 60_000).toISOString();
+  // 問題を出した時刻を持つ前の版で開始したラウンドは、開始の時刻から数える
+  const from = (round.mode === "sequential" ? round.questionOpenedAt : undefined) ?? round.openedAt;
+  if (round.status !== "open" || !from || !round.timeLimitSeconds) return undefined;
+  return new Date(Date.parse(from) + round.timeLimitSeconds * 1000).toISOString();
+}
+
+/** 制限時間（秒）の表示。「30 秒」「1 分 30 秒」「3 分」（#444） */
+export function formatTimeLimit(seconds: number, lang: "ja" | "en"): string {
+  const [m, s] = [Math.floor(seconds / 60), seconds % 60];
+  const parts = lang === "ja" ? [m && `${m} 分`, s && `${s} 秒`] : [m && `${m} min`, s && `${s} sec`];
+  return parts.filter(Boolean).join(" ");
+}
+
+/** #444 より前に「分」で保存した制限時間を、秒にして読む（秒があればそちら）。数でなければ undefined */
+export function readTimeLimitSeconds(raw: { timeLimitSeconds?: unknown; timeLimitMinutes?: unknown }) {
+  if (typeof raw.timeLimitSeconds === "number") return raw.timeLimitSeconds;
+  return typeof raw.timeLimitMinutes === "number" ? raw.timeLimitMinutes * 60 : undefined;
 }

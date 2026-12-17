@@ -1,6 +1,7 @@
 import type { PresignedPost, UploadUrlResponse } from "@partally/shared";
 import { ApiError, api } from "../api";
 import { tr } from "../i18n";
+import { postPresigned } from "./presignedPost";
 import { processPhoto } from "./process";
 
 /**
@@ -216,10 +217,7 @@ async function readData(data: ArrayBuffer | Blob): Promise<ArrayBuffer> {
 }
 
 async function post(target: PresignedPost, data: ArrayBuffer): Promise<void> {
-  const form = new FormData();
-  for (const [k, v] of Object.entries(target.fields)) form.append(k, v);
-  form.append("file", new Blob([data], { type: "image/jpeg" }), "photo.jpg");
-  const res = await fetch(target.url, { method: "POST", body: form });
+  const res = await postPresigned(target, () => new Blob([data], { type: "image/jpeg" }), "photo.jpg");
   if (!res.ok) throw new RejectedError(res.status);
 }
 

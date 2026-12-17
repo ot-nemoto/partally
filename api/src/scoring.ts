@@ -18,6 +18,7 @@ import {
   tallyMajority,
   tallyVotes,
 } from "@partally/shared";
+import { currentAnswers } from "./current-answers.js";
 import type {
   EventEndRecord,
   FavoriteRecord,
@@ -35,7 +36,13 @@ export interface GameWithAnswers {
 
 /** ゲームを、そのゲームに答えた分だけと組にする（1 人分の答えから点数を数えるとき） */
 export function withAnswers(games: GameRecord[], answers: GameAnswerRecord[]): GameWithAnswers[] {
-  return games.map((game) => ({ game, answers: answers.filter((a) => a.gameId === game.gameId) }));
+  return games.map((game) => ({
+    game,
+    answers: currentAnswers(
+      game,
+      answers.filter((a) => a.gameId === game.gameId),
+    ),
+  }));
 }
 
 export interface GameStats {
@@ -194,6 +201,23 @@ export const GAME_SCORING: Record<GameFormat, GameScoring> = {
         return range ? [{ userId, slotName: `${formatRankRange(range, "等")}に当選`, points: range.points }] : [];
       }),
   },
+  // 正解なら回答者に、不正解なら観客の全員に点数。選ばれなかった回答者の希望者も観客に数える（取り消した人は数えない。#427）。
+  // 全員を観客にするゲームは、判定したときに保存した登録者が観客（#457）
+  challenge: {
+    readsAllAnswers: "never",
+    countsOf: () => (answer) => answer.role === "responder" || answer.role === "audience",
+    awards: (game, answers) => {
+      if (game.responderId === undefined || game.verdict === undefined) return [];
+      if (game.verdict === "correct") {
+        return [{ userId: game.responderId, slotName: "回答者（正解）", points: game.responderPoints }];
+      }
+      return challengeAudience(game, answers).map((userId) => ({
+        userId,
+        slotName: "観客（回答者が不正解）",
+        points: game.audiencePoints,
+      }));
+    },
+  },
 };
 
 /**
@@ -326,6 +350,8 @@ export interface RankingSource {
   /** イベントの終了。終了した後の出来事は数えない */
   eventEnd?: EventEndRecord;
   now: string;
+  /** 開始時刻。あれば、この時刻から後の出来事だけでポイント・順位・推移を出す（管理画面だけ。#400） */
+  from?: string;
 }
 
 /**
@@ -335,38 +361,52 @@ export interface RankingSource {
  * （GSI の反映待ちでずれることがあるため、最後の点は calculatePoints の値にそろえる）
  */
 export function buildRanking(source: RankingSource): RankingResponse {
-  const { settings, photos, favorites, games = [], eventEnd, now } = source;
+  const { settings, photos, favorites, games = [], eventEnd, now, from } = source;
   const endedAt = eventEnd?.endedAt;
   // 終了した後は、押した時点の数で数える
   const users = source.users.map((u) => countsAtEnd(u, eventEnd));
-  const events = new Map<string, { at: string; points: number }[]>();
-  const add = (userId: string, at: string, points: number | undefined) => {
-    // 終了した後の出来事は推移にも入れない
-    if (points && (endedAt === undefined || at <= endedAt)) appendTo(events, userId, { at, points });
+  const events = new Map<string, { at: string; points: number; key: PointKey }[]>();
+  const add = (userId: string, at: string, points: number | undefined, key: PointKey) => {
+    // 終了した後の出来事は推移にも入れない。開始時刻があれば、それより前の出来事も入れない（#400）
+    if (!points || (endedAt !== undefined && at > endedAt)) return;
+    if (from !== undefined && at < from) return;
+    appendTo(events, userId, { at, points, key });
   };
 
   const photosById = new Map(photos.map((p) => [p.photoId, p]));
   // 事前確認では承認した時刻、事後確認では投稿した時刻に公開される
-  for (const photo of photos) add(photo.uploaderId, photo.reviewedAt ?? photo.createdAt, settings.uploadPoints);
+  for (const photo of photos) {
+    add(photo.uploaderId, photo.reviewedAt ?? photo.createdAt, settings.uploadPoints, "upload");
+  }
   for (const favorite of favorites) {
     const photo = photosById.get(favorite.photoId);
     // 公開中の写真へのお気に入りだけを、選ばれた人と選んだ人（選んだ時刻）の両方に数える
     if (photo) {
-      add(photo.uploaderId, favorite.createdAt, settings.favoritePoints);
-      add(favorite.userId, favorite.createdAt, settings.favoriteGivenPoints);
+      add(photo.uploaderId, favorite.createdAt, settings.favoritePoints, "favoriteReceived");
+      add(favorite.userId, favorite.createdAt, settings.favoriteGivenPoints, "favoriteGiven");
     }
   }
   // ゲームの点数は確定した時刻に入る（gameStatsByUser と同じ gameAwards で数える）
-  for (const award of gameAwards(games, endedAt)) add(award.userId, award.at, award.points);
+  for (const award of gameAwards(games, endedAt)) add(award.userId, award.at, award.points, "game");
 
   const gameStats = gameStatsByUser(games, endedAt);
 
   const entries = users.map((user) => {
-    const byKey = pointsByKey(user, settings, gameStats.get(user.userId) ?? NO_GAME_STATS);
+    const userEvents = (events.get(user.userId) ?? []).sort((a, b) => a.at.localeCompare(b.at));
+    // 開始時刻があれば、項目ごとのポイントも出来事から数える（ユーザの数は全期間の数なので使えない）
+    const byKey =
+      from === undefined
+        ? pointsByKey(user, settings, gameStats.get(user.userId) ?? NO_GAME_STATS)
+        : eventPointsByKey(userEvents);
     const points = sumPoints(byKey);
-    const history: RankingPointDto[] = [{ at: user.createdAt, points: 0 }];
+    // 推移は登録した時刻（開始時刻があり、それより前に登録した人は開始時刻）の 0 から始める。
+    // 開始時刻が未来（二次会の前に入れておくなど）でも、最初の点が最後の点（now）より後にならないようにする
+    // （時刻は ISO の文字列なので、Math.min ではなく文字列で比べる）
+    let startAt = from !== undefined && from > user.createdAt ? from : user.createdAt;
+    if (startAt > now) startAt = now;
+    const history: RankingPointDto[] = [{ at: startAt, points: 0 }];
     let total = 0;
-    for (const event of (events.get(user.userId) ?? []).sort((a, b) => a.at.localeCompare(b.at))) {
+    for (const event of userEvents) {
       total += event.points;
       const last = history[history.length - 1]!;
       // 登録時の 0 は残す（登録と同じ時刻の出来事でも、0 から上がる線にする）
@@ -403,18 +443,26 @@ export function buildRanking(source: RankingSource): RankingResponse {
       epithet: entry.user.epithet,
       displayName: formatDisplayName(entry.user.epithet, entry.user.name),
       status: entry.user.status,
+      ...(entry.user.excluded ? { excluded: true } : {}),
       points: entry.points,
       history: entry.history,
     });
   });
-  return { ranking, generatedAt: now };
+  return { ranking, generatedAt: now, ...(from !== undefined ? { from } : {}) };
+}
+
+/** 出来事から数えた項目ごとのポイント（開始時刻を指定したとき。#400） */
+function eventPointsByKey(events: { points: number; key: PointKey }[]): Record<PointKey, number> {
+  const byKey: Record<PointKey, number> = { upload: 0, favoriteGiven: 0, favoriteReceived: 0, game: 0 };
+  for (const e of events) byKey[e.key] += e.points;
+  return byKey;
 }
 
 /** 名前を伏せたときの名前・称号 */
 export const HIDDEN_NAME = "???";
 
 /**
- * 参加者に返すランキング・推移。紐づけを解除した人は除き、並び順のとおりに 1 位から順位を付け直す。
+ * 参加者に返すランキング・推移。紐づけを解除した人と、ランキング・景品の対象外にした人（#397）は除き、並び順のとおりに 1 位から順位を付け直す。
  * 名前を伏せるときは名前・称号・ユーザ ID を返さず（ID は順番の番号に置き換える）、
  * 登録した時刻から人が分からないよう、推移の始まり（登録時の 0）を全員そろえる。
  * ポイントを伏せるときは、最大値を 100 とした割合（小数第 1 位まで）に置き換える
@@ -424,7 +472,7 @@ export function toParticipantRanking(
   hideNames: boolean,
   hidePoints: boolean,
 ): ParticipantRankingResponse {
-  const entries = ranking.ranking.filter((e) => e.status !== "unbound");
+  const entries = ranking.ranking.filter((e) => e.status !== "unbound" && !e.excluded);
   let max = 0;
   let start = ranking.generatedAt;
   for (const e of entries) {
@@ -453,6 +501,26 @@ export function isKeywordCorrect(
   text: string | undefined,
 ): boolean {
   return matchesKeyword(game, text);
+}
+
+/**
+ * 代表チャレンジで、全員を観客にするか（#457）。設定がオンでも、この機能より前に判定したゲーム（判定したのに観客の一覧が無い）は、
+ * 押した人だけが観客なのでオフとして扱う（点数の数え方 challengeAudience と画面の表示をそろえる）
+ */
+export function isAudienceAll(game: Pick<GameRecord, "audienceAll" | "audienceIds" | "verdict">): boolean {
+  return game.audienceAll !== false && (game.verdict === undefined || game.audienceIds !== undefined);
+}
+
+/**
+ * 代表チャレンジの観客（回答者を除く userId）。全員を観客にするゲームで、判定したときに保存した一覧があればそれ。
+ * 無ければ（全員を観客にしないゲームと、この機能より前に判定したゲーム）参加した人。answers は数える答え（#457）
+ */
+export function challengeAudience(
+  game: Pick<GameRecord, "responderId" | "audienceAll" | "audienceIds">,
+  answers: Pick<GameAnswerRecord, "userId">[],
+): string[] {
+  const ids = game.audienceAll !== false && game.audienceIds ? game.audienceIds : answers.map((a) => a.userId);
+  return ids.filter((id) => id !== game.responderId);
 }
 
 /**

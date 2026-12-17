@@ -3,6 +3,7 @@ import { App } from "aws-cdk-lib";
 import { Match, Template } from "aws-cdk-lib/assertions";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
+  allowsOpenAsParticipant,
   contentSecurityPolicy,
   ORIGIN_VERIFY_HEADER,
   PartallyStack,
@@ -50,6 +51,34 @@ describe("PartallyStack", () => {
       },
     });
   });
+
+  it("「この人で開く」は、develop のデプロイでだけ使えるようにする（#438）", () => {
+    expect(allowsOpenAsParticipant("develop")).toBe(true);
+    for (const env of ["production", "", "Develop", undefined]) expect(allowsOpenAsParticipant(env)).toBe(false);
+    // 指定しなければ、どの Lambda にも環境変数を渡さない
+    const enabled = (tpl: Template) =>
+      Object.values(tpl.findResources("AWS::Lambda::Function")).filter(
+        (fn) => fn.Properties?.Environment?.Variables?.OPEN_AS_PARTICIPANT !== undefined,
+      );
+    expect(enabled(template)).toHaveLength(0);
+    const stack = new PartallyStack(new App(), "TestDevelop", {
+      env: { account: "123456789012", region: "ap-northeast-1" },
+      sessionSecretParam: "/partally/session-secret",
+      adminPasswordParam: "/partally/admin-password",
+      cloudfrontPrivateKeyParam: "/partally/cloudfront-private-key",
+      originVerifyParam: "/partally/origin-verify",
+      openAsParticipant: true,
+    });
+    const on = enabled(Template.fromStack(stack));
+    expect(on).toHaveLength(1);
+    expect(on[0]!.Properties.Environment.Variables).toMatchObject({
+      OPEN_AS_PARTICIPANT: "true",
+      ADMIN_PASSWORD_PARAM: "/partally/admin-password",
+    });
+    // デプロイの CI は、master なら production、それ以外は develop を渡す（develop を渡すのは develop のデプロイだけ）
+    const ci = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
+    expect(ci).toContain("DEPLOY_ENV: ${{ github.ref_name == 'master' && 'production' || 'develop' }}");
+  }, 120_000);
 
   it("管理者パスワードは値を環境変数に入れず、API の Lambda が SSM のパラメータを読む", () => {
     for (const fn of Object.values(template.findResources("AWS::Lambda::Function"))) {
@@ -246,6 +275,41 @@ describe("PartallyStack", () => {
     const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
     expect(read("../../.github/workflows/reset.yml")).toContain(`--function-name ${RESET_FUNCTION_NAME}`);
     expect(read("../github-oidc.yaml")).toContain(`:function:${RESET_FUNCTION_NAME}`);
+  });
+
+  it("ラウンドの見張りは、確認と待ちを繰り返し、Lambda が使えるのは表だけ、API は見張りを始めることだけができる（#443）", () => {
+    const machines = Object.entries(template.findResources("AWS::StepFunctions::StateMachine"));
+    expect(machines).toHaveLength(1);
+    const [machineId, machine] = machines[0]!;
+    const definition = JSON.parse(
+      (machine.Properties.DefinitionString["Fn::Join"][1] as unknown[])
+        .map((part) => (typeof part === "string" ? part : "arn"))
+        .join(""),
+    );
+    expect(definition.StartAt).toBe("CheckRound");
+    expect(definition.States.CheckRound.Next).toBe("RoundDone");
+    expect(definition.States.RoundDone).toMatchObject({
+      Choices: [{ Variable: "$.done", BooleanEquals: true, Next: "RoundTimerEnd" }],
+      Default: "WaitForRound",
+    });
+    expect(definition.States.WaitForRound).toMatchObject({ TimestampPath: "$.waitUntil", Next: "CheckRound" });
+
+    const actionsOf = (prefix: string) =>
+      Object.entries(template.findResources("AWS::IAM::Policy"))
+        .filter(([id]) => id.startsWith(prefix))
+        .flatMap(
+          ([, policy]) => policy.Properties.PolicyDocument.Statement as { Action: unknown; Resource: unknown }[],
+        );
+    const timer = actionsOf("RoundTimerFunctionServiceRole").flatMap((x) => x.Action as string[]);
+    expect(timer.length).toBeGreaterThan(0);
+    expect(timer.filter((action) => !action.startsWith("dynamodb:"))).toEqual([]);
+    const states = actionsOf("ApiFunctionServiceRole").filter((x) => JSON.stringify(x.Action).includes("states:"));
+    expect(states).toEqual([
+      expect.objectContaining({ Action: "states:StartExecution", Resource: { Ref: machineId } }),
+    ]);
+    template.hasResourceProperties("AWS::Lambda::Function", {
+      Environment: { Variables: Match.objectLike({ ROUND_TIMER_ARN: { Ref: machineId } }) },
+    });
   });
 
   it("予算アラートを作成する", () => {

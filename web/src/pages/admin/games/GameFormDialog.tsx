@@ -143,6 +143,10 @@ export function GameFormDialog(props: {
   // 多数決は、多数派 10 点・少数派 0 点で始める
   const [majorityPoints, setMajorityPoints] = useState(game?.majorityPoints ?? 10);
   const [minorityPoints, setMinorityPoints] = useState(game?.minorityPoints ?? 0);
+  // 代表チャレンジは、回答者 10 点・観客 3 点で始める（観客は人数が多いので少なめ）
+  const [responderPoints, setResponderPoints] = useState(game?.responderPoints ?? 10);
+  const [audiencePoints, setAudiencePoints] = useState(game?.audiencePoints ?? 3);
+  const [audienceAll, setAudienceAll] = useState(game?.audienceAll ?? true);
   const [keyword, setKeyword] = useState(game?.keyword ?? "");
   // 別の正解は 1 行に 1 つ
   const [keywordAliases, setKeywordAliases] = useState((game?.keywordAliases ?? []).join("\n"));
@@ -169,6 +173,7 @@ export function GameFormDialog(props: {
   /** 多数決は選択肢に点数を持たせず、多数派・少数派の点数を決める */
   const majorityGame = format === "majority";
   const numberGame = format === "number";
+  const challengeGame = format === "challenge";
   const voteGame = format === "vote";
   const keywordGame = format === "keyword";
   /** 順位の範囲で点数を決める形式（数値予想・投票・合言葉・抽選） */
@@ -179,8 +184,8 @@ export function GameFormDialog(props: {
   const lockAnswer = ranked && game?.status === "confirmed";
   const rows = quiz ? choices : slots;
   const setRows = quiz ? setChoices : setSlots;
-  // 答えと食い違わないよう、クイズの選択肢を増やす・減らすのは、まだ答えが無い下書きの間だけ
-  const canChangeRows = !quiz || !game || (game.status === "draft" && game.storedAnswerCount === 0);
+  // 答えと食い違わないよう、クイズの選択肢を増やす・減らすのは、下書きの間だけ（下書きに戻すと答えは消える。#452）
+  const canChangeRows = !quiz || !game || game.status === "draft";
   const maxRows = quiz ? GAME_CHOICES_MAX : GAME_SLOTS_MAX;
   // 確定した結果入力は、最後の枠を消せない（入ったポイントが消えないように）
   const lastSlotLocked = format === "result" && game?.status === "confirmed";
@@ -238,6 +243,9 @@ export function GameFormDialog(props: {
       voterPoints: voteGame ? voterPoints : undefined,
       majorityPoints: majorityGame ? majorityPoints : undefined,
       minorityPoints: majorityGame ? minorityPoints : undefined,
+      responderPoints: challengeGame ? responderPoints : undefined,
+      audiencePoints: challengeGame ? audiencePoints : undefined,
+      audienceAll: challengeGame ? audienceAll : undefined,
       // 空なら、まだ決めていない（合言葉が無いと開始できない）。開始した後は外せないので、空白だけでもそのまま送り、
       // 「外せません」ではなく「文字を入れてください」で断られるようにする
       keyword: keywordGame && (keywordRequired || keyword.trim() !== "") ? keyword : undefined,
@@ -270,7 +278,9 @@ export function GameFormDialog(props: {
     ? (voteGame && Number.isNaN(voterPoints)) || (keywordGame && keywordMaxAttempts === 0)
     : majorityGame
       ? Number.isNaN(majorityPoints) || Number.isNaN(minorityPoints)
-      : rows.some((r) => Number.isNaN(r.points));
+      : challengeGame
+        ? Number.isNaN(responderPoints) || Number.isNaN(audiencePoints)
+        : rows.some((r) => Number.isNaN(r.points));
   const rankError = ranked ? rankProblem(ranks, unit) : undefined;
   const title = game ? t("ゲームの編集", "Edit game") : t("ゲームを作る", "New game");
   const label = quiz ? t("選択肢", "Choice") : t("枠", "Slot");
@@ -324,7 +334,12 @@ export function GameFormDialog(props: {
             placeholder={text.description}
           />
           <span className="muted small">
-            {t("参加者のゲームの画面に出ます。", "Shown on the participants’ game screen.")}
+            {challengeGame
+              ? t(
+                  "回答者が決まると、参加者のゲームの画面に出ます。",
+                  "Shown on the participants’ game screen once the responder is chosen.",
+                )
+              : t("参加者のゲームの画面に出ます。", "Shown on the participants’ game screen.")}
           </span>
         </label>
         <ImageField
@@ -494,7 +509,46 @@ export function GameFormDialog(props: {
             />
           </>
         )}
-        {!ranked && (
+        {challengeGame && (
+          <>
+            <NumberField
+              label={t(
+                "正解のとき、回答者に入る点数（0 なら入らない）",
+                "Points for the responder if correct (0 for none)",
+              )}
+              value={responderPoints}
+              max={POINTS_MAX}
+              onChange={setResponderPoints}
+            />
+            <NumberField
+              label={t(
+                "不正解のとき、観客の全員に入る点数（0 なら入らない）",
+                "Points for everyone in the audience if wrong (0 for none)",
+              )}
+              value={audiencePoints}
+              max={POINTS_MAX}
+              onChange={setAudiencePoints}
+            />
+            <SwitchField
+              label={t("何もしなくても全員を観客にする", "Everyone is in the audience without tapping")}
+              description={
+                game && game.status !== "draft"
+                  ? t(
+                      "開始した後は変えられません。変えるときは、下書きに戻してください。",
+                      "Can’t be changed after starting. Return it to draft to change it.",
+                    )
+                  : t(
+                      "オンにすると、参加者の画面に「観客として参加」を出さず、判定したときの登録者の全員（回答者を除く）を観客にします。オフにすると、「観客として参加」を押した人と、選ばれなかった希望者だけが観客になります。",
+                      "When on, participants don’t see “Join the audience”, and everyone registered when you judge (except the responder) is the audience. When off, only those who tap “Join the audience” and the other volunteers are.",
+                    )
+              }
+              checked={audienceAll}
+              onChange={setAudienceAll}
+              disabled={game !== undefined && game.status !== "draft"}
+            />
+          </>
+        )}
+        {!ranked && !challengeGame && (
           <fieldset className="game-form-slots">
             <legend>{majorityGame ? t(`${label}`, `${label}s`) : t(`${label}と点数`, `${label}s and points`)}</legend>
             {dobonGame && (
@@ -570,8 +624,8 @@ export function GameFormDialog(props: {
                       title={
                         lastSlotLocked && rows.length <= minRows
                           ? t(
-                              "終了済みなので、最後の枠は消せません（先に終了を取り消してください）",
-                              "It’s ended, so the last slot can’t be deleted (undo ending first)",
+                              "終了済みなので、最後の枠は消せません（先に下書きに戻してください）",
+                              "It’s ended, so the last slot can’t be deleted (return it to draft first)",
                             )
                           : undefined
                       }
@@ -621,12 +675,12 @@ export function GameFormDialog(props: {
               <p className="muted small">
                 {majorityGame
                   ? t(
-                      "答えがある・開催した後は、選択肢の追加・削除はできません。文言と、多数派・少数派の点数は直せます（点数を直すと、終了した分も数え直します）。",
-                      "Once it has answers or has been started, choices can’t be added or deleted. You can still edit their text and the majority and minority points (changing points recounts ended games too).",
+                      "開催した後は、選択肢の追加・削除はできません（下書きに戻すとできます。答えは消えます）。文言と、多数派・少数派の点数は直せます（点数を直すと、終了した分も数え直します）。",
+                      "Once it has been started, choices can’t be added or deleted (return it to draft to do that; answers are removed). You can still edit their text and the majority and minority points (changing points recounts ended games too).",
                     )
                   : t(
-                      "答えがある・開催した後は、選択肢の追加・削除はできません。文言と点数は直せます（点数を直すと、終了した分も数え直します）。",
-                      "Once it has answers or has been started, choices can’t be added or deleted. You can still edit their text and points (changing points recounts ended games too).",
+                      "開催した後は、選択肢の追加・削除はできません（下書きに戻すとできます。答えは消えます）。文言と点数は直せます（点数を直すと、終了した分も数え直します）。",
+                      "Once it has been started, choices can’t be added or deleted (return it to draft to do that; answers are removed). You can still edit their text and points (changing points recounts ended games too).",
                     )}
               </p>
             )}
@@ -636,8 +690,8 @@ export function GameFormDialog(props: {
           {text.note}
           {lastSlotLocked &&
             t(
-              "終了済みなので、枠を全部は消せません（消すなら先に終了を取り消してください）。",
-              " It’s ended, so you can’t delete every slot (undo ending first).",
+              "終了済みなので、枠を全部は消せません（消すなら先に下書きに戻してください）。",
+              " It’s ended, so you can’t delete every slot (return it to draft first).",
             )}
           {game?.status === "confirmed" &&
             t(
@@ -657,7 +711,9 @@ export function GameFormDialog(props: {
                 ? t("投票した人の点数が空欄です。", "The points for voters are empty.")
                 : majorityGame
                   ? t("多数派・少数派の点数が空欄です。", "The majority or minority points are empty.")
-                  : t(`点数が空欄の${label}があります。`, `A ${label.toLowerCase()} has no points.`)}
+                  : challengeGame
+                    ? t("回答者・観客の点数が空欄です。", "The responder or audience points are empty.")
+                    : t(`点数が空欄の${label}があります。`, `A ${label.toLowerCase()} has no points.`)}
           </p>
         )}
         {rankError && <p className="error">{rankError}</p>}

@@ -1,8 +1,22 @@
 import { type PointerEvent, useEffect, useMemo, useState } from "react";
 import { PageTitle } from "../../components/PageTitle";
 import { MAX_LINES, RankingChart } from "../../components/RankingChart";
-import { useRanking } from "../../hooks/useRanking";
-import { people, useT } from "../../i18n";
+import { RankingFrom, RankingFromNote } from "../../components/RankingFrom";
+import { useRanking, useRankingFrom } from "../../hooks/useRanking";
+import { people, useNames, useT } from "../../i18n";
+
+/** 選んだ人を覚えておく sessionStorage のキー（そのタブを閉じるまで。読み込み直しても選び直さずに済む。#437） */
+const SLOTS_KEY = "partally:trend-slots";
+
+/** 覚えている人と色の番号。無い・読めないときは undefined（上位の人から始める） */
+function savedSlots(): Map<string, number> | undefined {
+  try {
+    const saved = sessionStorage.getItem(SLOTS_KEY);
+    return saved ? new Map(JSON.parse(saved) as [string, number][]) : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * 累計ポイントの推移。全員を灰色の線で描き、表で選んだ人（最大 10 人）を色付きで強調する。
@@ -10,9 +24,21 @@ import { people, useT } from "../../i18n";
  */
 export function AdminTrend() {
   const t = useT();
-  const { data, error } = useRanking();
-  /** グラフに出す人と色の番号（0〜9）。更新しても色は人に付いたまま変えない */
-  const [slots, setSlots] = useState<Map<string, number>>();
+  const tn = useNames();
+  // 開始時刻は Ranking と同じ値を使う（#400）
+  const rankingFrom = useRankingFrom();
+  const { data, error: rankingError } = useRanking(rankingFrom.from, rankingFrom.loaded);
+  const error = rankingFrom.error ?? rankingError;
+  /** グラフに出す人と色の番号（0〜9）。読み直しても色は人に付いたまま変えない */
+  const [slots, setSlots] = useState(savedSlots);
+  useEffect(() => {
+    if (!slots) return;
+    try {
+      sessionStorage.setItem(SLOTS_KEY, JSON.stringify([...slots]));
+    } catch {
+      // 保存できない設定のブラウザでは、読み込み直すと上位の人に戻る
+    }
+  }, [slots]);
   /**
    * 強調する人。マウスを合わせている人を優先し、なければキーボードでチェックボックスに移った人。
    * タッチでは触れた直後に pointerleave が来て一瞬で消えるので、マウスだけを見る
@@ -67,8 +93,13 @@ export function AdminTrend() {
 
   return (
     <section className="ranking">
-      <PageTitle en="Trend" ja="ポイントの推移" />
+      <PageTitle en="Trend" ja="ポイントの推移">
+        <div className="title-actions">
+          <RankingFrom time={rankingFrom.time} onChange={(time) => void rankingFrom.setTime(time)} />
+        </div>
+      </PageTitle>
       {error && <p className="error">{error}</p>}
+      <RankingFromNote from={data?.from} />
       {data && data.ranking.length === 0 && (
         <p className="muted">{t("まだ参加者がいません。", "No participants yet.")}</p>
       )}
@@ -80,7 +111,7 @@ export function AdminTrend() {
               {series.map(({ entry, slot }) => (
                 <li key={entry.userId} {...hoverProps(entry.userId)}>
                   <span className="swatch" style={{ background: `var(--series-${slot + 1})` }} />
-                  {entry.displayName}
+                  {tn.name(entry.displayName)}
                 </li>
               ))}
             </ul>
@@ -88,8 +119,8 @@ export function AdminTrend() {
           </div>
           <p className="muted">
             {t(
-              `色を付けて出せるのは ${MAX_LINES} 人までです（ほかの人は灰色の線）。行にカーソルを合わせると、その人の線を強調します。最新にするには上の「更新」を押してください。`,
-              `Up to ${people(MAX_LINES)} can be shown in color (others are gray). Hover a row to highlight that person’s line. Press “Refresh” at the top to update.`,
+              `色を付けて出せるのは ${MAX_LINES} 人までです（ほかの人は灰色の線）。行にカーソルを合わせると、その人の線を強調します。最新にするには、画面を読み込み直してください。`,
+              `Up to ${people(MAX_LINES)} can be shown in color (others are gray). Hover a row to highlight that person’s line. Reload the page to update.`,
             )}
           </p>
           <div className="table-wrap">
@@ -108,7 +139,7 @@ export function AdminTrend() {
                   return (
                     <tr
                       key={r.userId}
-                      className={r.status === "unbound" ? "dimmed" : undefined}
+                      className={r.status === "unbound" || r.excluded ? "dimmed" : undefined}
                       {...hoverProps(r.userId)}
                     >
                       <td>
@@ -120,7 +151,10 @@ export function AdminTrend() {
                             onChange={() => toggle(r.userId)}
                             onFocus={(e) => e.currentTarget.matches(":focus-visible") && setKeyFocus(r.userId)}
                             onBlur={() => setKeyFocus(undefined)}
-                            aria-label={t(`${r.displayName} をグラフで色付きにする`, `Show ${r.displayName} in color`)}
+                            aria-label={t(
+                              `${r.displayName} をグラフで色付きにする`,
+                              `Show ${tn.name(r.displayName)} in color`,
+                            )}
                           />
                           <span
                             className="swatch"
@@ -130,8 +164,9 @@ export function AdminTrend() {
                       </td>
                       <td className="num">{r.rank}</td>
                       <td className="name-cell">
-                        {r.displayName}
+                        {tn.name(r.displayName)}
                         {r.status === "unbound" && t("（解除済み）", " (unlinked)")}
+                        {r.status !== "unbound" && r.excluded && t("（幹事）", " (organizer)")}
                       </td>
                       <td className="num">
                         <strong>{r.points}</strong>

@@ -1,5 +1,5 @@
 import { ordinal, type RankingResponse } from "@partally/shared";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
   type AdminApi,
   acceptConfirm,
@@ -10,6 +10,7 @@ import {
   issueToken,
   jpeg,
   participant,
+  postPhoto,
   stopOpenGamesAndRounds,
   unique,
   updateSettings,
@@ -255,6 +256,8 @@ test.describe("参加者への公開", () => {
     browser,
   }) => {
     const a = await participant(browser, admin, unique("結果 見る"));
+    const b = await participant(browser, admin, unique("結果 二郎"));
+    const c = await participant(browser, admin, unique("結果 三郎"));
     // ラウンドに入っていないゲームは、終了しても出ない
     const single = await award(a.user.userId, 30, "E2E の結果の単独");
     const { game: quiz } = await admin.post("/admin/games", {
@@ -292,16 +295,56 @@ test.describe("参加者への公開", () => {
       name: unique("E2E の結果の抽選"),
       ranks,
     });
-    // 全部を 1 つのラウンドに入れて開始し、クイズとドボンに答える
+    // 多数決・数値予想・投票（#431）
+    const { game: majority } = await admin.post("/admin/games", {
+      format: "majority",
+      name: unique("E2E の結果の多数決"),
+      choices: [
+        { text: "犬派", points: 0 },
+        { text: "猫派", points: 0 },
+      ],
+      majorityPoints: 10,
+      minorityPoints: 5,
+    });
+    const { game: number } = await admin.post("/admin/games", {
+      format: "number",
+      name: unique("E2E の結果の数値予想"),
+      correctNumber: 42,
+      ranks,
+    });
+    const { game: vote } = await admin.post("/admin/games", {
+      format: "vote",
+      name: unique("E2E の結果の投票"),
+      voterPoints: 3,
+      ranks,
+    });
+    const all = [quiz, resultGame, dobon, keyword, lottery, majority, number, vote];
+    const allNames = all.map((g) => g.name as string);
+    // 全部を 1 つのラウンドに入れて開始し、クイズ・ドボン・多数決・数値予想・投票に答える
     const { round } = await admin.post("/admin/rounds", {
       name: unique("E2E の結果のラウンド"),
-      gameIds: [quiz.gameId, resultGame.gameId, dobon.gameId, keyword.gameId, lottery.gameId],
+      gameIds: all.map((g) => g.gameId),
     });
     await admin.post(`/admin/rounds/${round.roundId}/open`);
     const choiceId = quiz.choices.find((c: { text: string }) => c.text === "北海道").choiceId;
     expect((await a.page.request.put(`/api/game/${quiz.gameId}/answer`, { data: { choiceId } })).ok()).toBe(true);
     const choiceIds = dobon.choices.map((c: { choiceId: string }) => c.choiceId);
     expect((await a.page.request.put(`/api/game/${dobon.gameId}/answer`, { data: { choiceIds } })).ok()).toBe(true);
+    const sideOf = (text: string) => majority.choices.find((ch: { text: string }) => ch.text === text).choiceId;
+    for (const [p, gameId, data] of [
+      [a, majority.gameId, { choiceId: sideOf("犬派") }],
+      [b, majority.gameId, { choiceId: sideOf("犬派") }],
+      [c, majority.gameId, { choiceId: sideOf("猫派") }],
+      // 差は 2 と 8。見る人が 1 位
+      [a, number.gameId, { value: 40 }],
+      [b, number.gameId, { value: 50 }],
+      // 二郎が 2 票で 1 位、見る人は 1 票で 2 位
+      [a, vote.gameId, { targetUserId: b.user.userId }],
+      [c, vote.gameId, { targetUserId: b.user.userId }],
+      [b, vote.gameId, { targetUserId: a.user.userId }],
+    ] as const) {
+      expect((await p.page.request.put(`/api/game/${gameId}/answer`, { data })).ok()).toBe(true);
+    }
     await updateSettings(admin, { gameResultsVisible: true });
 
     // 開催中のラウンドは出ない
@@ -319,9 +362,7 @@ test.describe("参加者への公開", () => {
     // ラウンドの名前の下に、ラウンドに入れた順に並ぶ
     await expect(roundBlock.locator(".round-result-name")).toHaveText(round.name);
     const names = await roundBlock.locator(".game-result h4").allTextContents();
-    expect(
-      names.map((n) => [quiz.name, result, dobon.name, keyword.name, lottery.name].find((x) => n.startsWith(x))),
-    ).toEqual([quiz.name, result, dobon.name, keyword.name, lottery.name]);
+    expect(names.map((n) => allNames.find((x) => n.startsWith(x)))).toEqual(allNames);
     // ラウンドに入っていないゲームは出ない
     await expect(a.page.locator(".game-result", { hasText: single })).toHaveCount(0);
 
@@ -335,7 +376,21 @@ test.describe("参加者への公開", () => {
       "正解パーティーあなた正解できませんでした",
     );
     await expect(card(lottery.name).locator(".game-result-rows")).toHaveText("あなた参加していません");
-    for (const name of [quiz.name, result, dobon.name, keyword.name, lottery.name]) {
+    // 多数決は多数派・少数派と自分の側（誰がどちらかは出ない）。数値予想・投票は、自分の順位と、点数が入った順位の人
+    await expect(card(majority.name).locator(".game-result-rows")).toHaveText(
+      /^結果多数派: 犬派 \/ 少数派: 猫派あなた犬派\s*多数派（犬派）$/,
+    );
+    await expect(card(majority.name).locator(".game-result-awards")).toHaveCount(0);
+    await expect(card(number.name).locator(".game-result-rows")).toHaveText(/^正解42あなた40\s*1 位（予想 40）$/);
+    await expect(card(number.name).locator(".game-result-awards li")).toHaveCount(1);
+    await expect(card(number.name).locator(".game-result-awards")).toContainText(a.user.name);
+    const voteRows = card(vote.name).locator(".game-result-rows");
+    await expect(voteRows).toContainText(b.user.name);
+    await expect(voteRows).toContainText("2 位（1 票）");
+    await expect(card(vote.name).locator(".game-result-awards li")).toHaveCount(1);
+    await expect(card(vote.name).locator(".game-result-awards")).toContainText("1 位（2 票）");
+    await expect(card(vote.name).locator(".game-result-awards")).toContainText(b.user.name);
+    for (const name of allNames) {
       await expect(card(name)).not.toContainText(/\+\s*\d|\d+\s*点/);
       await expect(card(name)).not.toContainText("ポイントには数えていません");
     }
@@ -362,7 +417,7 @@ test.describe("参加者への公開", () => {
     }
   });
 
-  test("P1 開催中のゲームがあるとイベントを終了できない。終了した後だけ、ホームでの順位・景品の発表を切り替えられる", async ({
+  test("P1 開催中のゲームがあるとイベントを終了できない。ホームでの順位・景品の発表は終了する前にオフにでき、終了した後も切り替えられる", async ({
     browser,
   }) => {
     await prepareEventEnd();
@@ -383,9 +438,22 @@ test.describe("参加者への公開", () => {
     const prizeIds: string[] = [];
     try {
       await adm.goto("/admin/settings");
-      // 終了する前は切り替えられない
-      await expect(rankSwitch).toBeDisabled();
-      await expect(prizeSwitch).toBeDisabled();
+      // 既定はどちらもオン。終了する前でも切り替えて保存でき、オフにしておくと終了しても出ない（#459）
+      for (const s of [rankSwitch, prizeSwitch]) {
+        await expect(s).toBeChecked();
+        await s.uncheck();
+      }
+      // 保存していない変更があるうちは、終了の確認に、保存済みの値で出ることと、変更があることが書かれている
+      await adm.getByRole("button", { name: "イベントを終了する" }).click();
+      const confirm = adm.locator("dialog[open]");
+      await expect(confirm).toContainText("参加者のホームに自分の順位と景品が出ます");
+      await expect(confirm).toContainText("まだ保存していない変更があります");
+      await confirm.getByRole("button", { name: "キャンセル" }).click();
+      await saveSettings(adm);
+      await adm.getByRole("button", { name: "イベントを終了する" }).click();
+      await expect(confirm).toContainText("順位・景品は出ません");
+      await expect(confirm).not.toContainText("まだ保存していない変更があります");
+      await confirm.getByRole("button", { name: "キャンセル" }).click();
 
       // 開催中のゲームがあると、終了できず理由が出る
       await adm.getByRole("button", { name: "イベントを終了する" }).click();
@@ -393,17 +461,18 @@ test.describe("参加者への公開", () => {
       await expect(adm.locator(".event-end .error")).toContainText("開催中のゲームがあります");
       expect((await admin.get("/admin/event")).endedAt).toBeUndefined();
 
-      // 中断すると終了でき、切り替えられるようになる
+      // 下書きに戻すと終了できる
       await admin.post(`/admin/games/${game.gameId}/stop`);
       await adm.getByRole("button", { name: "イベントを終了する" }).click();
       await acceptConfirm(adm);
       await expect(adm.getByRole("button", { name: "終了を取り消す" })).toBeVisible();
-      await expect(rankSwitch).toBeEnabled();
-      await expect(prizeSwitch).toBeEnabled();
+      await expect(rankSwitch).not.toBeChecked();
+      await expect(prizeSwitch).not.toBeChecked();
 
       // 自分の順位（紐づけを解除した人を除いて上から何番目か）に景品を用意する
       const { ranking }: RankingResponse = await admin.get("/admin/ranking");
-      const rank = ranking.filter((r) => r.status !== "unbound").findIndex((r) => r.userId === a.user.userId) + 1;
+      const rank =
+        ranking.filter((r) => r.status !== "unbound" && !r.excluded).findIndex((r) => r.userId === a.user.userId) + 1;
       expect(rank).toBeGreaterThan(0);
       // 画像のある景品（管理画面の Prize で画像を付ける）と、画像の無い景品を、その順位に割り当てる
       const withImage = unique("E2E ホームの景品 画像あり");
@@ -425,7 +494,7 @@ test.describe("参加者への公開", () => {
       await dialog.getByRole("button", { name: "保存" }).click();
       await expect(dialog).toHaveCount(0, { timeout: 20_000 });
       await adm.goto("/admin/settings");
-      await expect(rankSwitch).toBeEnabled();
+      await expect(rankSwitch).not.toBeChecked();
 
       // オフの間はホームに出ない。参加者はこのままホームを開いておく
       await a.page.goto("/");
@@ -472,15 +541,12 @@ test.describe("参加者への公開", () => {
       await publish(true, true);
       await expect(card.locator(".home-rank-value")).toHaveText(`${rank} 位`);
 
-      // 終了を取り消すと、どちらもオフに戻り、出ない
+      // 終了を取り消すと出なくなる。設定は変わらずに残る（#459）
       await adm.getByRole("button", { name: "終了を取り消す" }).click();
       await acceptConfirm(adm);
       await expect(adm.getByRole("button", { name: "イベントを終了する" })).toBeVisible();
-      await expect(rankSwitch).not.toBeChecked();
-      await expect(rankSwitch).toBeDisabled();
-      await expect(prizeSwitch).not.toBeChecked();
-      await expect(prizeSwitch).toBeDisabled();
-      // 画面の値も保存済みの値に合わせているので、保存し直す必要はない
+      await expect(rankSwitch).toBeChecked();
+      await expect(prizeSwitch).toBeChecked();
       await expect(adm.getByRole("button", { name: "保存", exact: true })).toBeDisabled();
       await a.page.goto("/");
       await expect(a.page.locator(".event-ended")).toHaveCount(0);
@@ -491,6 +557,222 @@ test.describe("参加者への公開", () => {
       for (const id of prizeIds) await admin.del(`/admin/prizes/${id}`);
     }
   });
+
+  test("P1 ホームを開いたままでも、イベントの終了と順位・景品の発表・取り消しが自動で画面に出る。順位を読めなかったときは取り直す（#435）", async ({
+    browser,
+  }) => {
+    test.setTimeout(240_000);
+    await prepareEventEnd();
+    // 終了だけが先に伝わり、後から発表する流れを確かめるので、初めはオフにしておく
+    await updateSettings(admin, { homeRankVisible: false, homePrizeVisible: false });
+    const a = await participant(browser, admin, unique("自動の発表"));
+    await award(a.user.userId, 100, "E2E の自動の発表");
+    const { page } = a;
+    const { page: adm } = await adminPage(browser);
+    const { rank: rankSwitch, prize: prizeSwitch } = homeSwitches(adm);
+    const card = page.locator(".home-standing-card");
+    const notice = page.locator(".event-ended");
+    // 5 秒ごとの確認と、最大 5 秒のばらつきがあるので、長めに待つ
+    const auto = { timeout: 30_000 };
+    const publish = async (showRank: boolean, showPrize: boolean) => {
+      await rankSwitch.setChecked(showRank);
+      await prizeSwitch.setChecked(showPrize);
+      await saveSettings(adm);
+    };
+    let prizeId: string | undefined;
+    try {
+      // 参加者はこの後、一度も読み込み直さない（読み込み直すと消える印を付けておく）
+      await page.goto("/");
+      await expect(page.locator(".points-value")).toBeVisible();
+      await expect(notice).toHaveCount(0);
+      await page.evaluate(() => document.body.setAttribute("data-e2e-kept", "1"));
+
+      await adm.goto("/admin/settings");
+      await adm.getByRole("button", { name: "イベントを終了する" }).click();
+      await acceptConfirm(adm);
+      await expect(notice).toBeVisible(auto);
+      await expect(card).toHaveCount(0);
+
+      const { ranking }: RankingResponse = await admin.get("/admin/ranking");
+      const rank =
+        ranking.filter((r) => r.status !== "unbound" && !r.excluded).findIndex((r) => r.userId === a.user.userId) + 1;
+      expect(rank).toBeGreaterThan(0);
+      const prizeName = unique("E2E 自動の発表の景品");
+      prizeId = (await admin.post("/admin/prizes", { name: prizeName, quantity: 1, positions: [rank] })).prize.prizeId;
+
+      // 最初の 1 回は読めなかったことにする。取り直して出る
+      let failed = 0;
+      await page.route(
+        "**/api/me/standing",
+        (route) => {
+          failed++;
+          return route.fulfill({ status: 503, json: { error: "unavailable" } });
+        },
+        { times: 1 },
+      );
+      await publish(true, true);
+      await expect(card.locator(".home-rank-value")).toHaveText(`${rank} 位`, auto);
+      await expect(card.locator(".home-prizes li", { hasText: prizeName })).toBeVisible();
+      expect(failed).toBe(1);
+
+      // オフにすると消え、片方だけ出すこともでき、終了を取り消すとお知らせも消える
+      await publish(false, false);
+      await expect(card).toHaveCount(0, auto);
+      await expect(notice).toBeVisible();
+      await publish(false, true);
+      await expect(card.locator(".home-prizes li", { hasText: prizeName })).toBeVisible(auto);
+      await expect(card.locator(".home-rank")).toHaveCount(0);
+      await publish(true, true);
+      await expect(card.locator(".home-rank")).toBeVisible(auto);
+      await adm.getByRole("button", { name: "終了を取り消す" }).click();
+      await acceptConfirm(adm);
+      await expect(notice).toHaveCount(0, auto);
+      await expect(card).toHaveCount(0);
+
+      // オンのまま終了すると、幹事がほかに何もしなくても、続けて順位と景品が出る（#459）
+      await adm.getByRole("button", { name: "イベントを終了する" }).click();
+      await expect(adm.locator("dialog[open]")).toContainText("参加者のホームに自分の順位と景品が出ます");
+      await acceptConfirm(adm);
+      await expect(card.locator(".home-rank-value")).toHaveText(`${rank} 位`, auto);
+      await expect(card.locator(".home-prizes li", { hasText: prizeName })).toBeVisible();
+      await expect(page.locator("body")).toHaveAttribute("data-e2e-kept", "1");
+    } finally {
+      await reopenIfEnded();
+      if (prizeId) await admin.del(`/admin/prizes/${prizeId}`);
+    }
+  });
+
+  test("P1 イベントを終了すると、ホームを開いたままの参加者に結果発表が開き、推移の再生の後に自分の順位と紙吹雪が出る。飛ばす・もう一度見る・閉じるができ、読み込み直しても自動では開かない（#460）", async ({
+    browser,
+  }) => {
+    test.setTimeout(240_000);
+    await prepareEventEnd();
+    const a = await participant(browser, admin, unique("結果発表"));
+    await award(a.user.userId, 100, "E2E の結果発表");
+    // 名前を伏せたときに、ほかの人の行を確かめるための相手
+    const other = await participant(browser, admin, unique("結果発表 相手"));
+    await award(other.user.userId, 50, "E2E の結果発表 相手");
+    await updateSettings(admin, { homeRaceVisible: true });
+    const { page } = a;
+    const dialog = page.locator("dialog.announce-dialog[open]");
+    const result = dialog.locator(".announce-result");
+    const card = page.locator(".home-standing-card");
+    const auto = { timeout: 30_000 };
+    let prizeId: string | undefined;
+    try {
+      await page.goto("/");
+      await expect(page.locator(".points-value")).toBeVisible();
+      const { ranking }: RankingResponse = await admin.get("/admin/ranking");
+      const rank =
+        ranking.filter((r) => r.status !== "unbound" && !r.excluded).findIndex((r) => r.userId === a.user.userId) + 1;
+      expect(rank).toBeGreaterThan(0);
+      const prizeName = unique("E2E 結果発表の景品");
+      prizeId = (await admin.post("/admin/prizes", { name: prizeName, quantity: 1, positions: [rank] })).prize.prizeId;
+
+      // 終了すると（発表の設定は既定のオン）、読み込み直さなくても発表が開き、推移の再生が始まる
+      await admin.post("/admin/event/end");
+      await expect(dialog).toBeVisible(auto);
+      await expect(dialog.getByRole("heading", { name: "結果発表" })).toBeVisible();
+      const myRow = dialog.locator(".race-row.me");
+      await expect(myRow.locator(".race-person")).toHaveText(a.user.name);
+      await expect(myRow.locator(".race-you")).toHaveText("あなた");
+      // 再生の間は、順位はダイアログにもホームにも出ていない
+      await expect(result).toHaveCount(0);
+      await expect(card).toHaveCount(0);
+
+      // 飛ばすと、自分の順位と景品が紙吹雪と一緒に出る
+      await dialog.getByRole("button", { name: "飛ばす" }).click();
+      await expect(result.locator(".announce-rank")).toHaveText(`${rank} 位`);
+      await expect(result.locator(".home-prize-name", { hasText: prizeName })).toBeVisible();
+      await expect(page.locator(".confetti canvas")).toBeAttached();
+
+      // もう一度見ると、再生し直し、終わると自分から順位が出る
+      await dialog.getByRole("button", { name: "もう一度見る" }).click();
+      await expect(result).toHaveCount(0);
+      await expect(myRow).toBeVisible();
+      await expect(result.locator(".announce-rank")).toHaveText(`${rank} 位`, auto);
+
+      // 閉じるとホームに順位と景品が残る
+      await dialog.getByRole("button", { name: "閉じる" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(card.locator(".home-rank-value")).toHaveText(`${rank} 位`);
+      await expect(card.locator(".home-prize-name", { hasText: prizeName })).toBeVisible();
+
+      // 読み込み直しても、自動では開かない
+      await page.reload();
+      await expect(card.locator(".home-rank-value")).toHaveText(`${rank} 位`);
+      await expect(dialog).toHaveCount(0);
+
+      // 推移の名前を伏せる設定なら、ほかの人は ??? になり、自分の行は「あなた」と出る
+      await updateSettings(admin, { trendHideNames: true });
+      await card.getByRole("button", { name: "▶ 結果発表をもう一度見る" }).click();
+      await expect(dialog).toBeVisible();
+      await expect(myRow.locator(".race-you")).toHaveText("あなた");
+      await expect(myRow.locator(".race-person")).toHaveText("???");
+      await expect(dialog.locator(".race-row:not(.me)").first().locator(".race-person")).toHaveText("???");
+      await expect(dialog).not.toContainText(a.user.name);
+      await expect(dialog).not.toContainText(other.user.name);
+      await dialog.getByRole("button", { name: "飛ばす" }).click();
+      await dialog.getByRole("button", { name: "閉じる" }).click();
+      await expect(card.locator(".home-rank-value")).toHaveText(`${rank} 位`);
+    } finally {
+      await reopenIfEnded();
+      if (prizeId) await admin.del(`/admin/prizes/${prizeId}`);
+    }
+  });
+
+  test("P2 結果発表は、視差効果を減らす端末では再生せずに順位だけを出し、推移を読めなければ順位だけを出す。演出をオフにすると、今までどおりホームに順位だけが出る（#460）", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    await prepareEventEnd();
+    const a = await participant(browser, admin, unique("結果発表 控えめ"));
+    await award(a.user.userId, 100, "E2E の結果発表 控えめ");
+    await updateSettings(admin, { homeRaceVisible: true });
+    const { page } = a;
+    const dialog = page.locator("dialog.announce-dialog[open]");
+    const card = page.locator(".home-standing-card");
+    try {
+      // 視差効果を減らす端末では、開いたときから最後の並びと順位が出て、再生も紙吹雪も無い
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await admin.post("/admin/event/end");
+      await page.goto("/");
+      const rankText = await dialog.locator(".announce-rank").textContent({ timeout: 30_000 });
+      expect(rankText).toMatch(/^\d+ 位$/);
+      const myRow = dialog.locator(".race-row.me");
+      await expect(myRow.locator(".race-person")).toHaveText(a.user.name);
+      // 最後の並びの自分の行の順位が、出した順位と同じ
+      await expect(myRow.locator(".race-rank")).toHaveText(rankText!.replace(" 位", ""));
+      await expect(dialog.getByRole("button", { name: "飛ばす" })).toHaveCount(0);
+      await expect(page.locator(".confetti")).toHaveCount(0);
+      await expect(dialog.getByRole("button", { name: "もう一度見る" })).toHaveCount(0);
+      await dialog.getByRole("button", { name: "閉じる" }).click();
+      await expect(card.locator(".home-rank-value")).toBeVisible();
+
+      // 推移を読めなかったときは、再生を省いて順位を出す
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      await page.route("**/api/me/standing/race", (route) => route.fulfill({ status: 503, json: { error: "x" } }), {
+        times: 1,
+      });
+      await card.getByRole("button", { name: "▶ 結果発表をもう一度見る" }).click();
+      await expect(dialog.locator(".announce-rank")).toHaveText(/^\d+ 位$/);
+      await expect(dialog.locator(".race-row")).toHaveCount(0);
+      await dialog.getByRole("button", { name: "閉じる" }).click();
+
+      // 演出をオフにして終了し直すと、発表は開かず、ホームに順位だけが出る。もう一度見るボタンも無い
+      await admin.post("/admin/event/reopen");
+      await updateSettings(admin, { homeRaceVisible: false });
+      await admin.post("/admin/event/end");
+      await page.reload();
+      await expect(card.locator(".home-rank-value")).toBeVisible();
+      await expect(dialog).toHaveCount(0);
+      await expect(card.getByRole("button", { name: "▶ 結果発表をもう一度見る" })).toHaveCount(0);
+      expect((await page.request.get("/api/me/standing/race")).status()).toBe(404);
+    } finally {
+      await reopenIfEnded();
+    }
+  });
+
   test("P1 ラウンドが開始中だと、English の管理画面でもイベントを終了できない理由が出る。ラウンド（ゲーム）を終了すると終了できる", async ({
     browser,
   }) => {
@@ -561,7 +843,7 @@ test.describe("参加者への公開", () => {
       // 終了した時点の順位（幹事のランキングは解除した人も並ぶ。順位は解除した人を除いて上から数える）
       const { ranking }: RankingResponse = await admin.get("/admin/ranking");
       const indexOf = (userId: string) => ranking.findIndex((r) => r.userId === userId);
-      const bound = ranking.filter((r) => r.status !== "unbound");
+      const bound = ranking.filter((r) => r.status !== "unbound" && !r.excluded);
       const rankOfUser = (userId: string) => bound.findIndex((r) => r.userId === userId) + 1;
       const topRank = rankOfUser(top.user.userId);
       const lowRank = rankOfUser(low.userId);
@@ -658,13 +940,82 @@ test.describe("参加者への公開", () => {
     }
   });
 
-  test("P2 終了の前にオンになっていてもホームには出ず、オフに戻せる。スイッチは保存するまで効かず、取り消してもう一度終了しても、オンにするまで出ない", async ({
+  test("P1 ユーザ管理で幹事（ランキング・景品の対象外）にした人は、参加者のランキングに出ず、景品の順位は次の人から数え、その人のホームには順位・景品が出ない。幹事のランキングには「（幹事）」と出る（#397）", async ({
+    browser,
+  }) => {
+    await prepareEventEnd();
+    // 幹事（いちばん多い）と、その下の参加者
+    const boss = await participant(browser, admin, unique("幹事 対象外"));
+    const a = await participant(browser, admin, unique("幹事 下"));
+    for (const i of [1, 2, 3]) await award(boss.user.userId, 100, `E2E の幹事 ${i}`);
+    for (const i of [1, 2]) await award(a.user.userId, 100, `E2E の幹事の下 ${i}`);
+    const prizeIds: string[] = [];
+    try {
+      // ユーザ管理の「編集」で、幹事を対象外にする
+      const { page: adm } = await adminPage(browser);
+      await adm.goto("/admin/users");
+      const userRow = adm.locator("tbody tr", { hasText: boss.user.name });
+      await userRow.getByRole("button", { name: "編集" }).click();
+      const dialog = adm.getByRole("dialog", { name: "ユーザの編集" });
+      const excludedSwitch = dialog.getByRole("switch", { name: "ランキング・景品の対象外にする（幹事など）" });
+      await expect(excludedSwitch).not.toBeChecked();
+      await excludedSwitch.check();
+      await dialog.getByRole("button", { name: "保存" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(userRow.locator(".user-excluded")).toHaveText("・幹事");
+
+      // 幹事のランキングには、対象外の人も「（幹事）」と薄い表示で並ぶ
+      await adm.goto("/admin/ranking");
+      const adminRow = adm.locator(".ranking-table tbody tr", { hasText: boss.user.name });
+      await expect(adminRow).toContainText("（幹事）");
+      await expect(adminRow).toHaveClass(/dimmed/);
+
+      // 景品は、解除した人と幹事を除いて上から数えた a の順位に用意する
+      const { ranking }: RankingResponse = await admin.get("/admin/ranking");
+      expect(ranking.find((r) => r.userId === boss.user.userId)?.excluded).toBe(true);
+      const counted = ranking.filter((r) => r.status !== "unbound" && !r.excluded);
+      const rankA = counted.findIndex((r) => r.userId === a.user.userId) + 1;
+      expect(rankA).toBeGreaterThan(0);
+      const prizeName = unique("E2E 幹事の次の景品");
+      prizeIds.push(
+        (await admin.post("/admin/prizes", { name: prizeName, quantity: 1, positions: [rankA] })).prize.prizeId,
+      );
+      await updateSettings(admin, { rankingVisible: true, prizesVisible: true });
+      await admin.post("/admin/event/end");
+      await updateSettings(admin, { homeRankVisible: true, homePrizeVisible: true });
+
+      // a のホームには、幹事を飛ばした順位と、その順位の景品が出る
+      const card = a.page.locator(".home-standing-card");
+      await a.page.goto("/");
+      await expect(card.locator(".home-rank-value")).toHaveText(`${rankA} 位`);
+      await expect(card.locator(".home-prize-name", { hasText: prizeName })).toBeVisible();
+
+      // 参加者のランキングには、幹事が出ない
+      await a.page.getByRole("link", { name: "イベント情報" }).click();
+      await a.page.getByRole("tab", { name: "ランキング" }).click();
+      await expect(rankingRow(a.page, a.user.name).locator("td").first()).toHaveText(String(rankA));
+      await expect(rankingRow(a.page, boss.user.name)).toHaveCount(0);
+
+      // 幹事のホームには、順位・景品が出ない（取得の応答を待ってから確かめる）
+      const loaded = boss.page.waitForResponse((r) => new URL(r.url()).pathname === "/api/me/standing");
+      await boss.page.goto("/");
+      expect(await (await loaded).json()).toEqual({ prizes: [] });
+      await expect(boss.page.locator(".event-ended")).toBeVisible();
+      await expect(boss.page.locator(".home-standing-card")).toHaveCount(0);
+    } finally {
+      await reopenIfEnded();
+      for (const id of prizeIds) await admin.del(`/admin/prizes/${id}`);
+      // ほかのテストの順位に影響しないよう、対象外を外す
+      await admin.patch(`/admin/users/${boss.user.userId}`, { excluded: false });
+    }
+  });
+
+  test("P2 終了の前にオンになっていてもホームには出ず、オフにできる。スイッチは保存するまで効かず、取り消してもう一度終了すると、保存した設定のとおりに出る", async ({
     browser,
   }) => {
     await prepareEventEnd();
     const a = await participant(browser, admin, unique("発表 保存"));
     await award(a.user.userId, 10, "E2E の発表 保存");
-    // データの取り込みなどで、終了する前にオンになっている
     await updateSettings(admin, { homeRankVisible: true, homePrizeVisible: true });
     const { page: adm } = await adminPage(browser);
     const { rank: rankSwitch, prize: prizeSwitch } = homeSwitches(adm);
@@ -677,17 +1028,12 @@ test.describe("参加者への公開", () => {
       await expect(card).toHaveCount(0);
       await expectNoStanding(a.page);
 
-      // オンのスイッチはオフに戻せ、戻すとオンにはできなくなる
+      // 終了する前に、どちらもオフにして保存する
       await adm.goto("/admin/settings");
       await expect(rankSwitch).toBeChecked();
-      await expect(rankSwitch).toBeEnabled();
       await expect(prizeSwitch).toBeChecked();
-      await expect(prizeSwitch).toBeEnabled();
       await rankSwitch.uncheck();
-      await expect(rankSwitch).toBeDisabled();
-      await expect(prizeSwitch).toBeEnabled();
       await prizeSwitch.uncheck();
-      await expect(prizeSwitch).toBeDisabled();
       await saveSettings(adm);
       expect((await admin.get("/admin/settings")).settings).toMatchObject({
         homeRankVisible: false,
@@ -707,19 +1053,17 @@ test.describe("参加者への公開", () => {
       await a.page.reload();
       await expect(card.locator(".home-rank-value")).toBeVisible();
 
-      // 取り消してから、もう一度終了しても、オフのまま（オンにするまで出ない）
+      // 取り消してから、もう一度終了すると、保存した設定（順位だけオン）のとおりに出る（#459）
       await adm.getByRole("button", { name: "終了を取り消す" }).click();
       await acceptConfirm(adm);
       await adm.getByRole("button", { name: "イベントを終了する" }).click();
       await acceptConfirm(adm);
       await expect(adm.getByRole("button", { name: "終了を取り消す" })).toBeVisible();
-      await expect(rankSwitch).toBeEnabled();
-      await expect(rankSwitch).not.toBeChecked();
+      await expect(rankSwitch).toBeChecked();
       await expect(prizeSwitch).not.toBeChecked();
       await a.page.reload();
-      await expect(a.page.locator(".event-ended")).toBeVisible();
-      await expect(card).toHaveCount(0);
-      await expectNoStanding(a.page);
+      await expect(card.locator(".home-rank-value")).toBeVisible();
+      await expect(card.locator(".home-prizes")).toHaveCount(0);
     } finally {
       await reopenIfEnded();
     }
@@ -811,9 +1155,202 @@ test.describe("ポイントの設定", () => {
     await page.reload();
     expect(await rankOf(page, first.user.name)).toBeLessThan(await rankOf(page, second.user.name));
   });
+
+  test("P1 写真の公開方法・お気に入り・ポイント・参加者への公開の設定は、画面で変えて保存すると、その項目だけが変わって残る（#433）", async ({
+    browser,
+  }) => {
+    const before = (await admin.get("/admin/settings")).settings;
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/settings");
+    const post = adm.getByRole("radio", { name: /^アップロードと同時に公開/ });
+    const numbers = [
+      [adm.getByLabel(/^お気に入りに 1 回選ばれたときのポイント/), "4"],
+      [adm.getByLabel(/^お気に入りを 1 枚選んだときのポイント/), "3"],
+      [adm.getByLabel(/^1 人が選べるお気に入りの数/), "7"],
+    ] as const;
+    const option = (name: string) =>
+      adm.locator("fieldset.publish-option", { has: adm.getByRole("switch", { name: `参加者に${name}を見せる` }) });
+    /** オンにするスイッチ（伏せるスイッチは、見せるスイッチをオンにすると押せる） */
+    const on = [
+      ...["ランキング", "ポイントの推移（トレンド）"].flatMap((name) => [
+        option(name).getByRole("switch", { name: /^参加者に/ }),
+        option(name).getByRole("switch", { name: /^名前を伏せる/ }),
+        option(name).getByRole("switch", { name: /^ポイントを伏せる/ }),
+      ]),
+      ...["景品", "スケジュール", "ゲームの結果"].map((name) => option(name).getByRole("switch")),
+    ];
+    const accept = adm.getByRole("switch", { name: /^お気に入りの選択を受け付ける/ });
+
+    await expect(option("ランキング").getByRole("switch", { name: /^名前を伏せる/ })).toBeDisabled();
+    await post.check();
+    for (const [field, value] of numbers) await field.fill(value);
+    for (const s of on) await s.check();
+    await accept.uncheck();
+    await saveSettings(adm);
+
+    // サーバに残ったのは、変えた項目だけ
+    expect((await admin.get("/admin/settings")).settings).toEqual({
+      ...before,
+      moderation: "post",
+      favoritePoints: 4,
+      favoriteGivenPoints: 3,
+      favoriteLimit: 7,
+      favoritesEnabled: false,
+      rankingVisible: true,
+      rankingHideNames: true,
+      rankingHidePoints: true,
+      trendVisible: true,
+      trendHideNames: true,
+      trendHidePoints: true,
+      prizesVisible: true,
+      scheduleVisible: true,
+      gameResultsVisible: true,
+    });
+    // 開き直しても、変えたとおりに出る
+    await adm.reload();
+    await expect(post).toBeChecked();
+    for (const [field, value] of numbers) await expect(field).toHaveValue(value);
+    for (const s of on) await expect(s).toBeChecked();
+    await expect(accept).not.toBeChecked();
+  });
+
+  test("P2 管理画面の上部に「更新」は無く、ブラウザで読み込み直すと、ログインしたまま、ほかで足されたユーザ・ゲーム・景品が出る（#433・#437）", async ({
+    browser,
+  }) => {
+    const { page: adm } = await adminPage(browser);
+    const header = adm.locator(".admin-header");
+    /** 開いた画面に無いものを足してから読み込み直すと、同じ画面に出る */
+    const appears = async (path: string, name: string, add: () => Promise<unknown>) => {
+      await adm.goto(path);
+      await adm.waitForLoadState("networkidle");
+      await expect(header.getByRole("button", { name: "ログアウト" })).toBeVisible();
+      await expect(header.getByRole("button", { name: /更新|Refresh/ })).toHaveCount(0);
+      // 足す前に確かめる（Game は開いた少し後にもう一度読むので、足した後では出ることがある）
+      const added = adm.locator("main, section").first().getByText(name);
+      await expect(added).toHaveCount(0);
+      await add();
+      await adm.reload();
+      await expect(adm).toHaveURL(new RegExp(`${path}$`));
+      await expect(added.first()).toBeVisible();
+    };
+    const user = unique("再読込 一郎").normalize("NFKC");
+    await appears("/admin/users", user, () => participant(browser, admin, user));
+    const game = unique("再読込で出るゲーム").normalize("NFKC");
+    await appears("/admin/games", game, () => admin.post("/admin/games", { format: "quiz", name: game }));
+    const prize = unique("再読込で出る景品").normalize("NFKC");
+    await appears("/admin/prizes", prize, () =>
+      admin.post("/admin/prizes", { name: prize, quantity: 1, positions: [] }),
+    );
+  });
+
+  test("P2 同じポイントのときの優先順は「⋮⋮」のドラッグでも並べ替えられ、途中で Esc を押すと元のまま（#433）", async ({
+    browser,
+  }) => {
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/settings");
+    const list = adm.locator(".sortable-list li");
+    const order = adm.locator(".sortable-label");
+    const initial = [
+      "1. 写真のアップロード",
+      "2. お気に入りを選んだ",
+      "3. お気に入りに選ばれた",
+      "4. ゲーム",
+      "5. 登録順",
+    ];
+    await expect(order).toHaveText(initial);
+
+    /** i 行目の「⋮⋮」をつかみ、to 行目の真ん中まで動かす（離さない） */
+    const grab = async (i: number, to: number) => {
+      await list.nth(i).evaluate((el) => el.scrollIntoView({ block: "center" }));
+      const from = (await list.nth(i).locator(".drag-handle").boundingBox())!;
+      const target = (await list.nth(to).boundingBox())!;
+      const x = from.x + from.width / 2;
+      await adm.mouse.move(x, from.y + from.height / 2);
+      await adm.mouse.down();
+      await adm.mouse.move(x, target.y + target.height / 2, { steps: 8 });
+      await expect(list.nth(i)).toHaveClass(/dragging/);
+    };
+
+    await grab(3, 0);
+    await adm.keyboard.press("Escape");
+    await expect(list.nth(3)).not.toHaveClass(/dragging/);
+    await adm.mouse.up();
+    await expect(order).toHaveText(initial);
+
+    // 4 番目の「ゲーム」をいちばん上へ動かし、続けて 2 番目を 1 つ下へ動かす
+    await grab(3, 0);
+    await adm.mouse.up();
+    await expect(order.first()).toHaveText("1. ゲーム");
+    await grab(1, 2);
+    await adm.mouse.up();
+    const moved = [
+      "1. ゲーム",
+      "2. お気に入りを選んだ",
+      "3. 写真のアップロード",
+      "4. お気に入りに選ばれた",
+      "5. 登録順",
+    ];
+    await expect(order).toHaveText(moved);
+    await saveSettings(adm);
+    await adm.reload();
+    await expect(order).toHaveText(moved);
+  });
+
+  test("P2 ユーザ管理で列を選ぶと、ポイントの内訳（写真・お気に入り・ゲーム）が出て、選んだ列はこのブラウザに残る（#433）", async ({
+    browser,
+  }) => {
+    const a = await participant(browser, admin, unique("内訳 一郎"));
+    const b = await participant(browser, admin, unique("内訳 二郎"));
+    await award(a.user.userId, 30);
+    const photoId = await postPhoto(a.page);
+    await postPhoto(a.page);
+    await admin.post(`/admin/photos/${photoId}/approve`);
+    expect((await b.page.request.put(`/api/photos/${photoId}/favorite`, { data: {} })).ok()).toBe(true);
+
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/users");
+    const headers = adm.locator("thead th.num");
+    const values = (name: string) => adm.locator("tbody tr", { hasText: name }).locator("td.num");
+    await expect(adm.locator("tbody tr", { hasText: a.user.name })).toBeVisible();
+    await expect(headers).toHaveText(["ポイント"]);
+    const show = adm.getByRole("group", { name: "表示" });
+    const columns = ["アップロード", "公開", "選ばれた", "選んだ", "ゲーム点"];
+    for (const column of columns) await show.getByRole("button", { name: column, exact: true }).click();
+    await expect(headers).toHaveText(["ポイント", ...columns]);
+    await expect(values(a.user.name)).toHaveText([/^\d+$/, "2", "1", "1", "0", "30"]);
+    await expect(values(b.user.name)).toHaveText([/^\d+$/, "0", "0", "0", "1", "0"]);
+
+    // 押し直すと隠れ、開き直しても選んだ列のまま
+    await show.getByRole("button", { name: "公開", exact: true }).click();
+    await adm.reload();
+    await expect(headers).toHaveText(["ポイント", "アップロード", "選ばれた", "選んだ", "ゲーム点"]);
+  });
 });
 
 test.describe("景品", () => {
+  test("P2 渡す順位の数が数量を超えると、理由が出て保存できず、数量を増やすと保存できる（#433）", async ({
+    browser,
+  }) => {
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/prizes");
+    await adm.getByRole("button", { name: "景品を登録" }).click();
+    const dialog = adm.locator("dialog[open]");
+    const name = unique("E2E 数量を超える景品");
+    await dialog.getByLabel("名前").fill(name);
+    await dialog.getByLabel(/^渡す順位/).fill("901-903");
+    await expect(dialog.locator(".error")).toHaveText("割り当てた順位（3 個）が数量（1）を超えています。");
+    await expect(dialog).toContainText("割り当て 3 / 数量 1");
+    await expect(dialog.getByRole("button", { name: "保存" })).toBeDisabled();
+    await dialog.getByLabel(/^数量/).fill("3");
+    await expect(dialog.locator(".error")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "保存" }).click();
+    await expect(dialog).toHaveCount(0);
+    const { prizes } = await admin.get("/admin/prizes");
+    const prize = prizes.find((p: { name: string }) => p.name === name.normalize("NFKC"));
+    expect([prize?.quantity, prize?.positions]).toEqual([3, [901, 902, 903]]);
+    await admin.del(`/admin/prizes/${prize.prizeId}`);
+  });
+
   test("P1 景品の名前・説明・幹事メモ・画像を変え、画像を外し、削除できる。参加者には上位の景品から並び（説明も出るが幹事メモは出ない）、順位の無い景品は出ない", async ({
     browser,
   }) => {
@@ -913,7 +1450,7 @@ test.describe("景品", () => {
     await expect(items.filter({ hasText: secondName })).toHaveCount(0);
   });
 
-  test("P2 景品の一覧の上に、景品の種類の数・数量の合計・割り当て済みの合計・残りが出て、登録・編集・削除ですぐ変わる（#378）", async ({
+  test("P2 タイトルの行の「景品を登録」の左に、景品の種類の数・数量の合計・割り当て済みの合計・残りが出て、登録・編集・削除ですぐ変わり、スクロールしても見える（#378・#389）", async ({
     browser,
   }) => {
     const name = unique("合計を見る景品");
@@ -921,7 +1458,7 @@ test.describe("景品", () => {
 
     const { page: adm } = await adminPage(browser);
     await adm.goto("/admin/prizes");
-    const line = adm.locator(".prize-totals");
+    const line = adm.locator(".title-bar .title-actions .prize-totals");
     // 環境にほかの景品があっても確かめられるよう、期待する合計は API の一覧から数える。develop の一覧（DynamoDB の GSI）は
     // 保存・削除の直後に古い内容を返すことがあるので、一覧の読み直しごと待ち直す。景品が無ければ、合計の代わりに
     // 「まだ景品がありません。」が出る
@@ -943,6 +1480,21 @@ test.describe("景品", () => {
       }).toPass({ timeout: 15_000 });
     await expectTotals();
     await expect(line.locator(".prize-totals-left")).toBeVisible();
+    // 「景品を登録」の左に出る
+    const add = adm.getByRole("button", { name: "景品を登録" });
+    expect((await line.boundingBox())!.x).toBeLessThan((await add.boundingBox())!.x);
+    // 画面を低くして一覧の下までスクロールしても、合計はタイトルの行と一緒に見えている
+    // （スクロールする前の合計の下の端より下までスクロールし、そこでも合計がタイトルの行の中に全部見えていること）
+    await adm.setViewportSize({ width: 1280, height: 420 });
+    const bottomBefore = await line.evaluate((el) => el.getBoundingClientRect().bottom + window.scrollY);
+    await adm.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await expect.poll(() => adm.evaluate(() => window.scrollY)).toBeGreaterThan(bottomBefore);
+    const bar = (await adm.locator(".title-bar").boundingBox())!;
+    const box = (await line.boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(bar.y);
+    expect(box.y + box.height).toBeLessThanOrEqual(bar.y + bar.height);
+    await expect(line).toBeInViewport({ ratio: 1 });
+    await adm.setViewportSize({ width: 1280, height: 720 });
 
     // 編集で割り当てを増やすと、合計がすぐ変わる
     const card = adm.locator("article.prize-card").filter({ has: adm.getByRole("heading", { name, exact: true }) });
@@ -960,9 +1512,166 @@ test.describe("景品", () => {
     await expect(card).toHaveCount(0);
     await expectTotals();
   });
+
+  test("P2 景品の一覧を「未割り当てあり」で絞り込むと、割り当てが残っている景品だけが出て、全部割り当てると消える（#411）", async ({
+    browser,
+  }) => {
+    const none = unique("割り当てなし");
+    const some = unique("一部だけ割り当て");
+    const full = unique("全部割り当て");
+    const added = unique("絞り込み中に登録");
+    await admin.post("/admin/prizes", { name: none, quantity: 2, positions: [] });
+    await admin.post("/admin/prizes", { name: some, quantity: 3, positions: [1] });
+    await admin.post("/admin/prizes", { name: full, quantity: 1, positions: [2] });
+
+    const { page: adm } = await adminPage(browser);
+    const card = (name: string) =>
+      adm.locator("article.prize-card").filter({ has: adm.getByRole("heading", { name, exact: true }) });
+    const filter = adm.getByRole("button", { name: /^未割り当てあり/ });
+    const count = async () => Number((await filter.textContent())!.match(/（(\d+)）/)![1]);
+    const totals = adm.locator(".prize-totals");
+    const rows = adm.locator(".prize-table tbody tr");
+    const dialog = adm.locator("dialog[open]");
+    const save = async () => {
+      await dialog.getByRole("button", { name: "保存" }).click();
+      await expect(dialog).toHaveCount(0, { timeout: 20_000 });
+    };
+
+    // 初めは全部出る。develop の一覧（DynamoDB の GSI）は作った直後に古い内容を返すことがあるので、そろうまで開き直す
+    await expect(async () => {
+      await adm.goto("/admin/prizes");
+      for (const name of [none, some, full]) await expect(card(name)).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 20_000 });
+    await expect(filter).toHaveAttribute("aria-pressed", "false");
+    const before = await count();
+    const totalsBefore = (await totals.textContent())!;
+    const rowsBefore = await rows.allTextContents();
+
+    // 絞り込むと、全部割り当てた景品だけが消える。合計と「順位ごとの景品」の表は変わらない
+    await filter.click();
+    await expect(filter).toHaveAttribute("aria-pressed", "true");
+    await expect(card(full)).toHaveCount(0);
+    await expect(card(none)).toBeVisible();
+    await expect(card(some)).toBeVisible();
+    await expect(adm.locator("article.prize-card")).toHaveCount(before);
+    await expect(totals).toHaveText(totalsBefore);
+    await expect(rows).toHaveText(rowsBefore);
+
+    // 絞り込んだまま残りを全部割り当てると、一覧から消えて件数が減る
+    await card(some).getByRole("button", { name: "編集" }).click();
+    await dialog.getByLabel(/^渡す順位/).fill("1-3");
+    await save();
+    await expect(card(some)).toHaveCount(0);
+    await expect(card(none)).toBeVisible();
+    await expect.poll(count).toBe(before - 1);
+
+    // もう一度押すと全部に戻る
+    await filter.click();
+    for (const name of [none, some, full]) await expect(card(name)).toBeVisible();
+
+    // 絞り込み中に、全部割り当てた景品を新しく登録すると、絞り込みが外れて見える
+    await filter.click();
+    await expect(card(full)).toHaveCount(0);
+    await adm.getByRole("button", { name: "景品を登録" }).click();
+    await dialog.getByLabel("名前").fill(added);
+    await dialog.getByLabel(/^渡す順位/).fill("4");
+    await save();
+    await expect(filter).toHaveAttribute("aria-pressed", "false");
+    await expect(card(added)).toBeVisible();
+
+    // 絞り込みは覚えない。当てはまる景品が無いときは、その旨を出す
+    // （環境にあるほかの景品を触らないよう、一覧の応答から、割り当てが残っている景品を除いて確かめる）
+    await filter.click();
+    await adm.route("**/api/admin/prizes", async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const response = await route.fetch();
+      const { prizes } = (await response.json()) as { prizes: { quantity: number; positions: number[] }[] };
+      await route.fulfill({ response, json: { prizes: prizes.filter((p) => p.positions.length === p.quantity) } });
+    });
+    await adm.reload();
+    await expect(filter).toHaveText("未割り当てあり（0）");
+    await expect(filter).toHaveAttribute("aria-pressed", "false");
+    await expect(card(full)).toBeVisible();
+    await filter.click();
+    await expect(adm.getByText("すべて割り当て済みです。")).toBeVisible();
+    await expect(adm.locator("article.prize-card")).toHaveCount(0);
+  });
+
+  test("P2 「順位ごとの景品」の表に説明と幹事メモが出て、そこから編集すると、その景品のすべての順位と一覧に反映される（#415）", async ({
+    browser,
+  }) => {
+    const shared = unique("E2E 順位の表で編集");
+    const other = unique("E2E 同じ順位の別の景品");
+    const renamed = unique("E2E 順位の表で変えた");
+    const description = "説明の 1 行目\n2 行目";
+    const adminNote = "メモの 1 行目\n2 行目";
+    // ほかの景品と重ならないよう、下の方の順位を使う。どちらも全部割り当てる
+    await admin.post("/admin/prizes", { name: other, quantity: 1, positions: [91] });
+    await admin.post("/admin/prizes", { name: shared, description, adminNote, quantity: 2, positions: [91, 92] });
+
+    const { page: adm } = await adminPage(browser);
+    const dialog = adm.locator("dialog[open]");
+    const card = (name: string) =>
+      adm.locator("article.prize-card").filter({ has: adm.getByRole("heading", { name, exact: true }) });
+    /** 表の、その順位のその景品 */
+    const entry = (position: number, name: string) =>
+      adm
+        .locator(".prize-table tbody tr")
+        .filter({ has: adm.getByRole("cell", { name: String(position), exact: true }) })
+        .getByRole("listitem")
+        .filter({ hasText: name });
+
+    // develop の一覧（DynamoDB の GSI）は作った直後に古い内容を返すことがあるので、そろうまで開き直す
+    await expect(async () => {
+      await adm.goto("/admin/prizes");
+      for (const name of [shared, other]) await expect(entry(91, name)).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 20_000 });
+
+    // 割り当てたどの順位にも、書いたとおりの改行で出る。無い景品には出ない
+    const shownText = (target: Locator) =>
+      // biome-ignore lint/performance/useDomNodeTextContent: 改行は CSS で決まるので、画面に出た文字を見る（toHaveText は改行と空白を区別しない）
+      target.innerText();
+    for (const position of [91, 92]) {
+      expect(await shownText(entry(position, shared).locator(".prize-description"))).toBe(description);
+      expect(await shownText(entry(position, shared).locator(".prize-admin-note"))).toBe(`幹事メモ\n${adminNote}`);
+    }
+    await expect(entry(91, other).locator(".prize-description, .prize-admin-note")).toHaveCount(0);
+
+    // 絞り込みで一覧に出ていない景品も、表から編集できる。同じ順位に複数あっても、押した景品が開く
+    const filter = adm.getByRole("button", { name: /^未割り当てあり/ });
+    await filter.click();
+    await expect(card(shared)).toHaveCount(0);
+    await entry(91, shared)
+      .getByRole("button", { name: `${shared}を編集` })
+      .click();
+    await expect(dialog.getByLabel("名前")).toHaveValue(shared);
+    await dialog.getByLabel("名前").fill(renamed);
+    await dialog.getByLabel(/^幹事メモ/).fill("変えたメモ");
+    await dialog.getByRole("button", { name: "保存" }).click();
+    await expect(dialog).toHaveCount(0, { timeout: 20_000 });
+
+    // その景品のすべての順位と、一覧に反映される。ほかの景品は変わらない
+    for (const position of [91, 92]) {
+      await expect(entry(position, renamed).locator(".prize-admin-note")).toHaveText("幹事メモ変えたメモ");
+      await expect(entry(position, shared)).toHaveCount(0);
+    }
+    await expect(entry(91, other)).toBeVisible();
+    await filter.click();
+    await expect(card(renamed).locator(".prize-admin-note")).toHaveText("幹事メモ変えたメモ");
+
+    // 渡す順位を減らすと、その順位の行から消える
+    await entry(92, renamed)
+      .getByRole("button", { name: `${renamed}を編集` })
+      .click();
+    await dialog.getByLabel(/^渡す順位/).fill("91");
+    await dialog.getByRole("button", { name: "保存" }).click();
+    await expect(dialog).toHaveCount(0, { timeout: 20_000 });
+    await expect(entry(92, renamed)).toHaveCount(0);
+    await expect(entry(91, renamed)).toBeVisible();
+  });
 });
 
-test("P2 管理画面の Trend は、初めは上位 10 人に色が付き、表で選び替えられ、10 人を超えては選べない", async ({
+test("P2 管理画面の Trend は、初めは上位 10 人に色が付き、表で選び替えられ、10 人を超えては選べない。読み込み直しても選んだ人のまま（#437）", async ({
   browser,
 }) => {
   // 11 人以上いないと、選べなくなることを確かめられない
@@ -987,4 +1696,109 @@ test("P2 管理画面の Trend は、初めは上位 10 人に色が付き、表
   await boxes.nth(10).check();
   await expect(legend).toHaveCount(10);
   await expect(boxes.nth(0)).toBeDisabled();
+
+  // 読み込み直しても、上位 10 人には戻らない
+  const chosen = await legend.allTextContents();
+  await adm.reload();
+  await expect(boxes.nth(10)).toBeChecked();
+  await expect(boxes.nth(0)).not.toBeChecked();
+  expect(await legend.allTextContents()).toEqual(chosen);
+});
+
+test("P2 管理画面の Trend のグラフにカーソルを合わせると、その時点の名前と点数が出て、離すと消える（#433）", async ({
+  browser,
+}) => {
+  const a = await participant(browser, admin, unique("グラフ 一郎"));
+  await award(a.user.userId, 100, "E2E のグラフ");
+  const { page: adm } = await adminPage(browser);
+  await adm.goto("/admin/trend");
+  // 上位 10 人に入っていなければ、1 人外して色付きにする
+  const row = adm.locator("tbody tr", { hasText: a.user.name });
+  await expect(row).toBeVisible();
+  const box = row.getByRole("checkbox");
+  if (!(await box.isChecked())) {
+    if (await box.isDisabled()) await adm.locator("tbody").getByRole("checkbox", { checked: true }).last().uncheck();
+    await box.check();
+  }
+
+  const chart = adm.getByRole("img", { name: "累計ポイントの推移" });
+  await chart.scrollIntoViewIfNeeded();
+  const size = (await chart.boundingBox())!;
+  const tooltip = adm.locator(".chart-tooltip");
+  await expect(tooltip).toHaveCount(0);
+  // 右の端（今）は今の点数と同じ
+  await chart.hover({ position: { x: size.width - 2, y: size.height / 2 } });
+  await expect(tooltip.locator(".row", { hasText: a.user.name }).locator("strong")).toHaveText("100");
+  await adm.mouse.move(0, 0);
+  await expect(tooltip).toHaveCount(0);
+});
+
+test("P1 管理画面の Ranking に開始時刻（時刻だけ。日付はイベントの日付）を入れると、その日時から後のポイントで順位が出て景品を添えず、設定に保存されてほかの幹事の Trend でも同じ開始時刻で出て、「全期間に戻す」で戻る（#400・#403）", async ({
+  browser,
+}) => {
+  // 先に登録した人（0 点）と、後に登録した人（点が入る）。開始時刻の後にはどちらも点が無いので、登録順で並ぶ
+  const first = await participant(browser, admin, unique("開始 先"));
+  const later = await participant(browser, admin, unique("開始 後"));
+  await award(later.user.userId, 100, "E2E の開始時刻");
+  const { page: adm } = await adminPage(browser);
+  const row = (name: string) => adm.locator(".ranking-table tbody tr", { hasText: name });
+  const rankAt = async (name: string) => Number(await row(name).locator("td").first().textContent());
+  const pointsOf = (name: string) => row(name).locator("td.num strong");
+
+  await adm.goto("/admin/ranking");
+  await expect(pointsOf(later.user.name)).toHaveText("100");
+  expect(await rankAt(later.user.name)).toBeLessThan(await rankAt(first.user.name));
+
+  // イベントの日付を明日にし、開始時刻を 0:00 にする（まだ誰にも点が入っていない日時。日付は設定のイベントの日付から取る）
+  const d = new Date(Date.now() + 24 * 60 * 60_000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  await updateSettings(admin, { scheduleDate: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` });
+  await adm.reload();
+  await expect(pointsOf(later.user.name)).toHaveText("100");
+  const input = adm.getByLabel("開始時刻");
+  // 入力中は保存しない（打っている途中の値を保存しないため）。Enter か入力欄から離れると確定して保存する
+  await input.fill("00:00");
+  await adm.waitForTimeout(500);
+  expect((await admin.get("/admin/settings")).settings.rankingFromTime).toBe("");
+  await input.press("Enter");
+  const note = adm.locator(".ranking-from-note");
+  await expect(note).toContainText(`${d.getMonth() + 1}/${d.getDate()} 0:00 からのポイントで出しています。`);
+  // 設定に時刻だけが保存される
+  await expect.poll(async () => (await admin.get("/admin/settings")).settings.rankingFromTime).toBe("00:00");
+  await expect(note).toContainText("景品は全期間の順位で渡すので");
+  await expect(pointsOf(later.user.name)).toHaveText("0");
+  expect(await rankAt(first.user.name)).toBeLessThan(await rankAt(later.user.name));
+  await expect(adm.locator(".ranking-table .prize-chips")).toHaveCount(0);
+
+  // 未来の開始時刻でも、「推移を再生」に参加者が並ぶ（推移の始まりは今の時刻に切り詰める）
+  await adm.getByRole("button", { name: "▶ 推移を再生" }).click();
+  const raceRow = adm.locator(".race-row", { hasText: later.user.name });
+  await expect(raceRow).toHaveCSS("opacity", "1");
+  await expect(raceRow.locator(".race-points")).toHaveText("0");
+  await adm.getByRole("button", { name: /^(停止|表に戻る)$/ }).click();
+  await expect(adm.locator(".ranking-table")).toBeVisible();
+
+  // ほかの幹事（別のブラウザのコンテキスト）の Trend でも、同じ開始時刻で出る
+  const { page: other } = await adminPage(browser);
+  await other.goto("/admin/trend");
+  await expect(other.getByLabel("開始時刻")).toHaveValue("00:00");
+  await expect(other.locator(".ranking-from-note")).toContainText("0:00 からのポイントで出しています。");
+  await expect(other.locator("table tbody tr", { hasText: later.user.name }).locator("td.num strong")).toHaveText("0");
+
+  // 同じ幹事が Trend に移っても同じ開始時刻で出る
+  await adm.getByRole("link", { name: "Trend", exact: true }).click();
+  await expect(adm).toHaveURL(/\/admin\/trend$/);
+  await expect(adm.getByLabel("開始時刻")).toHaveValue("00:00");
+  await expect(adm.locator(".ranking-from-note")).toContainText("からのポイントで出しています。");
+  const trendRow = adm.locator("table tbody tr", { hasText: later.user.name });
+  await expect(trendRow.locator("td.num strong")).toHaveText("0");
+
+  // 「全期間に戻す」で戻り、Ranking でも戻っている
+  await adm.getByRole("button", { name: "全期間に戻す" }).click();
+  await expect(adm.locator(".ranking-from-note")).toHaveCount(0);
+  await expect(trendRow.locator("td.num strong")).toHaveText("100");
+  await adm.getByRole("link", { name: "Ranking", exact: true }).click();
+  await expect(adm.getByLabel("開始時刻")).toHaveValue("");
+  await expect(pointsOf(later.user.name)).toHaveText("100");
+  expect((await admin.get("/admin/settings")).settings.rankingFromTime).toBe("");
 });

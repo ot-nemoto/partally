@@ -453,9 +453,9 @@ input {
 }
 
 /*
-  スマホ幅では、ADMIN と更新・ログアウトを 1 段目（固定）、メニューを 2 段目（一緒にスクロール）にする。
+  スマホ幅では、ADMIN とログアウトを 1 段目（固定）、メニューを 2 段目（一緒にスクロール）にする。
   固定する部分で画面が狭くならないよう、メニューはヘッダーの外に出す。
-  更新・言語の切り替えのあるページで 1 段に収まらなくなる幅（約 1010px）より少し広めに切り替える
+  メニューと言語の切り替え・ログアウトが 1 段に収まらなくなる幅（約 975px）より少し広めに切り替える
 */
 @media (max-width: 1060px) {
   .admin-nav-inline,
@@ -917,34 +917,87 @@ dialog::backdrop {
   margin-bottom: 1rem;
 }
 
-.qr-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(5.5cm, 1fr));
-  gap: 0.5cm;
+/* 用紙（A4 縦）1 枚分。狭い画面では横にスクロールして見る */
+.qr-sheets {
+  overflow-x: auto;
 }
 
+/*
+ * 名刺サイズ（91×55mm）を 2 列×5 段。余白は左右 14mm・上下 11mm（10 面の名刺用紙に多い配置）。
+ * 高さは端数で次のページにはみ出さないよう、A4（297mm）より少し低くする
+ */
+.qr-sheet {
+  display: grid;
+  grid-template-columns: repeat(2, 91mm);
+  grid-auto-rows: 55mm;
+  align-content: start;
+  box-sizing: border-box;
+  width: 210mm;
+  height: 296mm;
+  padding: 11mm 14mm 0;
+}
+
+/* 隣のカードの線と重ねて、1 本の切り取り線にする */
 .qr-card {
-  padding: 0.4cm;
-  border: 1px dashed #999;
-  text-align: center;
+  display: flex;
+  overflow: hidden;
+  outline: 0.2mm solid #bbb;
+  outline-offset: -0.1mm;
   break-inside: avoid;
 }
 
+/* 切るときにずれても欠けないよう、端から離す。余白が幅の配分に加わらないよう、ちょうど半分に決める */
+.qr-card-image {
+  flex: none;
+  box-sizing: border-box;
+  width: 50%;
+  height: 55mm;
+  padding: 5mm 2mm 5mm 5mm;
+}
+
+.qr-card-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.qr-card-code {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 55mm;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
 .qr-card .qr {
-  width: 4cm;
-  height: 4cm;
+  width: 32mm;
+  height: 32mm;
 }
 
 .qr-card p {
-  margin: 0.1cm 0 0;
+  margin: 0;
 }
 
 .qr-label {
+  font-size: 3.6mm;
   font-weight: 700;
+  line-height: 1.4;
 }
 
 .qr-hint {
-  font-size: 0.7rem;
+  font-size: 2.2mm;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+/* QR の印刷だけ、用紙の余白をカードの側で決める（ほかの画面の印刷は変えない） */
+@page qr-cards {
+  size: A4 portrait;
+  margin: 0;
 }
 
 @media print {
@@ -953,11 +1006,17 @@ dialog::backdrop {
   }
 
   .print-page {
+    page: qr-cards;
+    min-height: 0;
     padding: 0;
   }
 
-  .qr-grid {
-    grid-template-columns: repeat(3, 1fr);
+  .qr-sheets {
+    overflow: visible;
+  }
+
+  .qr-sheet:not(:last-child) {
+    break-after: page;
   }
 }
 
@@ -1341,18 +1400,18 @@ button.more {
   margin: 0;
 }
 
-:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox {
+:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock, .user-dialog) .checkbox {
   display: flex;
   gap: 0.75rem;
   align-items: flex-start;
 }
 
-:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox input {
+:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock, .user-dialog) .checkbox input {
   width: auto;
   margin-top: 0.35rem;
 }
 
-:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox span {
+:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock, .user-dialog) .checkbox span {
   display: flex;
   flex-direction: column;
 }
@@ -1369,7 +1428,7 @@ button.more {
 }
 
 /* オン／オフの設定（SwitchField）はトグルスイッチで見せる（role="switch" のチェックボックス。キーボード操作と読み上げはそのまま） */
-:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox input.switch {
+:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock, .user-dialog) .checkbox input.switch {
   position: relative;
   flex: none;
   width: 2.5rem;
@@ -1385,7 +1444,7 @@ button.more {
   transition: background 0.2s;
 }
 
-:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox input.switch::before {
+:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock, .user-dialog) .checkbox input.switch::before {
   content: "";
   position: absolute;
   top: 3px;
@@ -1398,54 +1457,54 @@ button.more {
   transition: transform 0.2s;
 }
 
-:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox input.switch:checked {
+:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock, .user-dialog) .checkbox input.switch:checked {
   background: var(--accent);
 }
 
-:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox input.switch:checked::before {
+:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock, .user-dialog) .checkbox input.switch:checked::before {
   transform: translateX(1rem);
 }
 
-:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox input.switch:disabled {
+:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock, .user-dialog) .checkbox input.switch:disabled {
   opacity: 0.4;
   cursor: default;
 }
 
 /* 押せないスイッチは、横の文字も薄くする */
-:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox:has(input:disabled) {
+:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock, .user-dialog) .checkbox:has(input:disabled) {
   color: var(--muted);
 }
 
-:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox input.switch:focus-visible {
+:is(.settings, .game-with-rounds, .game-dialog, .schedule-lock, .user-dialog) .checkbox input.switch:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
 /* 強制カラー（Windows のハイコントラストなど）では背景色が消えるので、枠と色の名前で描く */
 @media (forced-colors: active) {
-  :is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox input.switch {
+  :is(.settings, .game-with-rounds, .game-dialog, .schedule-lock, .user-dialog) .checkbox input.switch {
     border: 1px solid ButtonText;
     background: Canvas;
   }
 
-  :is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox input.switch::before {
+  :is(.settings, .game-with-rounds, .game-dialog, .schedule-lock, .user-dialog) .checkbox input.switch::before {
     top: 2px;
     left: 2px;
     background: ButtonText;
   }
 
-  :is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox input.switch:checked {
+  :is(.settings, .game-with-rounds, .game-dialog, .schedule-lock, .user-dialog) .checkbox input.switch:checked {
     background: Highlight;
   }
 
-  :is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox input.switch:checked::before {
+  :is(.settings, .game-with-rounds, .game-dialog, .schedule-lock, .user-dialog) .checkbox input.switch:checked::before {
     background: HighlightText;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox input.switch,
-  :is(.settings, .game-with-rounds, .game-dialog, .schedule-lock) .checkbox input.switch::before {
+  :is(.settings, .game-with-rounds, .game-dialog, .schedule-lock, .user-dialog) .checkbox input.switch,
+  :is(.settings, .game-with-rounds, .game-dialog, .schedule-lock, .user-dialog) .checkbox input.switch::before {
     transition: none;
   }
 }
@@ -1702,7 +1761,7 @@ textarea {
   margin-left: auto;
 }
 
-/* 削除（開催中は中断）は左端に置き、ほかのボタン（右寄せ）から離す */
+/* 削除（開催中は下書きに戻す）は左端に置き、ほかのボタン（右寄せ）から離す */
 .game-actions .game-actions-left {
   margin-right: auto;
 }
@@ -2087,6 +2146,40 @@ table.game-number-answers td.game-voters {
   font-size: 1.25rem;
 }
 
+/* 代表チャレンジ（#427） */
+.game-challenge-view {
+  text-align: center;
+}
+
+.game-challenge-responder {
+  margin: 0.25rem 0;
+  color: var(--gold);
+  font-size: 1.5rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.game-challenge-candidates {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+  padding-left: 1.5rem;
+}
+
+.game-challenge-name {
+  margin-right: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.game-challenge-judge,
+.game-challenge-verdict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
 .game-keyword-result.wrong {
   color: var(--danger);
   font-weight: 600;
@@ -2195,14 +2288,28 @@ table.game-number-answers td.game-voters {
   font-size: 1.1rem;
 }
 
+/* 全景品の合計（タイトルの行の「景品を登録」の左。#389） */
 .prize-totals {
-  margin: 0 0 12px;
+  font-size: 0.85rem;
+}
+
+/* 「（残り N）」は途中で折り返さない（狭い画面） */
+.prize-totals-rest {
+  white-space: nowrap;
 }
 
 /* 割り当てていない景品が残っているときは目立たせる */
 .prize-totals-left {
   color: var(--accent);
   font-weight: 600;
+}
+
+/* 「登録した景品」の見出しと、割り当てが残っている景品だけを出す切り替え（#411） */
+.prize-list-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 1rem;
 }
 
 .prize-grid {
@@ -2270,6 +2377,12 @@ table.game-number-answers td.game-voters {
   object-fit: cover;
 }
 
+/* 取り込む QR コードのカードの画像は、切り抜かずに全体を見せる */
+.prize-image.small.import-qr-image {
+  width: 4rem;
+  object-fit: contain;
+}
+
 .prize-image.small.placeholder {
   font-size: 1.1rem;
 }
@@ -2291,12 +2404,42 @@ table.game-number-answers td.game-voters {
   overflow-wrap: anywhere;
 }
 
+/* 説明・幹事メモで行が高くなるので、順位は上（最初の景品の名前の高さ）にそろえる */
 table.prize-table td {
   white-space: normal;
+  vertical-align: top;
 }
 
-.prize-table .prize-chips {
+/* 「順位ごとの景品」の 1 つの順位の景品。1 つずつ縦に並べ、説明・幹事メモと「編集」を添える（#415） */
+.prize-rows {
+  display: grid;
+  gap: 0.75rem;
   margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.prize-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.prize-row-edit {
+  flex: none;
+}
+
+.prize-row-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.prize-row-name {
+  overflow-wrap: anywhere;
+}
+
+.prize-row-body > p {
+  margin: 0.25rem 0 0;
 }
 
 .import-dialog {
@@ -2466,7 +2609,15 @@ table.import-table td.nowrap {
 /* ---- スケジュール ---- */
 
 .admin-schedule {
+  /* ラウンドの列の幅（見出しと時間軸でそろえる。#388） */
+  --schedule-round-lane: 9rem;
   max-width: 44rem;
+}
+
+@media (max-width: 520px) {
+  .admin-schedule {
+    --schedule-round-lane: 6rem;
+  }
 }
 
 .schedule-date {
@@ -2621,6 +2772,15 @@ table.import-table td.nowrap {
 
 .schedule-block-round-state {
   font-weight: 400;
+}
+
+/* ラウンドの列は幅が狭いので、名前を折り返し、状態は次の行に出す（#388） */
+.schedule-round-lane .schedule-block-round {
+  white-space: normal;
+}
+
+.schedule-round-lane .schedule-block-round-state {
+  display: block;
 }
 
 .schedule-block-round.missing {
@@ -2979,11 +3139,47 @@ table.import-table td.nowrap {
   white-space: pre-wrap;
 }
 
+/* 列の見出しの行。左にラウンドの列（#388）、右にふつうの列（時間軸の列にそろえる） */
+.schedule-heads {
+  display: flex;
+  gap: 4px;
+  align-items: end;
+  margin: 0 0 0.25rem 3.5rem;
+}
+
 /* 列ごとに参加者に見せるかの切り替え（時間軸の列にそろえる） */
 .schedule-column-heads {
   display: grid;
+  flex: 1;
   gap: 4px;
-  margin: 0 0 0.25rem 3.5rem;
+  min-width: 0;
+}
+
+/* ラウンドの列（管理者用。#388）。ふつうの列の左に、決まった幅で置く。参加者には出さないので、見せない列と同じ斜線を引く */
+.schedule-round-head {
+  flex: none;
+  width: var(--schedule-round-lane);
+  padding: 0.1rem 0.25rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+/* 「（管理者用）」は名前の下の行に小さく添える */
+.schedule-round-head-note {
+  display: block;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+
+.schedule-grid.schedule-round-lane {
+  flex: none;
+  width: var(--schedule-round-lane);
+  margin-right: 4px;
+  /* 30 分ごとの線（大きさは画面が決める）の下に、見せない列と同じ斜線を引く */
+  background-image:
+    linear-gradient(to bottom, var(--border) 1px, transparent 1px),
+    repeating-linear-gradient(-45deg, transparent 0 6px, color-mix(in srgb, var(--muted) 14%, transparent) 6px 8px);
 }
 
 .schedule-column-toggle {
@@ -3363,6 +3559,34 @@ table.import-table td.nowrap {
 }
 
 /* ラウンドの残り時間（#380。参加者の画面と、管理画面のラウンドのカード） */
+/* ラウンドの進み具合（#407）。未決定があれば目立たせる */
+.round-progress {
+  margin: 0 0 1rem;
+  font-weight: bold;
+}
+
+.round-progress-undecided {
+  color: var(--danger);
+}
+
+/* 選んだのに「決定」していない問題の印（#407） */
+.round-game-undecided {
+  flex: none;
+  margin-left: auto;
+  padding: 0.1rem 0.5rem;
+  border: 1px solid var(--danger);
+  border-radius: 999px;
+  background: var(--error-bg);
+  color: var(--danger);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+/* 決定したあと次の問題へ送るとき、見出しが画面の端に貼り付かないようにする */
+.round-game {
+  scroll-margin-top: 1rem;
+}
+
 .round-timer {
   margin: 0 0 1rem;
   padding: 0.4rem 0.75rem;
@@ -3421,6 +3645,14 @@ table.import-table td.nowrap {
   margin: 0 0 1rem;
   padding: 0;
   border: none;
+}
+
+/* 制限時間の「分」と「秒」を横に並べる（#444）。見出しが折り返しても入力欄の高さをそろえる */
+.round-time-limit-fields {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 0.75rem;
+  align-items: end;
 }
 
 .round-mode legend {
@@ -3588,4 +3820,140 @@ table.import-table td.nowrap {
 .schedule-round-dialog .round-card {
   margin: 0.5rem 0 1rem;
   padding-left: 0.75rem;
+}
+
+/* 管理画面の Ranking・Trend の開始時刻（#400） */
+.ranking-from {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ranking-from label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.9rem;
+}
+
+.ranking-from .ranking-from-input {
+  width: auto;
+}
+
+.ranking-from-note {
+  margin: 0 0 0.75rem;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* ---- ホームでの結果発表（#460）。推移の再生と、自分の順位・紙吹雪 ---- */
+
+.announce-dialog {
+  max-width: 40rem;
+}
+
+.announce-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.announce-head h2 {
+  margin: 0;
+}
+
+/* 全員を並べると長いので、枠の中でスクロールし、自分の行を追う */
+.race-scroll {
+  max-height: min(65vh, 36rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* 視差効果を減らす端末で、順位の上に最後の並びを出すときは低くする */
+.race-scroll.short {
+  max-height: min(35vh, 18rem);
+}
+
+.race-board.no-points .race-row {
+  grid-template-columns: 2rem minmax(6rem, 12rem) 1fr;
+}
+
+@media (max-width: 520px) {
+  .race-board.no-points .race-row {
+    grid-template-columns: 1.5rem 6.5rem 1fr;
+  }
+}
+
+/* 自分の行を目立たせる */
+.race-row.me {
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--gold) 18%, transparent);
+  font-weight: 700;
+}
+
+.race-epithet.race-you {
+  color: var(--gold);
+  font-weight: 700;
+}
+
+.announce-result {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 1.5rem 0 1rem;
+  text-align: center;
+}
+
+.announce-you {
+  margin: 0;
+  color: var(--muted);
+}
+
+.announce-rank {
+  margin: 0;
+  color: var(--gold);
+  font-size: 3.5rem;
+  font-weight: 800;
+  line-height: 1.1;
+  animation: announce-pop 0.6s cubic-bezier(0.2, 1.6, 0.4, 1) both;
+}
+
+@keyframes announce-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* 紙吹雪は画面全体に重ね、押した操作は下に通す */
+.confetti {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.confetti canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.announce-replay {
+  margin-top: 0.75rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .announce-rank {
+    animation: none;
+  }
 }

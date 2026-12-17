@@ -1,4 +1,12 @@
-import type { GAME_FORMATS, POINT_KEYS, RoundMode, ScheduleColor, TIE_BREAK_KEYS } from "./schemas.js";
+import type {
+  ChallengeRole,
+  ChallengeVerdict,
+  GAME_FORMATS,
+  POINT_KEYS,
+  RoundMode,
+  ScheduleColor,
+  TIE_BREAK_KEYS,
+} from "./schemas.js";
 
 export type UserStatus = "active" | "unbound";
 export type TokenStatus = "unbound" | "bound";
@@ -27,6 +35,8 @@ export interface UserDto {
   points?: number;
   /** 暗証番号の状態。管理画面だけに返す */
   pin?: PinStatus;
+  /** ランキング・景品の対象外（幹事など）。対象外のときだけ true。管理画面だけに返す（#397） */
+  excluded?: boolean;
   createdAt: string;
 }
 
@@ -45,9 +55,7 @@ export interface TokenDto {
  * pin_required: 暗証番号が要る（setup が true なら、まだ暗証番号が無いので決めてもらう）
  */
 export type QrLoginResponse =
-  | { status: "bound"; user: UserDto }
-  | { status: "unbound" }
-  | { status: "pin_required"; setup: boolean };
+  { status: "bound"; user: UserDto } | { status: "unbound" } | { status: "pin_required"; setup: boolean };
 
 /** 暗証番号の状態（管理画面だけに返す）。none: 決めていない / set: 決めてある / locked: 間違えすぎてロック中 */
 export type PinStatus = "none" | "set" | "locked";
@@ -77,6 +85,12 @@ export interface MeResponse {
 
 export interface TokensResponse {
   tokens: TokenDto[];
+}
+
+/** 管理者としてログインしているか（GET /admin/me） */
+export interface AdminMeResponse {
+  /** 参加者としてその人の画面を開けるか（デバッグ用。develop とローカルだけ。本番では付かない。#438） */
+  openAsParticipant?: true;
 }
 
 export interface UsersResponse {
@@ -207,8 +221,18 @@ export interface Settings {
   homeRankVisible: boolean;
   /** イベントを終了した後、参加者のホーム画面に自分の順位の景品（画像・名前）を見せるか（終了していない間は見せない） */
   homePrizeVisible: boolean;
+  /**
+   * イベントを終了したとき、参加者のホーム画面で、順位の推移の再生とクラッカーの演出で順位を発表するか（#460）。
+   * 順位の発表（homeRankVisible）がオンのときだけ効く。名前・ポイントは推移の伏せる設定（trendHideNames・trendHidePoints）に従う
+   */
+  homeRaceVisible: boolean;
   /** イベントの日付（YYYY-MM-DD）。空なら日付を決めない（参加者の「いま」は毎日の時刻で判定する） */
   scheduleDate: string;
+  /**
+   * 管理画面の Ranking・Trend の開始時刻（HH:MM）。空なら全期間。日付はイベントの日付（無ければ今日）で、
+   * その日時から後に入ったポイントだけで出す。参加者には返さない（#400・#403）
+   */
+  rankingFromTime: string;
 }
 
 /** 同じポイントのときに比べる項目（一覧は TIE_BREAK_KEYS） */
@@ -218,7 +242,7 @@ export type TieBreakKey = (typeof TIE_BREAK_KEYS)[number];
 export type PointKey = (typeof POINT_KEYS)[number];
 
 /** 参加者に見せるポイントのルール（設定のうち公開してよい部分） */
-export type Rules = Omit<Settings, "moderation"> & {
+export type Rules = Omit<Settings, "moderation" | "rankingFromTime"> & {
   /** イベントを終了した時刻。これより後の出来事はポイントに数えない（受付は続く） */
   eventEndedAt?: string;
 };
@@ -255,6 +279,8 @@ export interface RankingEntryDto {
   epithet: string;
   displayName: string;
   status: UserStatus;
+  /** ランキング・景品の対象外（幹事など）。対象外のときだけ true。参加者に返すランキングには対象外の人が入らない（#397） */
+  excluded?: boolean;
   /** ユーザ管理と同じく、現在の設定で計算したポイント */
   points: number;
   /** 登録時の 0 から現在までの累計ポイント。点が増減した時刻ごとに 1 点、最後は現在の時刻 */
@@ -264,6 +290,8 @@ export interface RankingEntryDto {
 export interface RankingResponse {
   ranking: RankingEntryDto[];
   generatedAt: string;
+  /** 開始時刻を指定したとき（管理画面だけ）、その時刻。ポイント・順位・推移はこの時刻から後の分（#400） */
+  from?: string;
 }
 
 /**
@@ -301,6 +329,14 @@ export interface StandingResponse {
   prizes?: PrizeDto[];
 }
 
+/**
+ * ホームでの発表で再生する、イベントを終了した時点までの全員の推移（#460）。generatedAt は終了した時刻。
+ * me は一覧の中の自分の userId（名前を伏せるときは置き換えた ID）。順位の付かない人（対象外）には無い
+ */
+export interface AnnouncementRaceResponse extends ParticipantRankingResponse {
+  me?: string;
+}
+
 export interface PrizesResponse {
   prizes: PrizeDto[];
 }
@@ -327,6 +363,13 @@ export interface ImageUploadResponse {
   upload: PresignedPost;
 }
 
+/** QR コードのカードの片側に入れる画像（#413）。登録していなければどちらも無い */
+export interface QrImageResponse {
+  imageId?: string;
+  /** 画像の URL（署名付き） */
+  imageUrl?: string;
+}
+
 /** 景品の画像のアップロード（ImageUploadResponse と同じ形） */
 export type PrizeImageUploadResponse = ImageUploadResponse;
 
@@ -345,7 +388,10 @@ export interface ScheduleItemDto {
   color?: ScheduleColor;
   /** 置いた列の名前（列ごとにそろう）。名前の無い列なら無い */
   columnName?: string;
-  /** 紐づけたラウンド（#381。管理画面の一覧だけに付け、参加者には返さない）。ラウンドを消しても残る */
+  /**
+   * 紐づけたラウンド（#381。管理画面の一覧だけに付け、参加者には返さない）。ラウンドを消しても残る。
+   * 付いている項目は、ラウンドの列の項目（#388）
+   */
   roundId?: string;
 }
 
@@ -356,6 +402,11 @@ export interface ScheduleResponse {
   date: string;
   /** ロック中か（管理画面の一覧だけに付ける。ロック中は項目・列・日付を変えられない。#379） */
   locked?: boolean;
+  /**
+   * ラウンドの列の項目（管理画面の一覧だけに付ける。#388）。items（ふつうの列）とは別に持ち、列の番号には数えない。
+   * 列は 0、参加者に見せない
+   */
+  roundItems?: ScheduleItemDto[];
 }
 
 /** スケジュールのロックの切り替えの応答 */
@@ -434,6 +485,19 @@ export interface GameDto {
   majorityPoints: number;
   /** 多数決で、票の最も少ない選択肢を選んだ人に入る点数（0 なら入らない） */
   minorityPoints: number;
+  /** 代表チャレンジで、正解のとき回答者に入る点数（0 なら入らない） */
+  responderPoints: number;
+  /** 代表チャレンジで、不正解のとき観客の全員に入る点数（0 なら入らない） */
+  audiencePoints: number;
+  /**
+   * 代表チャレンジで、何もしなくても全員を観客にするか（#457）。オンなら、判定したときに登録済みの全員（回答者を除く）を観客にする。
+   * オフなら「観客として参加」を押した人だけ。ほかの形式では true
+   */
+  audienceAll: boolean;
+  /** 代表チャレンジで、幹事が承認した回答者。承認するまで無い（下書きに戻すと消える） */
+  responderId?: string;
+  /** 代表チャレンジの判定。終了するまで無い */
+  verdict?: ChallengeVerdict;
   /** 合言葉（管理画面だけ） */
   keyword?: string;
   /** 合言葉の別の正解（管理画面だけ。無ければ空） */
@@ -471,6 +535,8 @@ export interface CurrentGameDto {
   imageUrl?: string;
   /** クイズ・ドボン・多数決の選択肢（画像があれば、その URL）。点数は返さない */
   choices: { choiceId: string; text: string; imageUrl?: string }[];
+  /** 開始した時刻。下書きに戻して開始し直したとき、画面が前の入力を残さないために使う（#452） */
+  openedAt?: string;
   /** クイズ・多数決で自分が選んでいる選択肢 */
   myChoiceId?: string;
   /** ドボンで自分が選んでいる選択肢（選択肢の順） */
@@ -488,6 +554,16 @@ export interface CurrentGameDto {
   myKeywordAttemptsLeft?: number;
   /** 抽選で、自分が参加したか */
   myEntry?: boolean;
+  /**
+   * 代表チャレンジで、自分の参加のしかた。参加していなければ無い。
+   * 回答者が決まった後は、選ばれなかった希望者も観客（audience）になる。
+   * 何もしなくても全員を観客にするゲーム（audienceAll）では、回答者が決まった後は回答者以外の全員が観客になる
+   */
+  myRole?: Exclude<ChallengeRole, "none">;
+  /** 代表チャレンジで、何もしなくても全員を観客にするか（#457）。オンなら「観客として参加」を出さない */
+  audienceAll?: boolean;
+  /** 代表チャレンジで、承認された回答者。決まるまでは無く、その間は問題文と画像も返さない（#427） */
+  responder?: { displayName: string; me: boolean };
 }
 
 /** 投票で選べる人 */
@@ -501,6 +577,18 @@ export interface GameCandidatesResponse {
   candidates: GameCandidateDto[];
 }
 
+/**
+ * イベントの終了と、ホームでの順位・景品の発表の状態（#435）。参加者の画面が、開いたままでも発表に気づくためのもの。
+ * 順位・景品そのものは含めない。終了していなければ空
+ */
+export interface EventAnnouncement {
+  endedAt?: string;
+  homeRankVisible?: boolean;
+  homePrizeVisible?: boolean;
+  /** 結果発表の演出（#460）。終了した後に切り替えても、開いたままの画面が気づけるように入れる */
+  homeRaceVisible?: boolean;
+}
+
 export interface CurrentGameResponse {
   /** 開催中のゲーム（ラウンドなら 1 問目）。無ければ null */
   game: CurrentGameDto | null;
@@ -508,8 +596,10 @@ export interface CurrentGameResponse {
   games: CurrentGameDto[];
   /** 開催中のラウンド（1 問だけを開始しているときは無い） */
   round?: { roundId: string; name: string };
-  /** 開催中のラウンドに制限時間があれば、終了の時刻（#380。1 問ずつ出すラウンドにも付く） */
+  /** 開催中のラウンドに制限時間があれば、その時刻（#380。1 問ずつ出すラウンドでは、今の問題が終わる時刻。#421） */
   endsAt?: string;
+  /** 発表の状態。開催中のゲームがある間は付けない（読み込みを増やさないため） */
+  event?: EventAnnouncement;
 }
 
 /** ラウンド（複数のゲームをまとめて開始・終了する単位） */
@@ -521,9 +611,9 @@ export interface RoundDto {
   /** 入っているゲーム（参加者に出す順） */
   gameIds: string[];
   status: GameStatus;
-  /** 制限時間（開始からの分）。無ければ自動では終了しない（#380） */
-  timeLimitMinutes?: number;
-  /** 開始中で制限時間があれば、終了の時刻（開始の時刻＋制限時間） */
+  /** 制限時間（秒）。1 問ずつ出すなら 1 問ごと（#421）、まとめて出すなら開始から。無ければ自動では終了しない（#380） */
+  timeLimitSeconds?: number;
+  /** 開始中で制限時間があれば、制限時間になる時刻（1 問ずつ出すなら、今の問題が終わる時刻） */
   endsAt?: string;
   openedAt?: string;
   confirmedAt?: string;
@@ -570,6 +660,8 @@ export interface GameAnswerDto {
   text?: string;
   /** 抽選に参加した */
   entry?: boolean;
+  /** 代表チャレンジの参加のしかた（押したもの。none は取り消した人） */
+  role?: ChallengeRole;
   answeredAt: string;
 }
 
@@ -577,6 +669,11 @@ export interface GameAnswerDto {
 export interface GameAnswersResponse {
   game: GameDto;
   answers: GameAnswerDto[];
+  /**
+   * 代表チャレンジで、回答者が決まった後の観客の人数（回答者を除く。ほかの形式と、回答者が決まる前は無い）。
+   * 全員を観客にするゲームでは、判定した後は保存した一覧の人数、判定する前は今の登録者の人数（#457）
+   */
+  audienceCount?: number;
 }
 
 /** 参加者に見せる、自分に点数が入ったゲーム（結果入力なら入った枠、クイズなら選んだ答え） */
@@ -596,9 +693,13 @@ export interface GameResultDto {
   myAnswer?: string;
   /** クイズで、自分の答えが正解だったか */
   myCorrect?: boolean;
+  /** 代表チャレンジの回答者と、正解したか */
+  responder?: { displayName: string; correct: boolean };
+  /** 代表チャレンジで、自分が回答者だったか観客だったか（参加していなければ無い） */
+  myRole?: Exclude<ChallengeRole, "none">;
   /** 自分の結果（例: 3 位（予想 42）、2 番目に正解、1 等に当選、優勝、当たり 3 個、ドボン）。入らなかったときは無い */
   myResult?: string;
-  /** 結果（入った人。結果入力は枠ごと、数値予想・投票・合言葉・抽選は点数が入った順位ごと。クイズは無い） */
+  /** 結果（入った人。結果入力は枠ごと、数値予想・投票・合言葉・抽選は点数が入った順位ごと。クイズ・代表チャレンジは無い） */
   winners: { label: string; names: string[] }[];
 }
 
@@ -617,7 +718,7 @@ export interface GameResultsResponse {
 
 export interface GameAwardDto {
   gameName: string;
-  /** 結果入力なら枠の名前、クイズなら選んだ選択肢、ドボンなら「当たり N 個」か「ドボン」、多数決なら多数派・少数派と選んだ選択肢（例: 多数派（犬派））、数値予想なら順位と答えた数（例: 3 位（予想 42））、投票なら順位と票数（例: 1 位（5 票））か「投票」、合言葉なら正解した順（例: 3 番目に正解）、抽選なら当たった範囲（例: 2〜5 等に当選） */
+  /** 結果入力なら枠の名前、クイズなら選んだ選択肢、ドボンなら「当たり N 個」か「ドボン」、多数決なら多数派・少数派と選んだ選択肢（例: 多数派（犬派））、数値予想なら順位と答えた数（例: 3 位（予想 42））、投票なら順位と票数（例: 1 位（5 票））か「投票」、合言葉なら正解した順（例: 3 番目に正解）、抽選なら当たった範囲（例: 2〜5 等に当選）、代表チャレンジなら「回答者（正解）」か「観客（回答者が不正解）」 */
   slotName: string;
   points: number;
 }

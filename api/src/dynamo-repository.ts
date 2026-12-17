@@ -13,19 +13,25 @@ import {
   type QueryCommandInput,
   TransactWriteCommand,
   UpdateCommand,
+  type UpdateCommandInput,
 } from "@aws-sdk/lib-dynamodb";
 import {
+  CHALLENGE_ROLES,
+  CHALLENGE_VERDICTS,
+  type ChallengeVerdict,
   GAME_FORMATS,
   type GameFormat,
   type GameStatus,
   isScheduleColor,
   type PhotoStatus,
+  readTimeLimitSeconds,
   type Settings,
   TIE_BREAK_KEYS,
   type TieBreakKey,
 } from "@partally/shared";
 import {
   type AdminLoginAttempt,
+  type ChallengeJudgement,
   DEFAULT_SETTINGS,
   EpithetTakenError,
   type EventEndRecord,
@@ -78,6 +84,7 @@ export const keys = {
   settings: { PK: "SETTINGS", SK: "GLOBAL" },
   eventEnd: { PK: "EVENT", SK: "END" },
   scheduleLock: { PK: "SCHEDULE_LOCK", SK: "GLOBAL" },
+  qrImage: { PK: "QR_IMAGE", SK: "GLOBAL" },
   tokenLabelCounter: { PK: "COUNTER", SK: "TOKEN_LABEL" },
 };
 
@@ -87,6 +94,12 @@ const BATCH_WRITE_MAX = 25;
 /** 管理者のログインの試行回数の記録をまとめるパーティション（解除のときにまとめて消す） */
 const ADMIN_LOGIN_PK = "ADMIN_LOGIN";
 const BATCH_GET_MAX = 100;
+
+/** 下書きに戻したゲームの答えを消すときに、同時に送る数 */
+const CLEAR_ANSWERS_PARALLEL = 25;
+
+/** gameStatusUpdate が statusUpdate にそのまま渡す項目 */
+type GameStatusUpdateRest = [at: string, drawOrder?: string[], confirmedAt?: string, judgement?: ChallengeJudgement];
 
 export class DynamoRepository implements Repository {
   constructor(
@@ -208,11 +221,17 @@ export class DynamoRepository implements Repository {
       sets.push("epithet = :epithet");
       values[":epithet"] = changes.epithet;
     }
+    // 対象外のときだけ true を持ち、外したら項目ごと消す（#397）
+    if (changes.excluded === true) {
+      sets.push("excluded = :excluded");
+      values[":excluded"] = true;
+    }
+    const removes = changes.excluded === false ? " REMOVE excluded" : "";
 
     const userUpdate = {
       TableName: this.tableName,
       Key: keys.user(userId),
-      UpdateExpression: `SET ${sets.join(", ")}`,
+      UpdateExpression: `SET ${sets.join(", ")}${removes}`,
       ConditionExpression: "attribute_exists(PK)",
       ExpressionAttributeNames: changes.name !== undefined ? { "#name": "name" } : undefined,
       ExpressionAttributeValues: values,
@@ -263,7 +282,12 @@ export class DynamoRepository implements Repository {
       if (failed?.[0] || failed?.[1]) throw new NotFoundError();
       throw e;
     }
-    return { ...current, ...definedOnly(changes), updatedAt };
+    // 対象外は true のときだけ持つ（false なら属性ごと消したので、返すユーザにも残さない。#397）
+    const { excluded, ...rest } = changes;
+    const updated: UserRecord = { ...current, ...definedOnly(rest), updatedAt };
+    if (excluded === true) updated.excluded = true;
+    else if (excluded === false) delete updated.excluded;
+    return updated;
   }
 
   async setUserPin(userId: string, pinHash: string, onlyIfUnset: boolean) {
@@ -810,6 +834,13 @@ export class DynamoRepository implements Repository {
     return (await this.queryGsi1("SCHEDULE")).map(toScheduleItemRecord);
   }
 
+  async getScheduleItem(itemId: string) {
+    const { Item } = await this.client.send(
+      new GetCommand({ TableName: this.tableName, Key: keys.scheduleItem(itemId), ConsistentRead: true }),
+    );
+    return Item ? toScheduleItemRecord(Item) : undefined;
+  }
+
   async updateScheduleItem(itemId: string, changes: ScheduleItemChanges, updatedAt: string) {
     // 列・見せるかは、省いたら今のまま
     const column = changes.column === undefined ? "" : ", #column = :column";
@@ -958,6 +989,8 @@ export class DynamoRepository implements Repository {
       "voterPoints = :voterPoints",
       "majorityPoints = :majorityPoints",
       "minorityPoints = :minorityPoints",
+      "responderPoints = :responderPoints",
+      "audiencePoints = :audiencePoints",
       "updatedAt = :updatedAt",
     ];
     const remove: string[] = [];
@@ -968,6 +1001,8 @@ export class DynamoRepository implements Repository {
     else remove.push("correctNumber");
     if (changes.overIsOut) set.push("overIsOut = :overIsOut");
     else remove.push("overIsOut");
+    if (changes.audienceAll === false) set.push("audienceAll = :audienceAll");
+    else remove.push("audienceAll");
     if (changes.keyword !== undefined) set.push("keyword = :keyword");
     else remove.push("keyword");
     if (changes.keywordAliases?.length) set.push("keywordAliases = :keywordAliases");
@@ -992,9 +1027,12 @@ export class DynamoRepository implements Repository {
             ":voterPoints": changes.voterPoints,
             ":majorityPoints": changes.majorityPoints,
             ":minorityPoints": changes.minorityPoints,
+            ":responderPoints": changes.responderPoints,
+            ":audiencePoints": changes.audiencePoints,
             ...(changes.imageId ? { ":imageId": changes.imageId } : {}),
             ...(changes.correctNumber !== undefined ? { ":correctNumber": changes.correctNumber } : {}),
             ...(changes.overIsOut ? { ":overIsOut": true } : {}),
+            ...(changes.audienceAll === false ? { ":audienceAll": false } : {}),
             ...(changes.keyword !== undefined ? { ":keyword": changes.keyword } : {}),
             ...(changes.keywordAliases?.length ? { ":keywordAliases": changes.keywordAliases } : {}),
             ...(changes.keywordMaxAttempts !== undefined ? { ":keywordMaxAttempts": changes.keywordMaxAttempts } : {}),
@@ -1019,31 +1057,117 @@ export class DynamoRepository implements Repository {
     to: GameStatus,
     at: string,
     drawOrder?: string[],
+    confirmedAt = at,
+    judgement?: ChallengeJudgement,
   ) {
     const set = ["#status = :to", "updatedAt = :at"];
+    // 確定から戻すときは、確定した時刻・抽選の順番を消す。下書きに戻したら、代表チャレンジの回答者は選び直す（判定と観客の一覧も消す）
+    const remove = [
+      ...(from === "confirmed" ? ["confirmedAt", "drawOrder"] : []),
+      ...(to === "draft" ? ["responderId", "verdict", "audienceIds"] : []),
+    ];
     if (to === "open") set.push("openedAt = :at");
-    if (to === "confirmed") set.push("confirmedAt = :at");
+    const ownTime = to === "confirmed" && confirmedAt !== at;
+    if (to === "confirmed") set.push(ownTime ? "confirmedAt = :confirmedAt" : "confirmedAt = :at");
     const withDraw = to === "confirmed" && drawOrder !== undefined;
     if (withDraw) set.push("drawOrder = :drawOrder");
+    if (judgement) set.push("verdict = :verdict");
+    // 観客の一覧は最初に判定したときだけ保存する（#457）
+    const withAudience = judgement?.audienceIds !== undefined;
+    if (withAudience) set.push("audienceIds = if_not_exists(audienceIds, :audienceIds)");
     return {
       TableName: this.tableName,
       Key: key,
-      // 確定から戻すときは、確定した時刻と抽選の順番を消す
-      UpdateExpression: `SET ${set.join(", ")}${from === "confirmed" ? " REMOVE confirmedAt, drawOrder" : ""}`,
-      ConditionExpression: "#status = :from",
+      UpdateExpression: `SET ${set.join(", ")}${remove.length ? ` REMOVE ${remove.join(", ")}` : ""}`,
+      ConditionExpression: `#status = :from${judgement ? " AND responderId = :responderId" : ""}`,
       ExpressionAttributeNames: { "#status": "status" },
       ExpressionAttributeValues: {
         ":to": to,
         ":from": from,
         ":at": at,
+        ...(ownTime ? { ":confirmedAt": confirmedAt } : {}),
         ...(withDraw ? { ":drawOrder": drawOrder } : {}),
+        ...(judgement ? { ":verdict": judgement.verdict, ":responderId": judgement.responderId } : {}),
+        ...(withAudience ? { ":audienceIds": judgement?.audienceIds } : {}),
       },
     };
   }
 
-  async changeGameStatus(gameId: string, from: GameStatus, to: GameStatus, at: string, drawOrder?: string[]) {
+  /** ゲームの状態の更新。開始するときは、この時刻からの答えだけを数えるように記録する（#452） */
+  private gameStatusUpdate(gameId: string, from: GameStatus, to: GameStatus, ...rest: GameStatusUpdateRest) {
+    const update = this.statusUpdate(keys.game(gameId), from, to, ...rest);
+    // 開始は下書きからだけなので REMOVE は付かない
+    if (to === "open") update.UpdateExpression += ", answersFrom = :at";
+    return update;
+  }
+
+  async setResponder(gameId: string, from: string | undefined, to: string | undefined, at: string) {
+    return this.updateChallenge(gameId, {
+      UpdateExpression: `SET updatedAt = :at${to === undefined ? " REMOVE responderId" : ", responderId = :responder"}`,
+      ConditionExpression: `#status = :open AND attribute_not_exists(verdict) AND ${from === undefined ? "attribute_not_exists(responderId)" : "responderId = :from"}`,
+      ExpressionAttributeValues: {
+        ":at": at,
+        ":open": "open",
+        ...(from === undefined ? {} : { ":from": from }),
+        ...(to === undefined ? {} : { ":responder": to }),
+      },
+    });
+  }
+
+  async setVerdict(
+    gameId: string,
+    from: Pick<ChallengeJudgement, "responderId"> & { verdict: ChallengeVerdict | undefined },
+    verdict: ChallengeVerdict,
+    at: string,
+    audienceIds?: string[],
+  ) {
+    return this.updateChallenge(gameId, {
+      // 観客の一覧は最初に判定したときだけ保存する（#457）
+      UpdateExpression: `SET updatedAt = :at, verdict = :verdict${audienceIds ? ", audienceIds = if_not_exists(audienceIds, :audienceIds)" : ""}`,
+      ConditionExpression: `#status <> :draft AND responderId = :responderId AND ${from.verdict === undefined ? "attribute_not_exists(verdict)" : "verdict = :from"}`,
+      ExpressionAttributeValues: {
+        ":at": at,
+        ":verdict": verdict,
+        ":draft": "draft",
+        ":responderId": from.responderId,
+        ...(from.verdict === undefined ? {} : { ":from": from.verdict }),
+        ...(audienceIds ? { ":audienceIds": audienceIds } : {}),
+      },
+    });
+  }
+
+  /** 代表チャレンジの回答者・判定を、条件に合うときだけ変える */
+  private async updateChallenge(
+    gameId: string,
+    update: Pick<UpdateCommandInput, "UpdateExpression" | "ConditionExpression" | "ExpressionAttributeValues">,
+  ) {
+    try {
+      const { Attributes } = await this.client.send(
+        new UpdateCommand({
+          TableName: this.tableName,
+          Key: keys.game(gameId),
+          ...update,
+          ExpressionAttributeNames: { "#status": "status" },
+          ReturnValues: "ALL_NEW",
+        }),
+      );
+      return toGameRecord(Attributes!);
+    } catch (e) {
+      if (!isConditionalCheckFailed(e)) throw e;
+      throw (await this.getGame(gameId)) ? new InvalidStateError() : new NotFoundError();
+    }
+  }
+
+  async changeGameStatus(
+    gameId: string,
+    from: GameStatus,
+    to: GameStatus,
+    at: string,
+    drawOrder?: string[],
+    judgement?: ChallengeJudgement,
+  ) {
     if (from === to) throw new InvalidStateError();
-    const update = this.statusUpdate(keys.game(gameId), from, to, at, drawOrder);
+    const update = this.gameStatusUpdate(gameId, from, to, at, drawOrder, at, judgement);
     try {
       if (to === "open") {
         // 開催中の印を「無いこと」を条件に作り、開催中を 1 つに限る（クイズの出題中と同じ）
@@ -1155,12 +1279,17 @@ export class DynamoRepository implements Repository {
       set.push("#position = :position");
       values[":position"] = changes.position;
     }
-    // 制限時間は、null なら項目ごと消す
-    if (typeof changes.timeLimitMinutes === "number") {
-      set.push("timeLimitMinutes = :limit");
-      values[":limit"] = changes.timeLimitMinutes;
+    // 制限時間は、null なら項目ごと消す。変えるときは、前の版が「分」で保存した項目も消す（#444）
+    if (typeof changes.timeLimitSeconds === "number") {
+      set.push("timeLimitSeconds = :limit");
+      values[":limit"] = changes.timeLimitSeconds;
     }
-    const remove = changes.timeLimitMinutes === null ? " REMOVE timeLimitMinutes" : "";
+    const remove =
+      changes.timeLimitSeconds === null
+        ? " REMOVE timeLimitSeconds, timeLimitMinutes"
+        : changes.timeLimitSeconds !== undefined
+          ? " REMOVE timeLimitMinutes"
+          : "";
     try {
       const { Attributes } = await this.client.send(
         new UpdateCommand({
@@ -1246,7 +1375,7 @@ export class DynamoRepository implements Repository {
             ...(marker ? [marker] : []),
             { Update: roundUpdate },
             ...round.gameIds.map((gameId) => ({
-              Update: this.statusUpdate(keys.game(gameId), from, to, at, drawOrders[gameId]),
+              Update: this.gameStatusUpdate(gameId, from, to, at, drawOrders[gameId]),
             })),
           ],
         }),
@@ -1298,7 +1427,7 @@ export class DynamoRepository implements Repository {
             : { Delete: { TableName: this.tableName, Key: keys.openGame, ...expectMarker } };
     // ラウンドは、状態を変えないときも、中身と状態が読んだときのままであることを条件に更新の時刻を変える
     const roundUpdate = step.round
-      ? this.statusUpdate(keys.round(round.roundId), step.round.from, step.round.to, at)
+      ? this.statusUpdate(keys.round(round.roundId), step.round.from, step.round.to, at, undefined, step.confirmedAt)
       : {
           TableName: this.tableName,
           Key: keys.round(round.roundId),
@@ -1307,8 +1436,16 @@ export class DynamoRepository implements Repository {
           ExpressionAttributeNames: { "#status": "status" },
           ExpressionAttributeValues: { ":at": at, ":from": round.status } as Record<string, unknown>,
         };
-    roundUpdate.ConditionExpression = "#status = :from AND gameIds = :gameIds";
-    (roundUpdate.ExpressionAttributeValues as Record<string, unknown>)[":gameIds"] = round.gameIds;
+    const values = roundUpdate.ExpressionAttributeValues as Record<string, unknown>;
+    values[":gameIds"] = round.gameIds;
+    // 最後に問題を出した時刻も、読んだときのままであること（先に次の問題へ進んでいたら、その問題を終えない）
+    const { questionOpenedAt } = round;
+    roundUpdate.ConditionExpression = `#status = :from AND gameIds = :gameIds AND ${
+      questionOpenedAt ? "questionOpenedAt = :questionOpenedAt" : "attribute_not_exists(questionOpenedAt)"
+    }`;
+    if (questionOpenedAt) values[":questionOpenedAt"] = questionOpenedAt;
+    // 問題を出すとき（REMOVE は付かない）は、その時刻も変える
+    if (step.games.some((g) => g.to === "open")) roundUpdate.UpdateExpression += ", questionOpenedAt = :at";
     try {
       await this.transactWithRetry(
         new TransactWriteCommand({
@@ -1316,7 +1453,7 @@ export class DynamoRepository implements Repository {
             ...(markerItem ? [markerItem] : []),
             { Update: roundUpdate },
             ...step.games.map((g) => ({
-              Update: this.statusUpdate(keys.game(g.gameId), g.from, g.to, at, g.drawOrder),
+              Update: this.gameStatusUpdate(g.gameId, g.from, g.to, at, g.drawOrder, step.confirmedAt),
             })),
           ],
         }),
@@ -1369,7 +1506,12 @@ export class DynamoRepository implements Repository {
       expected === undefined
         ? {}
         : expected.answeredAt === undefined
-          ? { ConditionExpression: "attribute_not_exists(PK)" }
+          ? expected.staleBefore === undefined
+            ? { ConditionExpression: "attribute_not_exists(PK)" }
+            : {
+                ConditionExpression: "attribute_not_exists(PK) OR answeredAt < :staleBefore",
+                ExpressionAttributeValues: { ":staleBefore": expected.staleBefore },
+              }
           : {
               ConditionExpression: `answeredAt = :expected${missCheck?.expression ?? ""}`,
               ExpressionAttributeValues: { ":expected": expected.answeredAt, ...missCheck?.values },
@@ -1416,6 +1558,29 @@ export class DynamoRepository implements Repository {
     return (await this.queryGsi1(`GANSWERS#${gameId}`)).map(toGameAnswerRecord);
   }
 
+  async clearGameAnswers(gameId: string, before: string) {
+    const answers = (await this.listGameAnswersByGame(gameId)).filter((a) => a.answeredAt <= before);
+    // 一覧を読んだ後に開始し直して付いた新しい答えは消さないよう、1 件ずつ時刻を条件に消す（まとめて消す操作には条件を付けられない）
+    for (let i = 0; i < answers.length; i += CLEAR_ANSWERS_PARALLEL) {
+      await Promise.all(
+        answers.slice(i, i + CLEAR_ANSWERS_PARALLEL).map(async (a) => {
+          try {
+            await this.client.send(
+              new DeleteCommand({
+                TableName: this.tableName,
+                Key: keys.gameAnswer(a.userId, gameId),
+                ConditionExpression: "answeredAt <= :before",
+                ExpressionAttributeValues: { ":before": before },
+              }),
+            );
+          } catch (e) {
+            if (!isConditionalCheckFailed(e)) throw e;
+          }
+        }),
+      );
+    }
+  }
+
   async getSettings(): Promise<Settings> {
     const { Item } = await this.client.send(new GetCommand({ TableName: this.tableName, Key: keys.settings }));
     const stored = Object.fromEntries(
@@ -1429,6 +1594,22 @@ export class DynamoRepository implements Repository {
 
   async putSettings(settings: Settings) {
     await this.client.send(new PutCommand({ TableName: this.tableName, Item: { ...keys.settings, ...settings } }));
+  }
+
+  async getQrImageId(): Promise<string | undefined> {
+    const { Item } = await this.client.send(
+      new GetCommand({ TableName: this.tableName, Key: keys.qrImage, ConsistentRead: true }),
+    );
+    return Item?.imageId;
+  }
+
+  async setQrImageId(imageId: string | undefined, at: string) {
+    await this.client.send(
+      new PutCommand({
+        TableName: this.tableName,
+        Item: { ...keys.qrImage, ...(imageId ? { imageId } : {}), updatedAt: at },
+      }),
+    );
   }
 
   async getScheduleLocked(): Promise<boolean> {
@@ -1609,6 +1790,7 @@ function toPrizeRecord(item: Record<string, unknown>): PrizeRecord {
 }
 
 function toRoundRecord(item: Record<string, unknown>): RoundRecord {
+  const timeLimitSeconds = readTimeLimitSeconds(item);
   return {
     roundId: item.roundId as string,
     name: item.name as string,
@@ -1620,7 +1802,8 @@ function toRoundRecord(item: Record<string, unknown>): RoundRecord {
     openedAt: item.openedAt as string | undefined,
     confirmedAt: item.confirmedAt as string | undefined,
     ...(item.mode === "sequential" ? { mode: "sequential" as const } : {}),
-    ...(typeof item.timeLimitMinutes === "number" ? { timeLimitMinutes: item.timeLimitMinutes } : {}),
+    ...(timeLimitSeconds !== undefined ? { timeLimitSeconds } : {}),
+    ...(typeof item.questionOpenedAt === "string" ? { questionOpenedAt: item.questionOpenedAt } : {}),
   };
 }
 
@@ -1650,6 +1833,12 @@ function toGameRecord(item: Record<string, unknown>): GameRecord {
     voterPoints: Number(item.voterPoints ?? 0),
     majorityPoints: Number(item.majorityPoints ?? 0),
     minorityPoints: Number(item.minorityPoints ?? 0),
+    responderPoints: Number(item.responderPoints ?? 0),
+    audiencePoints: Number(item.audiencePoints ?? 0),
+    audienceAll: item.audienceAll === false ? false : undefined,
+    audienceIds: Array.isArray(item.audienceIds) ? (item.audienceIds as unknown[]).map(String) : undefined,
+    responderId: item.responderId as string | undefined,
+    verdict: CHALLENGE_VERDICTS.find((v) => v === item.verdict),
     keyword: item.keyword as string | undefined,
     keywordAliases: Array.isArray(item.keywordAliases) ? (item.keywordAliases as unknown[]).map(String) : undefined,
     keywordMaxAttempts: item.keywordMaxAttempts === undefined ? undefined : Number(item.keywordMaxAttempts),
@@ -1663,6 +1852,7 @@ function toGameRecord(item: Record<string, unknown>): GameRecord {
     createdAt: item.createdAt as string,
     updatedAt: item.updatedAt as string,
     openedAt: item.openedAt as string | undefined,
+    answersFrom: item.answersFrom as string | undefined,
     confirmedAt: item.confirmedAt as string | undefined,
   };
 }
@@ -1677,6 +1867,7 @@ function toGameAnswerRecord(item: Record<string, unknown>): GameAnswerRecord {
     targetUserId: item.targetUserId as string | undefined,
     text: item.text as string | undefined,
     entry: item.entry === true ? true : undefined,
+    role: CHALLENGE_ROLES.find((r) => r === item.role),
     missCount: item.missCount === undefined ? undefined : Number(item.missCount),
     answeredAt: item.answeredAt as string,
   };
@@ -1773,6 +1964,7 @@ function toUserRecord(item: Record<string, unknown>): UserRecord {
     favoritesReceived: Number(item.favoritesReceived ?? 0),
     ...(typeof item.pinHash === "string" ? { pinHash: item.pinHash } : {}),
     ...(item.pinFailures === undefined || item.pinFailures === null ? {} : { pinFailures: Number(item.pinFailures) }),
+    ...(item.excluded === true ? { excluded: true } : {}),
     createdAt: item.createdAt as string,
     updatedAt: item.updatedAt as string,
   };

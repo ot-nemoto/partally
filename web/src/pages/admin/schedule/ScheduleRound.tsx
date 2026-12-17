@@ -3,7 +3,14 @@ import { Link } from "react-router-dom";
 import { Modal } from "../../../components/Modal";
 import { formatRemaining, useRemainingMs } from "../../../components/RoundTimer";
 import { useLang, useT } from "../../../i18n";
-import { ROUND_STATUS_LABEL, RoundControls, roundPauseLabel, roundView, useRoundActions } from "../games/roundActions";
+import {
+  ROUND_STATUS_LABEL,
+  RoundChallenge,
+  RoundControls,
+  RoundStopButtons,
+  roundView,
+  useRoundActions,
+} from "../games/roundActions";
 
 /**
  * スケジュールのブロックに出す、紐づけたラウンドの状態（#381）。名前・状態と、開催中なら進み具合・残り時間。
@@ -40,8 +47,8 @@ export function BlockRoundStatus(props: { round: RoundDto | undefined; games: Ga
 }
 
 /**
- * 紐づけたラウンドの操作（#381）。ラウンドの画面のカードと同じ操作（開始・次の問題へ・中断・ラウンドを中断・終了・終了の取り消し）と
- * 確認の文言を使う。ロック中も操作できる（ロックで止めるのはスケジュールの変更だけ）。ロック中でなければ、項目の編集も開ける
+ * 紐づけたラウンドの操作（#381）。ラウンドの画面のカードと同じ操作（開始・次の問題へ・終了・ここで終了・下書きに戻す）と
+ * 確認の文言を使う。代表チャレンジの承認・判定もここでできる（#441）。ロック中も操作できる（ロックで止めるのはスケジュールの変更だけ）。ロック中でなければ、項目の編集も開ける
  */
 export function ScheduleRoundDialog(props: {
   item: ScheduleItemDto;
@@ -69,8 +76,8 @@ export function ScheduleRoundDialog(props: {
         {!round || !view ? (
           <p className="error">
             {t(
-              "紐づけたラウンドが見つかりません（削除された可能性があります）。項目の編集で紐づけ直してください。",
-              "The linked round wasn’t found (it may have been deleted). Link another round by editing the item.",
+              "紐づけたラウンドが見つかりません（削除された可能性があります）。項目の編集でラウンドを選び直すか、項目を削除してください。",
+              "The linked round wasn’t found (it may have been deleted). Edit the item to choose another round, or delete it.",
             )}
           </p>
         ) : (
@@ -80,9 +87,10 @@ export function ScheduleRoundDialog(props: {
               view={view}
               actions={actions}
               hasOpen={props.hasOpen}
-              onTimeUp={() => void props.onChanged()}
+              onTimeUp={props.onChanged}
             />
             <h3 className="game-name">{round.name}</h3>
+            <RoundChallenge round={round} view={view} actions={actions} />
             {view.games.length === 0 ? (
               <p className="muted small">{t("まだゲームが入っていません。", "No games yet.")}</p>
             ) : (
@@ -90,7 +98,7 @@ export function ScheduleRoundDialog(props: {
                 {view.games.map((g) => (
                   <li key={g.gameId}>
                     {g.name}
-                    {view.sequential && round.status === "open" && g.status !== "draft" && (
+                    {view.markOf(g) && (
                       <span className={`status status-${g.status} small`}>
                         {g.status === "open" ? t("出題中", "Live") : t("終了", "Ended")}
                       </span>
@@ -100,19 +108,10 @@ export function ScheduleRoundDialog(props: {
               </ol>
             )}
             <div className="actions game-actions">
-              {round.status === "open" && (
-                <button
-                  type="button"
-                  className="game-actions-left"
-                  onClick={() => actions.pause(round, view)}
-                  disabled={busy}
-                >
-                  {roundPauseLabel(view)}
-                </button>
-              )}
+              <RoundStopButtons round={round} view={view} actions={actions} />
               {round.status === "confirmed" && (
-                <button type="button" onClick={() => actions.undo(round)} disabled={busy}>
-                  {t("終了を取り消す", "Undo end")}
+                <button type="button" onClick={() => actions.toDraft(round, view)} disabled={busy}>
+                  {t("下書きに戻す", "Back to draft")}
                 </button>
               )}
             </div>

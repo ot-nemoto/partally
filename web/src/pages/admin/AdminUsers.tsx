@@ -1,12 +1,12 @@
-import type { PinStatus, UserDto, UserResponse, UsersResponse } from "@partally/shared";
+import type { AdminMeResponse, PinStatus, UserDto, UserResponse, UsersResponse } from "@partally/shared";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { api, errorMessage } from "../../api";
 import { confirmDialog } from "../../components/ConfirmDialog";
 import { Modal } from "../../components/Modal";
 import { PageTitle } from "../../components/PageTitle";
 import { StatusFilter, useShownStatuses } from "../../components/StatusFilter";
-import { useOnReload } from "../../hooks/useReload";
-import { useT } from "../../i18n";
+import { SwitchField } from "../../components/SwitchField";
+import { useNames, useT } from "../../i18n";
 
 const PIN_LABEL: Record<PinStatus, [ja: string, en: string]> = {
   none: ["未設定", "Not set"],
@@ -36,6 +36,7 @@ const DETAIL_VALUE: Record<DetailColumn, (u: UserDto) => number | undefined> = {
 
 export function AdminUsers() {
   const t = useT();
+  const tn = useNames();
   const { shown, toggle } = useShownStatuses("partally.admin.userColumns", DETAIL_COLUMNS, {
     initial: [],
     scrollToTop: false,
@@ -59,7 +60,36 @@ export function AdminUsers() {
   }, []);
 
   useEffect(load, [load]);
-  useOnReload(load);
+
+  // 「この人で開く」を使える環境か（develop とローカルだけ。#438）。読めなければ出さない
+  const [canOpen, setCanOpen] = useState(false);
+  useEffect(() => {
+    api<AdminMeResponse>("GET", "/admin/me")
+      .then((res) => setCanOpen(res.openAsParticipant === true))
+      .catch(() => undefined);
+  }, []);
+
+  /** その参加者としてログインし、ホームを新しいタブで開く（デバッグ用。管理画面のログインはそのまま） */
+  async function openAs(user: UserDto) {
+    // 応答を待ってから開くとポップアップとして止められるので、先に空のタブを開いておく
+    const tab = window.open("", "_blank");
+    if (!tab) {
+      alert(
+        t(
+          "新しいタブを開けませんでした。ブラウザでポップアップを許可してください。",
+          "Couldn’t open a new tab. Allow pop-ups in your browser.",
+        ),
+      );
+      return;
+    }
+    try {
+      await api("POST", `/admin/users/${user.userId}/open`);
+      tab.location.replace("/");
+    } catch (e) {
+      tab.close();
+      alert(errorMessage(e));
+    }
+  }
 
   function replace(user: UserDto) {
     setUsers((prev) => prev?.map((u) => (u.userId === user.userId ? user : u)));
@@ -69,8 +99,8 @@ export function AdminUsers() {
     if (
       !(await confirmDialog(
         t(
-          `${user.displayName} と QR コードの紐づけを解除します。\n本人は再ログインできなくなり、その QR は新規登録用に戻ります。よろしいですか？`,
-          `Unlink ${user.displayName} from the QR code?\nThey won’t be able to log in again, and the QR code goes back to unused.`,
+          `${tn.name(user.displayName)} と QR コードの紐づけを解除します。\n本人は再ログインできなくなり、その QR は新規登録用に戻ります。よろしいですか？`,
+          `Unlink ${tn.name(user.displayName)} from the QR code?\nThey won’t be able to log in again, and the QR code goes back to unused.`,
         ),
       ))
     ) {
@@ -89,8 +119,8 @@ export function AdminUsers() {
     if (
       !(await confirmDialog(
         t(
-          `${user.displayName} の暗証番号のロックを解除します。よろしいですか？`,
-          `Unlock the PIN of ${user.displayName}?`,
+          `${tn.name(user.displayName)} の暗証番号のロックを解除します。よろしいですか？`,
+          `Unlock the PIN of ${tn.name(user.displayName)}?`,
         ),
       ))
     )
@@ -107,8 +137,8 @@ export function AdminUsers() {
     if (
       !(await confirmDialog(
         t(
-          `${user.displayName} の暗証番号を消します。\n次にログインしていない端末で QR コードを読み込んだ人が、新しい暗証番号を決められます。本人がその場で読み込むときに消してください。よろしいですか？`,
-          `Clear the PIN of ${user.displayName}?\nThe next person to scan the QR code on a device that isn’t logged in can set a new PIN, so do this only while they scan it in front of you.`,
+          `${tn.name(user.displayName)} の暗証番号を消します。\n次にログインしていない端末で QR コードを読み込んだ人が、新しい暗証番号を決められます。本人がその場で読み込むときに消してください。よろしいですか？`,
+          `Clear the PIN of ${tn.name(user.displayName)}?\nThe next person to scan the QR code on a device that isn’t logged in can set a new PIN, so do this only while they scan it in front of you.`,
         ),
       ))
     ) {
@@ -157,7 +187,7 @@ export function AdminUsers() {
           <tbody>
             {users?.map((u) => (
               <tr key={u.userId} className={u.status === "unbound" ? "dimmed" : undefined}>
-                <td>{u.displayName}</td>
+                <td>{tn.name(u.displayName)}</td>
                 <td className="num">
                   <strong>{u.points}</strong>
                 </td>
@@ -166,7 +196,10 @@ export function AdminUsers() {
                     {DETAIL_VALUE[c](u)}
                   </td>
                 ))}
-                <td>{u.status === "active" ? t("登録済み", "Active") : t("解除済み", "Unlinked")}</td>
+                <td>
+                  {u.status === "active" ? t("登録済み", "Active") : t("解除済み", "Unlinked")}
+                  {u.excluded && <span className="user-excluded">{t("・幹事", " · organizer")}</span>}
+                </td>
                 <td className={u.pin === "locked" ? "pin-locked nowrap" : "nowrap"}>
                   {u.status === "active" && u.pin ? t(...PIN_LABEL[u.pin]) : ""}
                 </td>
@@ -175,6 +208,11 @@ export function AdminUsers() {
                     <button type="button" onClick={() => setEditing(u)}>
                       {t("編集", "Edit")}
                     </button>
+                    {canOpen && u.status === "active" && (
+                      <button type="button" onClick={() => void openAs(u)}>
+                        {t("この人で開く", "Open as")}
+                      </button>
+                    )}
                     {u.status === "active" && u.pin === "locked" && (
                       <button type="button" onClick={() => unlockPin(u)}>
                         {t("ロック解除", "Unlock")}
@@ -215,6 +253,7 @@ function EditUserDialog(props: { user: UserDto; onClose: () => void; onSaved: (u
   const t = useT();
   const [name, setName] = useState(props.user.name);
   const [epithet, setEpithet] = useState(props.user.epithet);
+  const [excluded, setExcluded] = useState(props.user.excluded === true);
   const [error, setError] = useState<string>();
   const [saving, setSaving] = useState(false);
 
@@ -223,7 +262,11 @@ function EditUserDialog(props: { user: UserDto; onClose: () => void; onSaved: (u
     setSaving(true);
     setError(undefined);
     try {
-      const res = await api<UserResponse>("PATCH", `/admin/users/${props.user.userId}`, { name, epithet });
+      const res = await api<UserResponse>("PATCH", `/admin/users/${props.user.userId}`, {
+        name,
+        epithet,
+        excluded,
+      });
       props.onSaved(res.user);
     } catch (err) {
       setError(errorMessage(err));
@@ -233,7 +276,12 @@ function EditUserDialog(props: { user: UserDto; onClose: () => void; onSaved: (u
   }
 
   return (
-    <Modal className="dialog" label={t("ユーザの編集", "Edit user")} onClose={props.onClose} closable={!saving}>
+    <Modal
+      className="dialog user-dialog"
+      label={t("ユーザの編集", "Edit user")}
+      onClose={props.onClose}
+      closable={!saving}
+    >
       <form className="card" onSubmit={onSubmit}>
         <h2>{t("ユーザの編集", "Edit user")}</h2>
         <label className="field">
@@ -244,6 +292,18 @@ function EditUserDialog(props: { user: UserDto; onClose: () => void; onSaved: (u
           <span>{t("名前", "Name")}</span>
           <input value={name} onChange={(e) => setName(e.target.value)} maxLength={20} required />
         </label>
+        <SwitchField
+          label={t(
+            "ランキング・景品の対象外にする（幹事など）",
+            "Leave out of the ranking and prizes (organizers, etc.)",
+          )}
+          description={t(
+            "ゲームや写真にはこれまでどおり参加でき、ポイントも数えます。参加者に見せるランキング・推移には出ず、景品の順位は次の人から繰り上げて数えます。",
+            "They can still play and post, and their points are counted. They are hidden from the ranking and trend shown to participants, and prize positions skip them.",
+          )}
+          checked={excluded}
+          onChange={setExcluded}
+        />
         {error && <p className="error">{error}</p>}
         <div className="buttons">
           <button type="button" onClick={props.onClose} disabled={saving}>

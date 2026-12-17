@@ -93,8 +93,14 @@ export function Privacy() {
         </li>
         <li>
           {t(
-            "ゲームの結果を公開したとき：ゲームごとに、点数が入った人のお名前と二つ名（優勝などの枠、上位の順位、合言葉に正解した人、抽選の当選、票が入った人など。クイズでは出ません）と、正解",
-            "When game results are shown: for each game, the names and titles of people who got points (such as winners, top ranks, people who found the keyword, lottery winners, or people who got votes; not for quizzes), and the correct answer",
+            "代表チャレンジのゲームでは、回答者に選ばれると、お名前と二つ名が参加者全員の画面に出ます（立候補しただけの人と観客のお名前は出ません）",
+            "In challenge games, if you’re chosen as the responder, your name and title are shown to all participants (names of other volunteers and the audience aren’t shown)",
+          )}
+        </li>
+        <li>
+          {t(
+            "ゲームの結果を公開したとき：ゲームごとに、点数が入った人のお名前と二つ名（優勝などの枠、上位の順位、合言葉に正解した人、抽選の当選、票が入った人など。クイズでは出ません）と、正解。代表チャレンジでは、回答者のお名前と二つ名、その答えが正解だったか",
+            "When game results are shown: for each game, the names and titles of people who got points (such as winners, top ranks, people who found the keyword, lottery winners, or people who got votes; not for quizzes), and the correct answer. For challenge games, the responder’s name and title and whether the answer was correct",
           )}
         </li>
         <li>

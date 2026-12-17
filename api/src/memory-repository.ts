@@ -1,6 +1,7 @@
-import type { GameStatus, PhotoStatus, Settings } from "@partally/shared";
+import type { ChallengeVerdict, GameStatus, PhotoStatus, Settings } from "@partally/shared";
 import {
   type AdminLoginAttempt,
+  type ChallengeJudgement,
   DEFAULT_SETTINGS,
   EpithetTakenError,
   type EventEndRecord,
@@ -106,7 +107,11 @@ export class MemoryRepository implements Repository {
       this.epithets.delete(user.epithet);
       this.epithets.set(changes.epithet, userId);
     }
-    const updated = { ...user, ...definedOnly(changes), updatedAt };
+    const { excluded, ...rest } = changes;
+    const updated: UserRecord = { ...user, ...definedOnly(rest), updatedAt };
+    // 対象外でなくなったら項目ごと消す（DynamoDB と同じく、対象外のときだけ true を持つ）
+    if (excluded === true) updated.excluded = true;
+    else if (excluded === false) delete updated.excluded;
     this.users.set(userId, updated);
     return clone(updated);
   }
@@ -332,6 +337,11 @@ export class MemoryRepository implements Repository {
     this.scheduleItems.set(item.itemId, clone(item));
   }
 
+  async getScheduleItem(itemId: string) {
+    const item = this.scheduleItems.get(itemId);
+    return item ? clone(item) : undefined;
+  }
+
   async listScheduleItems() {
     return [...this.scheduleItems.values()]
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.itemId.localeCompare(b.itemId))
@@ -392,14 +402,51 @@ export class MemoryRepository implements Repository {
     return clone(game);
   }
 
-  async changeGameStatus(gameId: string, from: GameStatus, to: GameStatus, at: string, drawOrder?: string[]) {
+  async changeGameStatus(
+    gameId: string,
+    from: GameStatus,
+    to: GameStatus,
+    at: string,
+    drawOrder?: string[],
+    judgement?: ChallengeJudgement,
+  ) {
     const game = this.games.get(gameId);
     if (!game) throw new NotFoundError();
     if (game.status !== from || from === to) throw new InvalidStateError();
+    if (judgement && game.responderId !== judgement.responderId) throw new InvalidStateError();
     if (to === "open" && this.openState !== undefined) throw new GameAlreadyOpenError();
     if (to === "open") this.openState = { gameIds: [gameId] };
     if (from === "open") this.openState = undefined;
-    applyStatus(game, from, to, at, drawOrder);
+    applyGameStatus(game, from, to, at, drawOrder);
+    if (judgement) game.verdict = judgement.verdict;
+    if (judgement?.audienceIds && game.audienceIds === undefined) game.audienceIds = [...judgement.audienceIds];
+    return clone(game);
+  }
+
+  async setResponder(gameId: string, from: string | undefined, to: string | undefined, at: string) {
+    const game = this.games.get(gameId);
+    if (!game) throw new NotFoundError();
+    if (game.status !== "open" || game.responderId !== from || game.verdict !== undefined)
+      throw new InvalidStateError();
+    if (to === undefined) delete game.responderId;
+    else game.responderId = to;
+    game.updatedAt = at;
+    return clone(game);
+  }
+
+  async setVerdict(
+    gameId: string,
+    from: Pick<ChallengeJudgement, "responderId"> & { verdict: ChallengeVerdict | undefined },
+    verdict: ChallengeVerdict,
+    at: string,
+    audienceIds?: string[],
+  ) {
+    const game = this.games.get(gameId);
+    if (!game) throw new NotFoundError();
+    const same = game.responderId === from.responderId && game.verdict === from.verdict;
+    if (game.status === "draft" || !same) throw new InvalidStateError();
+    Object.assign(game, { verdict, updatedAt: at });
+    if (audienceIds && game.audienceIds === undefined) game.audienceIds = [...audienceIds];
     return clone(game);
   }
 
@@ -426,10 +473,10 @@ export class MemoryRepository implements Repository {
     if (!round) throw new NotFoundError();
     const draftOnly = (changes.gameIds !== undefined || changes.mode !== undefined) && !options.anyStatus;
     if (draftOnly && round.status !== "draft") throw new InvalidStateError();
-    const { timeLimitMinutes, ...rest } = changes;
+    const { timeLimitSeconds, ...rest } = changes;
     Object.assign(round, clone(rest), { updatedAt });
-    if (timeLimitMinutes === null) delete round.timeLimitMinutes;
-    else if (timeLimitMinutes !== undefined) round.timeLimitMinutes = timeLimitMinutes;
+    if (timeLimitSeconds === null) delete round.timeLimitSeconds;
+    else if (timeLimitSeconds !== undefined) round.timeLimitSeconds = timeLimitSeconds;
     return clone(round);
   }
 
@@ -454,7 +501,7 @@ export class MemoryRepository implements Repository {
     if (to === "open" && this.openState !== undefined) throw new GameAlreadyOpenError();
     if (to === "open") this.openState = { gameIds: [...saved.gameIds], roundId: saved.roundId };
     if (from === "open") this.openState = undefined;
-    for (const game of games) applyStatus(game!, from, to, at, drawOrders[game!.gameId]);
+    for (const game of games) applyGameStatus(game!, from, to, at, drawOrders[game!.gameId]);
     applyStatus(saved, from, to, at);
     return clone(saved);
   }
@@ -463,6 +510,7 @@ export class MemoryRepository implements Repository {
     const saved = this.rounds.get(round.roundId);
     if (!saved) throw new NotFoundError();
     if (JSON.stringify(saved.gameIds) !== JSON.stringify(round.gameIds)) throw new InvalidStateError();
+    if (saved.questionOpenedAt !== round.questionOpenedAt) throw new InvalidStateError();
     if (step.round && (saved.status !== step.round.from || step.round.from === step.round.to)) {
       throw new InvalidStateError();
     }
@@ -481,9 +529,10 @@ export class MemoryRepository implements Repository {
     }
     if (marker.kind === "delete") this.openState = undefined;
     else if (marker.kind !== "keep") this.openState = { gameIds: [...marker.gameIds], roundId: round.roundId };
-    for (const { s, game } of games) applyStatus(game!, s.from, s.to, at, s.drawOrder);
-    if (step.round) applyStatus(saved, step.round.from, step.round.to, at);
+    for (const { s, game } of games) applyGameStatus(game!, s.from, s.to, at, s.drawOrder, step.confirmedAt);
+    if (step.round) applyStatus(saved, step.round.from, step.round.to, at, undefined, step.confirmedAt);
     else saved.updatedAt = at;
+    if (step.games.some((s) => s.to === "open")) saved.questionOpenedAt = at;
     return clone(saved);
   }
 
@@ -498,8 +547,14 @@ export class MemoryRepository implements Repository {
   async putGameAnswer(answer: GameAnswerRecord, expected?: GameAnswerExpectation) {
     const key = `${answer.userId}#${answer.gameId}`;
     const saved = this.gameAnswers.get(key);
-    if (expected && saved?.answeredAt !== expected.answeredAt) throw new InvalidStateError();
-    if (expected && saved && "missCount" in expected && saved.missCount !== expected.missCount) {
+    // 前に開催したときの答えの消し漏れは、無いものとして上書きする（#452）
+    const stale =
+      saved !== undefined &&
+      expected?.answeredAt === undefined &&
+      expected?.staleBefore !== undefined &&
+      saved.answeredAt < expected.staleBefore;
+    if (expected && !stale && saved?.answeredAt !== expected.answeredAt) throw new InvalidStateError();
+    if (expected && saved && !stale && "missCount" in expected && saved.missCount !== expected.missCount) {
       throw new InvalidStateError();
     }
     this.gameAnswers.set(key, clone(answer));
@@ -517,12 +572,28 @@ export class MemoryRepository implements Repository {
     return [...this.gameAnswers.values()].filter((a) => a.gameId === gameId).map(clone);
   }
 
+  async clearGameAnswers(gameId: string, before: string) {
+    for (const [key, a] of this.gameAnswers) {
+      if (a.gameId === gameId && a.answeredAt <= before) this.gameAnswers.delete(key);
+    }
+  }
+
   async getSettings() {
     return { ...this.settings };
   }
 
   async putSettings(settings: Settings) {
     this.settings = { ...settings };
+  }
+
+  private qrImageId: string | undefined;
+
+  async getQrImageId() {
+    return this.qrImageId;
+  }
+
+  async setQrImageId(imageId: string | undefined, _at: string) {
+    this.qrImageId = imageId;
   }
 
   private scheduleLocked = false;
@@ -579,21 +650,45 @@ function clone<T>(value: T): T {
 }
 
 /** 状態を変え、開始・終了の時刻を付ける（終了から戻すときは終了の時刻と抽選の順番を消す） */
+/** ゲームの状態を変える。開始するときは、この時刻からの答えだけを数えるように記録する（#452） */
+function applyGameStatus(game: GameRecord, ...args: ApplyStatusArgs) {
+  applyStatus(game, ...args);
+  if (args[1] === "open") game.answersFrom = args[2];
+}
+
+type ApplyStatusArgs = [from: GameStatus, to: GameStatus, at: string, drawOrder?: string[], confirmedAt?: string];
+
 function applyStatus(
-  target: { status: GameStatus; updatedAt: string; openedAt?: string; confirmedAt?: string; drawOrder?: string[] },
+  target: {
+    status: GameStatus;
+    updatedAt: string;
+    openedAt?: string;
+    confirmedAt?: string;
+    drawOrder?: string[];
+    responderId?: string;
+    verdict?: ChallengeVerdict;
+    audienceIds?: string[];
+  },
   from: GameStatus,
   to: GameStatus,
   at: string,
   drawOrder?: string[],
+  confirmedAt = at,
 ) {
   if (to === "open") target.openedAt = at;
   if (to === "confirmed") {
-    target.confirmedAt = at;
+    target.confirmedAt = confirmedAt;
     if (drawOrder) target.drawOrder = [...drawOrder];
   }
   if (from === "confirmed") {
     delete target.confirmedAt;
     delete target.drawOrder;
+  }
+  // 下書きに戻したら、代表チャレンジの回答者は選び直す（判定と観客の一覧も消す）
+  if (to === "draft") {
+    delete target.responderId;
+    delete target.verdict;
+    delete target.audienceIds;
   }
   target.status = to;
   target.updatedAt = at;

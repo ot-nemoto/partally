@@ -1,7 +1,7 @@
 import type { RankingResponse } from "@partally/shared";
-import { useEffect, useMemo, useState } from "react";
-import { useT } from "../../i18n";
-import { formatTime, needsDate, valueAt } from "../../rankingHistory";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useNames, useT } from "../i18n";
+import { formatTime, needsDate, valueAt } from "../rankingHistory";
 
 /** 最初に点が入る少し前から今までを再生する時間 */
 const RACE_MS = 20_000;
@@ -10,10 +10,31 @@ const ROW_HEIGHT = 44;
 
 /**
  * 順位の推移を再生するバーチャートレース。時刻を進めながら、その時点で登録済みの全員を横棒で並べる。
- * 抜いた・抜かれたで行が上下に動き、最後は今のランキングと同じ並びで止まる
+ * 抜いた・抜かれたで行が上下に動き、最後は今のランキングと同じ並びで止まる。
+ * 管理画面では「停止」「もう一度」「表に戻る」を出す。参加者のホームでの発表（#460）では、ボタンは呼ぶ側が出し、
+ * me の行を目立たせて、スクロールできる枠（.race-scroll）の中で自分の行を追う。終わると onDone を呼ぶ
  */
-export function RankingRace({ data, onClose }: { data: RankingResponse; onClose: () => void }) {
+export function RankingRace({
+  data,
+  onClose,
+  me,
+  hidePoints = false,
+  still = false,
+  onDone,
+}: {
+  data: RankingResponse;
+  /** 管理画面のボタン（停止・表に戻る）。無ければボタンを出さない */
+  onClose?: () => void;
+  /** 目立たせる自分の userId */
+  me?: string;
+  /** ポイントの数字を出さない（棒の長さだけを見せる） */
+  hidePoints?: boolean;
+  /** 動かさずに、最後の並びだけを出す（視差効果を減らす設定の端末。#460） */
+  still?: boolean;
+  onDone?: () => void;
+}) {
   const t = useT();
+  const tn = useNames();
   const endTime = Date.parse(data.generatedAt);
   // 時刻は毎フレーム読み直さないよう、先に数にしておく
   const entries = useMemo(
@@ -38,11 +59,12 @@ export function RankingRace({ data, onClose }: { data: RankingResponse; onClose:
   }, [entries, endTime]);
   const withDate = needsDate(endTime - startTime);
 
-  const [time, setTime] = useState(startTime);
+  const [time, setTime] = useState(still ? endTime : startTime);
   /** 「もう一度」で増やして再生し直す */
   const [round, setRound] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: round は再生し直すためだけに見る
   useEffect(() => {
+    if (still) return;
     let frame = 0;
     const begin = performance.now();
     const tick = (now: number) => {
@@ -52,8 +74,14 @@ export function RankingRace({ data, onClose }: { data: RankingResponse; onClose:
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [round, startTime, endTime]);
+  }, [round, startTime, endTime, still]);
   const done = time >= endTime;
+  // 終わったことを 1 回だけ知らせる（呼ぶ側の関数が描くたびに変わっても、知らせ直さない）
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
+  useEffect(() => {
+    if (done) onDoneRef.current?.();
+  }, [done]);
 
   // その時点のポイントの高い順。同点は今のランキングの並び（同じポイントのときの優先順を反映済み）で上下を決める。
   // 途中の時点の項目ごとのポイントは分からないので、再生中は同点を同じ順位にし、最後は今のランキングの順位
@@ -80,8 +108,23 @@ export function RankingRace({ data, onClose }: { data: RankingResponse; onClose:
   }
   function close() {
     window.scrollTo({ top: 0 });
-    onClose();
+    onClose?.();
   }
+
+  // 自分の行が、スクロールできる枠の真ん中あたりに見えるように追う（行が動くたびに）
+  const boardRef = useRef<HTMLDivElement>(null);
+  const myIndex = me === undefined ? undefined : positions.get(me)?.index;
+  useEffect(() => {
+    const board = boardRef.current;
+    const box = board?.closest<HTMLElement>(".race-scroll");
+    if (!board || !box || myIndex === undefined) return;
+    // 枠の中での行の位置。上に貼り付く時刻の帯の下の、残りの高さの真ん中に来るようにする
+    const sticky = box.querySelector<HTMLElement>(".race-sticky")?.offsetHeight ?? 0;
+    const rowTop =
+      board.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop + myIndex * ROW_HEIGHT;
+    const top = rowTop - sticky - (box.clientHeight - sticky - ROW_HEIGHT) / 2;
+    box.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+  }, [myIndex]);
 
   return (
     <div className="race card">
@@ -89,22 +132,24 @@ export function RankingRace({ data, onClose }: { data: RankingResponse; onClose:
       <div className="race-sticky">
         <div className="race-head">
           <span className="race-time">{formatTime(time, withDate)}</span>
-          <div className="race-actions">
-            {done ? (
-              <>
-                <button type="button" className="primary" onClick={replay}>
-                  {t("もう一度", "Replay")}
-                </button>
+          {onClose && (
+            <div className="race-actions">
+              {done ? (
+                <>
+                  <button type="button" className="primary" onClick={replay}>
+                    {t("もう一度", "Replay")}
+                  </button>
+                  <button type="button" onClick={close}>
+                    {t("表に戻る", "Back to table")}
+                  </button>
+                </>
+              ) : (
                 <button type="button" onClick={close}>
-                  {t("表に戻る", "Back to table")}
+                  {t("停止", "Stop")}
                 </button>
-              </>
-            ) : (
-              <button type="button" onClick={close}>
-                {t("停止", "Stop")}
-              </button>
-            )}
-          </div>
+              )}
+            </div>
+          )}
         </div>
         <div className="race-progress" aria-hidden="true">
           <div style={{ width: `${progress * 100}%` }} />
@@ -115,7 +160,8 @@ export function RankingRace({ data, onClose }: { data: RankingResponse; onClose:
         読み上げでは見た目と順番が合わないので、全体を 1 枚の絵として扱う
       */}
       <div
-        className="race-board"
+        ref={boardRef}
+        className={`race-board${hidePoints ? " no-points" : ""}`}
         style={{ height: Math.max(standings.length, 1) * ROW_HEIGHT }}
         role="img"
         aria-label={t(
@@ -127,21 +173,27 @@ export function RankingRace({ data, onClose }: { data: RankingResponse; onClose:
           const pos = positions.get(entry.userId);
           // 登録前の人は最後の行のすぐ下に隠しておき、登録したら下から現れる
           const shown = pos !== undefined;
+          // 紐づけを解除した人と、ランキング・景品の対象外の人（#397）は薄くし、表彰台の色も付けない
+          const dimmed = entry.status === "unbound" || entry.excluded === true;
+          const mine = entry.userId === me;
           return (
             <div
               key={entry.userId}
-              className={`race-row${entry.status === "unbound" ? " dimmed" : ""}`}
+              className={`race-row${dimmed ? " dimmed" : ""}${mine ? " me" : ""}`}
               style={{
                 transform: `translateY(${(pos?.index ?? standings.length) * ROW_HEIGHT}px)`,
                 opacity: shown ? 1 : 0,
                 height: ROW_HEIGHT,
               }}
             >
-              <span className={`race-rank${pos && pos.rank <= 3 && entry.status !== "unbound" ? " podium" : ""}`}>
-                {pos?.rank}
-              </span>
-              <span className="race-name" title={entry.displayName}>
-                <span className="race-epithet">〈{entry.epithet}〉</span>
+              <span className={`race-rank${pos && pos.rank <= 3 && !dimmed ? " podium" : ""}`}>{pos?.rank}</span>
+              <span className="race-name" title={tn.name(entry.displayName)}>
+                {/* 自分の行は、称号の代わりに「あなた」と出す（名前が長くても切れない所に置く） */}
+                {mine ? (
+                  <span className="race-epithet race-you">{t("あなた", "You")}</span>
+                ) : (
+                  <span className="race-epithet">〈{tn.epithet(entry.epithet)}〉</span>
+                )}
                 <span className="race-person">{entry.name}</span>
               </span>
               <span className="race-track">
@@ -149,7 +201,7 @@ export function RankingRace({ data, onClose }: { data: RankingResponse; onClose:
                   <span className="race-bar" style={{ width: `${((pos?.points ?? 0) / max) * 100}%` }} />
                 )}
               </span>
-              <strong className="race-points">{pos?.points ?? 0}</strong>
+              {!hidePoints && <strong className="race-points">{pos?.points ?? 0}</strong>}
             </div>
           );
         })}

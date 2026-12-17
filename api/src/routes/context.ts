@@ -6,12 +6,15 @@ import {
   hasGameAnswers,
   type PhotoDto,
   type PrizeDto,
+  prizePositions,
   type RandomInt,
+  type RankingResponse,
   type Settings,
 } from "@partally/shared";
 import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { ulid } from "ulid";
+import { currentAnswers } from "../current-answers.js";
 import { toParticipantUserDto, toUserDto, type VisiblePhoto } from "../dto.js";
 import { type Env, fail } from "../http.js";
 import { type PhotoStorage, photoPath, prizeImagePath } from "../photo-storage.js";
@@ -22,8 +25,10 @@ import type {
   PhotoRecord,
   PrizeRecord,
   Repository,
+  RoundRecord,
   UserRecord,
 } from "../repository.js";
+import { type RoundTimerInput, roundTimerInput } from "../round-timer.js";
 import {
   buildRanking,
   GAME_SCORING,
@@ -43,7 +48,15 @@ import {
   type UserSession,
   verify,
 } from "../session.js";
+import { waitToSettle } from "../settle.js";
 import type { UrlSigner } from "../url-signer.js";
+
+/** 発表する順位の計算の結果。userIds は計算のときに登録されていた人。ranking は推移の再生にも使う（#460） */
+interface Standings {
+  userIds: Set<string>;
+  positions: Map<string, number>;
+  ranking: RankingResponse;
+}
 
 export interface AppDeps {
   repo: Repository;
@@ -58,12 +71,22 @@ export interface AppDeps {
    * （API Gateway の元の URL に直接送られたものを受けない）。ローカル開発とテストでは渡さない
    */
   originVerifySecret?: string;
+  /**
+   * 管理者が、暗証番号なしでその参加者として画面を開けるようにする（デバッグ用。#438）。
+   * 参加者本人の操作ができてしまうので、develop とローカルだけで true にする。渡さなければ使えない
+   */
+  openAsParticipant?: boolean;
   now?: () => Date;
   randomInt?: RandomInt;
   newId?: () => string;
   newToken?: () => string;
   /** 結果整合の読み取りを待つ間（抽選の確定で、参加者を読み直す前に待つ）。テストでは待たない */
   settle?: () => Promise<void>;
+  /**
+   * 制限時間のあるラウンドの見張りを始める（#443）。渡さなければ見張らず、画面からの確認だけで進む。
+   * 失敗しても、ラウンドの操作は成功させる
+   */
+  startRoundTimer?: (input: RoundTimerInput) => Promise<void>;
 }
 
 export const USER_COOKIE = "session";
@@ -78,12 +101,12 @@ const PHOTO_COOKIE_PATH = "/photos/approved/";
 const PHOTO_COOKIE_TTL_MS = 12 * 60 * 60 * 1000;
 /** 検閲待ち写真・管理画面の署名付き URL の有効期間。画面は一覧の取り直しで URL を更新する */
 const SIGNED_URL_TTL_MS = 60 * 60 * 1000;
-/** 結果整合の索引（GSI）に、直前の書き込みが出るまで待つ間（通常は 1 秒もかからない） */
-const SETTLE_MS = 1000;
 /** ランキングで公開中の写真をまとめて読むときの 1 回の件数 */
 const RANKING_PHOTO_PAGE_SIZE = 100;
 /** ランキングで写真ごとのお気に入りを同時に読む数 */
 const RANKING_FAVORITE_CONCURRENCY = 10;
+/** ホームの発表の順位を使い回す時間（#435） */
+const STANDING_CACHE_MS = 10_000;
 
 /** API の処理の間で共有する依存と部品 */
 export function createContext(deps: AppDeps) {
@@ -98,7 +121,7 @@ export function createContext(deps: AppDeps) {
     randomInt: rand = (max) => randomInt(max),
     newId = () => ulid(),
     newToken = () => randomBytes(16).toString("base64url"),
-    settle = () => new Promise<void>((resolve) => setTimeout(resolve, SETTLE_MS)),
+    settle = waitToSettle,
   } = deps;
   /** 管理者の Cookie はパスワードから作った鍵で署名する（パスワードを変えると無効になる） */
   const adminKey = adminSessionKey(sessionSecret, adminPassword);
@@ -257,7 +280,10 @@ export function createContext(deps: AppDeps) {
     const entries = await Promise.all(
       withAnswers(games, mine).map(async (entry) =>
         needsAll(entry.game)
-          ? { game: entry.game, answers: await repo.listGameAnswersByGame(entry.game.gameId) }
+          ? {
+              game: entry.game,
+              answers: currentAnswers(entry.game, await repo.listGameAnswersByGame(entry.game.gameId)),
+            }
           : entry,
       ),
     );
@@ -270,7 +296,7 @@ export function createContext(deps: AppDeps) {
     const answers = await Promise.all(
       games.map((g) => (hasGameAnswers(g) ? repo.listGameAnswersByGame(g.gameId) : Promise.resolve([]))),
     );
-    return games.map((game, i) => ({ game, answers: answers[i]! }));
+    return games.map((game, i) => ({ game, answers: currentAnswers(game, answers[i]!) }));
   };
 
   const listAllApprovedPhotos = async () => {
@@ -328,8 +354,8 @@ export function createContext(deps: AppDeps) {
     await next();
   };
 
-  /** ランキングと推移を今のデータから組み立てる（管理画面と参加者の画面で共通） */
-  async function loadRanking(settings: Settings) {
+  /** ランキングと推移を今のデータから組み立てる（管理画面と参加者の画面で共通）。from は管理画面の開始時刻（#400） */
+  async function loadRanking(settings: Settings, from?: string) {
     const [users, photos, games, eventEnd] = await Promise.all([
       repo.listUsers(),
       listAllApprovedPhotos(),
@@ -345,8 +371,45 @@ export function createContext(deps: AppDeps) {
         favorites.push(...list);
       }
     }
-    return buildRanking({ users, settings, photos, favorites, games, eventEnd, now: now().toISOString() });
+    return buildRanking({ users, settings, photos, favorites, games, eventEnd, now: now().toISOString(), from });
   }
+
+  /** 使い回している発表の順位。key は計算に使った設定と終了の時刻 */
+  let standings: { key: string; loadedAt: number; value: Promise<Standings> } | undefined;
+
+  /**
+   * ホームで発表する順位（userId → 景品の順位。対象外の人は無い）。発表すると参加者の画面が一斉に取りに来るが、
+   * ランキングの計算は全員の写真・ゲームの答えを読むので重い（develop で 1 秒以上）。終了した後の順位はほとんど変わらないので、
+   * 少しの間だけ使い回す（#435）。設定と終了の時刻が変わったとき・計算の後に登録した人のときは、計算し直す
+   */
+  async function loadStandings(settings: Settings, endedAt: string, userId: string): Promise<Standings> {
+    const key = JSON.stringify([settings, endedAt]);
+    const load = () => {
+      const value = loadRanking(settings).then((ranking) => ({
+        userIds: new Set(ranking.ranking.map((e) => e.userId)),
+        positions: prizePositions(ranking.ranking),
+        ranking,
+      }));
+      const entry = { key, loadedAt: now().getTime(), value };
+      standings = entry;
+      // 失敗は使い回さない（呼び出し元には、そのまま投げる）
+      value.catch(() => {
+        if (standings === entry) standings = undefined;
+      });
+      return value;
+    };
+    if (standings?.key !== key || now().getTime() - standings.loadedAt >= STANDING_CACHE_MS) {
+      return await load();
+    }
+    const cached = await standings.value;
+    return cached.userIds.has(userId) ? cached : await load();
+  }
+
+  /** 管理画面で何かを変えたら、使い回している順位を捨てる（紐づけの解除・対象外などで順位が変わるため） */
+  const dropStandingsOnChange = async (c: Context<Env>, next: () => Promise<void>) => {
+    await next();
+    if (c.req.method !== "GET") standings = undefined;
+  };
 
   /** 景品・ゲームの画像の受け口（署名付き POST）を作る */
   const createImageUpload = async (c: Context) => {
@@ -386,9 +449,22 @@ export function createContext(deps: AppDeps) {
     await Promise.all(imageIds.map(removeImage));
   };
 
+  /** 開始中で制限時間のあるラウンドの見張りを始める。始められなければログに残す（画面からの確認で進む。#443） */
+  const startRoundTimer = async (round: RoundRecord) => {
+    const input = roundTimerInput(round);
+    if (!input || !deps.startRoundTimer) return;
+    try {
+      await deps.startRoundTimer(input);
+    } catch (e) {
+      console.error(`ラウンド ${round.roundId} の制限時間の見張りを始められませんでした`, e);
+    }
+  };
+
   return {
     repo,
     storage,
+    startRoundTimer,
+    openAsParticipant: deps.openAsParticipant === true,
     sessionSecret,
     adminPassword,
     adminKey,
@@ -414,6 +490,8 @@ export function createContext(deps: AppDeps) {
     participantUser,
     adminUser,
     loadRanking,
+    loadStandings,
+    dropStandingsOnChange,
     requireUser,
     userSessionOf,
     requireAdmin,

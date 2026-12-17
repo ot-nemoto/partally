@@ -1,13 +1,14 @@
 import type { AccountsResponse, UserResponse } from "@partally/shared";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, api, errorMessage } from "../api";
-import { useT } from "../i18n";
+import { useNames, useT } from "../i18n";
 
 /**
  * この端末で覚えている参加者の切り替え（言語の切り替えと同じ色の丸いボタンに、名前を並べる）。
  * 2 人以上覚えているときだけ出す。押すとその人に切り替えて、今の画面を開き直す
  */
 export function UserSwitch() {
+  const tn = useNames();
   const t = useT();
   const [data, setData] = useState<AccountsResponse>();
   const [switching, setSwitching] = useState(false);
@@ -52,7 +53,7 @@ export function UserSwitch() {
           key={a.userId}
           type="button"
           aria-pressed={a.userId === data.current}
-          title={`〈${a.epithet}〉${a.name}`}
+          title={`〈${tn.epithet(a.epithet)}〉${a.name}`}
           disabled={switching}
           onClick={() => void switchTo(a.userId)}
         >

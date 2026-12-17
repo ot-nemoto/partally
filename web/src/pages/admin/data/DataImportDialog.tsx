@@ -1,4 +1,10 @@
-import { type PrizeDto, SCHEDULE_COLUMNS_MAX, type ScheduleItemDto, type ScheduleResponse } from "@partally/shared";
+import {
+  type PrizeDto,
+  type RoundsResponse,
+  SCHEDULE_COLUMNS_MAX,
+  type ScheduleItemDto,
+  type ScheduleResponse,
+} from "@partally/shared";
 import type { DataArchive } from "@partally/shared/data-archive";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api, errorMessage } from "../../../api";
@@ -7,9 +13,10 @@ import { Modal } from "../../../components/Modal";
 import { useT } from "../../../i18n";
 import { type CurrentGames, GamePreview, gameRemovers, importGame, importRounds, loadCurrentGames } from "./games";
 import { importPrize, PrizePreview } from "./prizes";
-import { importScheduleItem, SchedulePreview } from "./schedule";
+import { importRoundItem, importScheduleItem, SchedulePreview } from "./schedule";
 import { planScheduleImport, type ScheduleImportPlan } from "./scheduleColumns";
-import { SettingsPreview, saveSettings } from "./settings";
+import { fileRounds, planRoundItems, type RoundTarget } from "./scheduleRounds";
+import { importQrImage, SettingsPreview, saveSettings } from "./settings";
 
 type Mode = "add" | "replace";
 
@@ -21,6 +28,10 @@ export interface CurrentData {
   prizes: PrizeDto[];
   gameCount: number;
   scheduleItems: ScheduleItemDto[];
+  /** ラウンドの列の項目（#418） */
+  scheduleRoundItems: ScheduleItemDto[];
+  /** 今のラウンド（並びの順） */
+  rounds: { roundId: string; name: string }[];
   scheduleDate: string;
   /** スケジュールがロック中か（ロック中はスケジュールを取り込めない。#379） */
   scheduleLocked: boolean;
@@ -29,14 +40,15 @@ export interface CurrentData {
 /**
  * 取り込みの画面。ファイルに入っている種類ごとに中身を見せ、取り込むものと取り込み方を選んでから、
  * ゲーム → 景品 → スケジュール → 設定の順に 1 件ずつ取り込む。
- * 置き換えは、その種類をすべて取り込めてから今のものを消す（途中で失敗しても、今のものが無くならないように）
+ * 置き換えは、その種類をすべて取り込めてから今のものを消す（途中で失敗しても、今のものが無くならないように）。
+ * スケジュールのラウンドの項目だけは、時間が重なるものをサーバが作らせないので、最後に、今のものを消してから作る（#418）
  */
 export function DataImportDialog(props: {
   data: DataArchive;
   current: CurrentData;
   onClose: () => void;
-  /** すべて取り込めた */
-  onDone: () => void;
+  /** 取り込めた。skipped は、始める前に理由を出して取り込まなかったラウンドの項目の数 */
+  onDone: (skipped: number) => void;
   /** 途中で止まった後に閉じた（そこまでに取り込んだものは入っている） */
   onStopped: () => void;
 }) {
@@ -81,6 +93,9 @@ export function DataImportDialog(props: {
   const started = useRef(false);
   /** 「取り込む」を押したときに読み直した今のスケジュールの項目（開いた後にほかの画面で変わっていることがある） */
   const [scheduleItems, setScheduleItems] = useState<ScheduleItemDto[]>(current.scheduleItems);
+  /** 同じく、今のスケジュールのラウンドの項目と、今のラウンド（#418） */
+  const [scheduleRoundItems, setScheduleRoundItems] = useState(current.scheduleRoundItems);
+  const [currentRounds, setCurrentRounds] = useState<RoundTarget[]>(current.rounds);
   /** 「取り込む」を押したときに読み直した、スケジュールのロックの状態 */
   const [scheduleLocked, setScheduleLocked] = useState(current.scheduleLocked);
   // 今の列と取り込む列を合わせて上限を超えると、途中で作れなくなって止まるので、始める前に分かるようにする
@@ -90,6 +105,23 @@ export function DataImportDialog(props: {
     () => data.schedule && planScheduleImport(scheduleItems, data.schedule.items),
     [scheduleItems, data.schedule],
   );
+  const withGames = include.games && data.games !== undefined;
+  /**
+   * ラウンドの項目をどのラウンドにつなぐか・取り込まないものはどれか（#418）。ゲームも取り込むなら作り直すラウンド、
+   * 取り込まないなら今のラウンドにつなぐ。置き換えでは今のラウンドの項目を先に消すので、重なりは見ない
+   */
+  const roundItemPlan = useMemo(
+    () =>
+      planRoundItems(
+        data.schedule?.roundItems ?? [],
+        withGames ? fileRounds(data.games ?? []) : currentRounds,
+        scheduleMode === "replace" ? [] : scheduleRoundItems,
+      ),
+    [data, withGames, currentRounds, scheduleMode, scheduleRoundItems],
+  );
+  /** 置き換えで消す、今の項目の数（ラウンドの項目は、ファイルに一覧があるときだけ置き換える） */
+  const currentItemCount = scheduleItems.length + (data.schedule?.roundItems ? scheduleRoundItems.length : 0);
+  const fileRoundItemCount = data.schedule?.roundItems?.length ?? 0;
   const tooManyColumns = include.schedule && schedulePlan !== undefined && !schedulePlan.fits;
   const lockedSchedule = include.schedule && data.schedule !== undefined && scheduleLocked;
   /** スケジュールがロック中のときの理由 */
@@ -108,21 +140,33 @@ export function DataImportDialog(props: {
    * 今のスケジュールを読み直して、取り込みの計画を立て直す（開いた後や、ゲーム・景品を取り込んでいる間に、ほかの画面で
    * 列が増えているかもしれないので）。上限を超えるなら ScheduleBlockedError を投げる（理由は、スケジュールの欄にも出る）
    */
-  async function replanSchedule(): Promise<{ plan: ScheduleImportPlan; items: ScheduleItemDto[] }> {
-    const { items, locked } = await api<ScheduleResponse>("GET", "/admin/schedule");
+  async function replanSchedule(): Promise<{
+    plan: ScheduleImportPlan;
+    items: ScheduleItemDto[];
+    roundItems: ScheduleItemDto[];
+    rounds: RoundTarget[];
+  }> {
+    const [{ items, roundItems = [], locked }, { rounds: allRounds }] = await Promise.all([
+      api<ScheduleResponse>("GET", "/admin/schedule"),
+      api<RoundsResponse>("GET", "/admin/rounds"),
+    ]);
+    const rounds = allRounds.map(({ roundId, name }) => ({ roundId, name }));
     setScheduleItems(items);
+    setScheduleRoundItems(roundItems);
+    setCurrentRounds(rounds);
     setScheduleLocked(locked === true);
     if (locked) throw new ScheduleBlockedError(scheduleLockedMessage);
     const plan = planScheduleImport(items, data.schedule!.items);
     if (!plan.fits) throw new ScheduleBlockedError(tooManyColumnsMessage(plan));
-    return { plan, items };
+    return { plan, items, roundItems, rounds };
   }
 
   /** 今のスケジュール（項目とロック）を読み直す */
   async function recheckSchedule() {
     try {
-      const { items, locked } = await api<ScheduleResponse>("GET", "/admin/schedule");
+      const { items, roundItems = [], locked } = await api<ScheduleResponse>("GET", "/admin/schedule");
       setScheduleItems(items);
+      setScheduleRoundItems(roundItems);
       setScheduleLocked(locked === true);
     } catch (e) {
       setError(errorMessage(e));
@@ -144,7 +188,7 @@ export function DataImportDialog(props: {
 
   async function runImport() {
     // 押した時点の今のスケジュールで確かめ直す（置き換えで消す項目と、確認の件数もこの時点のもの）
-    let schedule: { plan: ScheduleImportPlan; items: ScheduleItemDto[] } | undefined;
+    let schedule: Awaited<ReturnType<typeof replanSchedule>> | undefined;
     if (include.schedule && data.schedule) {
       try {
         schedule = await replanSchedule();
@@ -166,8 +210,8 @@ export function DataImportDialog(props: {
       if ([...games.games, ...games.rounds].some((g) => g.status === "open")) {
         setError(
           t(
-            "開催中のゲーム（またはラウンド）があるので、ゲームを置き換えられません。Game の画面で終了するか中断してから、取り込んでください。",
-            "A game (or round) is in progress, so games can’t be replaced. End or pause it on the Game screen, then import.",
+            "開催中のゲーム（またはラウンド）があるので、ゲームを置き換えられません。Game の画面で終了するか下書きに戻してから、取り込んでください。",
+            "A game (or round) is in progress, so games can’t be replaced. End it or return it to draft on the Game screen, then import.",
           ),
         );
         return;
@@ -175,6 +219,17 @@ export function DataImportDialog(props: {
     }
     const confirmed = games?.games.filter((g) => g.status === "confirmed").length ?? 0;
     const currentSchedule = schedule?.items ?? current.scheduleItems;
+    /** 置き換えで消す、今のラウンドの項目（ファイルに一覧があるときだけ。以前のファイルでは触らない） */
+    const removedRoundItems =
+      schedule && scheduleMode === "replace" && data.schedule?.roundItems ? schedule.roundItems : [];
+    /** 取り込まないラウンドの項目の数（押した時点の今のスケジュール・ラウンドで決め直す） */
+    const skipping = schedule
+      ? planRoundItems(
+          data.schedule?.roundItems ?? [],
+          withGames ? fileRounds(data.games ?? []) : schedule.rounds,
+          scheduleMode === "replace" ? [] : schedule.roundItems,
+        ).filter((p) => p.problem).length
+      : 0;
     const removing = [
       games &&
         games.games.length + games.rounds.length > 0 &&
@@ -196,12 +251,24 @@ export function DataImportDialog(props: {
           `スケジュールの項目 ${currentSchedule.length} 件`,
           currentSchedule.length === 1 ? "1 schedule item" : `${currentSchedule.length} schedule items`,
         ),
+      removedRoundItems.length > 0 &&
+        t(
+          `スケジュールのラウンドの項目 ${removedRoundItems.length} 件`,
+          removedRoundItems.length === 1
+            ? "1 round item on the schedule"
+            : `${removedRoundItems.length} round items on the schedule`,
+        ),
     ].filter(Boolean);
     const notes = [
       removing.length > 0 &&
         t(
           `今の${removing.join("・")}を削除し、取り込んだものに置き換えます。`,
           `The current ${removing.join(" and ")} will be deleted and replaced with the imported ones.`,
+        ),
+      skipping > 0 &&
+        t(
+          `ラウンドの項目 ${skipping} 件は取り込みません（理由は一覧に出ています）。`,
+          `${skipping === 1 ? "1 round item" : `${skipping} round items`} won’t be imported (see the list for why).`,
         ),
       include.settings &&
         t("設定は、取り込んだ内容に置き換わります。", "Settings will be replaced with the imported ones."),
@@ -217,6 +284,11 @@ export function DataImportDialog(props: {
     let doing = "";
     /** 置き換えで、今のものを消している途中か（止まったときに、残っている分があると知らせる） */
     let removingNow = false;
+    /** 置き換えで、今のラウンドの項目を 1 件でも消したか（作り終える前に止まると、今のものも無くなっているので知らせる） */
+    let roundItemsRemoved = false;
+    let skipped = 0;
+    /** 作り直したラウンド */
+    let createdRounds: RoundTarget[] = [];
     const done: string[] = [];
     /** 置き換えで、今のものを 1 件ずつ消す（ほかの画面で先に消されていたもの（404）は飛ばす） */
     async function removeCurrent([label, labelEn]: [ja: string, en: string], removers: (() => Promise<unknown>)[]) {
@@ -275,7 +347,8 @@ export function DataImportDialog(props: {
         if (data.games.some((g) => g.round)) {
           doing = t("ラウンドの作成", "creating rounds");
           setProgress(t("ラウンドを作成中…", "Creating rounds…"));
-          const created = await importRounds(data.games, ids);
+          createdRounds = await importRounds(data.games, ids);
+          const created = createdRounds.length;
           done.push(t(`ラウンド ${created} 件`, `${created} ${created === 1 ? "round" : "rounds"}`));
         }
         // 置き換えなら、ラウンドまで作り直してから、押した時点の今のラウンド・ゲームを消す
@@ -294,7 +367,7 @@ export function DataImportDialog(props: {
         // ゲーム・景品を取り込んでいる間に、ほかの画面で列が増えているかもしれないので、送る直前に計画を立て直す
         // （超えるなら、スケジュールは 1 件も作らずに止める）
         doing = t("スケジュールの確かめ", "checking the schedule");
-        const { plan } = await replanSchedule();
+        const { plan, roundItems, rounds } = await replanSchedule();
         // 置き換えで消すのは、押した時点の今の項目（確認で件数を伝えたもの）
         const removers =
           scheduleMode === "replace"
@@ -309,20 +382,58 @@ export function DataImportDialog(props: {
           importScheduleItem,
           removers,
         );
+        // ラウンドの項目は最後に行う。置き換えなら、時間が重なると作れないので、今のもの（確認で件数を伝えたもの）を先に消す
+        if (data.schedule.roundItems) {
+          const removedIds = new Set(removedRoundItems.map((i) => i.itemId));
+          const planned = planRoundItems(
+            data.schedule.roundItems,
+            withGames ? createdRounds : rounds,
+            roundItems.filter((i) => !removedIds.has(i.itemId)),
+          );
+          const linked = planned.filter((p) => !p.problem);
+          skipped = planned.length - linked.length;
+          await removeCurrent(
+            ["ラウンドの項目", "Round items"],
+            removedRoundItems.map((item) => async () => {
+              await api("DELETE", `/admin/schedule/${item.itemId}`);
+              roundItemsRemoved = true;
+            }),
+          );
+          if (linked.length > 0) {
+            await step(
+              ["ラウンドの項目", "Round items", "Round item"],
+              linked,
+              (p) => p.item.round.name,
+              (p) => importRoundItem(p, removedRoundItems.length > 0),
+            );
+          }
+          roundItemsRemoved = false;
+        }
       }
       const date = include.schedule && withDate ? data.schedule?.date : undefined;
       if ((include.settings && data.settings) || date) {
         doing = t("設定の保存", "saving settings");
         setProgress(t("設定を保存中…", "Saving settings…"));
         await saveSettings({ settings: include.settings ? data.settings : undefined, scheduleDate: date });
+        // QR コードのカードの画像は設定と一緒に取り込む（以前のファイルには無いので、今の画像のまま。#413）
+        if (include.settings && data.qrImage !== undefined) {
+          done.push(t("設定", "settings"));
+          doing = t("QR コードのカードの画像の保存", "saving the QR card image");
+          await importQrImage(data.qrImage);
+        }
       }
-      props.onDone();
+      props.onDone(skipped);
     } catch (e) {
       const before =
         done.length > 0 ? t(`（${done.join("・")}は取り込み済み）`, ` (already imported: ${done.join(", ")})`) : "";
-      const left = removingNow
-        ? t("今のもののうち、まだ消していない分は残っています。", "Current items not yet deleted are still there. ")
-        : "";
+      const left = roundItemsRemoved
+        ? t(
+            "今のラウンドの項目は消し始めていて、取り込むラウンドの項目はまだ入っていないものがあります。スケジュールの画面で確かめ、足りないものを置き直してください。",
+            "Some current round items were already deleted, and some imported ones haven’t been added yet. Check the Schedule page and add the missing ones. ",
+          )
+        : removingNow
+          ? t("今のもののうち、まだ消していない分は残っています。", "Current items not yet deleted are still there. ")
+          : "";
       const reason = e instanceof ScheduleBlockedError ? e.message : errorMessage(e);
       setError(
         t(`${doing}で止まりました${before}。${left}${reason}`, `Stopped at ${doing}${before}. ${left}${reason}`),
@@ -401,16 +512,19 @@ export function DataImportDialog(props: {
         )}
         {data.schedule && (
           <Section
-            title={t(`スケジュール（${data.schedule.items.length} 件）`, `Schedule (${data.schedule.items.length})`)}
+            title={t(
+              `スケジュール（${data.schedule.items.length} 件${fileRoundItemCount > 0 ? `・ラウンドの項目 ${fileRoundItemCount} 件` : ""}）`,
+              `Schedule (${data.schedule.items.length}${fileRoundItemCount > 0 ? `, ${fileRoundItemCount} round ${fileRoundItemCount === 1 ? "item" : "items"}` : ""})`,
+            )}
             checked={include.schedule}
             onCheck={(v) => setInclude({ ...include, schedule: v })}
             disabled={locked}
-            preview={<SchedulePreview items={data.schedule.items} />}
+            preview={<SchedulePreview items={data.schedule.items} roundItems={roundItemPlan} withGames={withGames} />}
           >
             <ModeChoice
               name="schedule-mode"
               noun={t("項目", "items")}
-              count={scheduleItems.length}
+              count={currentItemCount}
               mode={scheduleMode}
               onChange={setScheduleMode}
               addNote={t(
@@ -418,6 +532,32 @@ export function DataImportDialog(props: {
                 "Imported items go in columns to the right of the current ones, keeping the file’s column order.",
               )}
             />
+            {fileRoundItemCount > 0 && (
+              <p className="muted small">
+                {withGames
+                  ? t(
+                      "ラウンドの項目は、一緒に取り込むゲームのラウンドにつなぎます。",
+                      "Round items are linked to the rounds imported with the games.",
+                    )
+                  : t(
+                      "ラウンドの項目は、今ある同じ名前のラウンドにつなぎます。",
+                      "Round items are linked to the current rounds with the same names.",
+                    )}
+              </p>
+            )}
+            {/* 今のラウンドの項目は、つながる先が消えても残り、同じ時間のものを取り込めなくする */}
+            {withGames &&
+              gameMode === "replace" &&
+              scheduleMode === "add" &&
+              fileRoundItemCount > 0 &&
+              scheduleRoundItems.length > 0 && (
+                <p className="error small">
+                  {t(
+                    "ゲームを置き換えると今のラウンドが消えますが、今のラウンドの項目は残り、同じ時間の項目は取り込まれません。ラウンドの項目も入れ替えるときは、ここでも「置き換える」を選んでください。",
+                    "Replacing games deletes the current rounds, but the current round items stay, and imported ones at the same time are skipped. To swap the round items too, choose to replace here as well.",
+                  )}
+                </p>
+              )}
             {/* 取り込みの途中で止まったときは、下に止まった理由として出るので、重ねて出さない */}
             {lockedSchedule && !error && (
               <p className="error small">
@@ -447,7 +587,7 @@ export function DataImportDialog(props: {
             checked={include.settings}
             onCheck={(v) => setInclude({ ...include, settings: v })}
             disabled={locked}
-            preview={<SettingsPreview settings={data.settings} />}
+            preview={<SettingsPreview settings={data.settings} qrImage={data.qrImage} />}
           >
             <p className="muted small">
               {t(

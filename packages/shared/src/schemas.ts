@@ -71,9 +71,11 @@ export const updateUserRequestSchema = z
   .object({
     name: nameSchema.optional(),
     epithet: epithetSchema.optional(),
+    /** ランキング・景品の対象外にするか（幹事など。#397） */
+    excluded: z.boolean().optional(),
   })
-  .refine((v) => v.name !== undefined || v.epithet !== undefined, {
-    message: "name か epithet のどちらかを指定してください",
+  .refine((v) => v.name !== undefined || v.epithet !== undefined || v.excluded !== undefined, {
+    message: "name・epithet・excluded のどれかを指定してください",
   });
 
 export type QrLoginRequest = z.infer<typeof qrLoginRequestSchema>;
@@ -152,13 +154,23 @@ export const updateSettingsRequestSchema = z.object({
   gameResultsVisible: z.boolean().optional(),
   homeRankVisible: z.boolean().optional(),
   homePrizeVisible: z.boolean().optional(),
+  homeRaceVisible: z.boolean().optional(),
   /** イベントの日付（YYYY-MM-DD）。空なら日付を決めない */
   scheduleDate: z
     .union([z.literal(""), z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "日付は YYYY-MM-DD で入れてください")])
     .optional(),
+  /** 管理画面の Ranking・Trend の開始時刻（HH:MM）。空なら全期間（#403） */
+  rankingFromTime: z
+    .union([z.literal(""), z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "時刻は HH:MM で入れてください")])
+    .optional(),
 });
 
 export type UpdateSettingsRequest = z.infer<typeof updateSettingsRequestSchema>;
+
+/** QR コードのカードの画像（#413）。画像のアップロード URL を発行したときの ID。null なら画像を外す */
+export const qrImageRequestSchema = z.object({ imageId: idSchema.nullable() });
+
+export type QrImageRequest = z.infer<typeof qrImageRequestSchema>;
 
 export const PRIZE_NAME_MAX_LENGTH = 50;
 /** 景品の説明（任意）の長さ */
@@ -272,8 +284,11 @@ export const scheduleItemRequestSchema = z
      * 置いた列にほかの項目があれば、サーバがその列に合わせる（列ごとにそろえる）
      */
     columnName: scheduleColumnNameSchema.optional(),
-    /** 紐づけるラウンド（#381。幹事の画面だけで使う）。省くと、作るときは無し、直すときは今のまま。"" は外す */
-    roundId: z.union([z.literal(""), idSchema]).optional(),
+    /**
+     * 紐づけるラウンド（#381・#388。幹事の画面だけで使う）。付けて作ると、ラウンドの列の項目になる（列・見せるか・列の名前は使わない）。
+     * 直すときは、ラウンドの列の項目なら別のラウンドに付け替え、省くと今のまま。ふつうの列の項目には付けられない
+     */
+    roundId: idSchema.optional(),
   })
   .refine((v) => v.startMinute + v.durationMinutes <= DAY_MINUTES, {
     message: "終わりの時刻が 24:00 を越えています",
@@ -331,9 +346,27 @@ export const GAME_RANK_MAX = 1000;
  * keyword: 参加者が合言葉を入れ、正解した順（先着順）の順位で点数が入る /
  * lottery: 参加者が「参加する」を押し、確定したときに無作為に決めた順番で点数が入る /
  * dobon: 参加者が選択肢をいくつでも選び、外れ（0 点の選択肢）を 1 つも選んでいなければ選んだ点数の合計、1 つでも選べば 0 点（ドボン） /
- * majority: 参加者が選択肢から 1 つ選び、票の最も多い選択肢を選んだ人に多数派の点数、最も少ない選択肢を選んだ人に少数派の点数が入る（多数決）
+ * majority: 参加者が選択肢から 1 つ選び、票の最も多い選択肢を選んだ人に多数派の点数、最も少ない選択肢を選んだ人に少数派の点数が入る（多数決） /
+ * challenge: 参加者が回答者か観客として参加し、幹事が回答者を 1 人選ぶ。口頭の答えを幹事が判定し、正解なら回答者、不正解なら観客に点数が入る（代表チャレンジ。#427）
  */
-export const GAME_FORMATS = ["quiz", "result", "number", "vote", "keyword", "lottery", "dobon", "majority"] as const;
+export const GAME_FORMATS = [
+  "quiz",
+  "result",
+  "number",
+  "vote",
+  "keyword",
+  "lottery",
+  "dobon",
+  "majority",
+  "challenge",
+] as const;
+
+/** 代表チャレンジの参加のしかた（回答者の希望者・観客）。none は参加の取り消し */
+export const CHALLENGE_ROLES = ["responder", "audience", "none"] as const;
+export type ChallengeRole = (typeof CHALLENGE_ROLES)[number];
+/** 代表チャレンジの判定（正解・不正解） */
+export const CHALLENGE_VERDICTS = ["correct", "wrong"] as const;
+export type ChallengeVerdict = (typeof CHALLENGE_VERDICTS)[number];
 
 /** 形式の名前（管理画面に出す） */
 export const GAME_FORMAT_LABEL: Record<(typeof GAME_FORMATS)[number], string> = {
@@ -345,6 +378,7 @@ export const GAME_FORMAT_LABEL: Record<(typeof GAME_FORMATS)[number], string> = 
   lottery: "抽選",
   dobon: "ドボン",
   majority: "多数決",
+  challenge: "代表チャレンジ",
 };
 /** 形式の名前を言語に合わせて選ぶ */
 export function gameFormatLabel(format: (typeof GAME_FORMATS)[number], lang: "ja" | "en"): string {
@@ -361,6 +395,7 @@ export const GAME_FORMAT_LABEL_EN: Record<(typeof GAME_FORMATS)[number], string>
   lottery: "Lottery",
   dobon: "Bust",
   majority: "Majority",
+  challenge: "Challenge",
 };
 
 /** 合言葉の長さの上限 */
@@ -405,6 +440,7 @@ const oneLine = (max: number) =>
  * - keyword: 合言葉と、別の正解（省くと無し）と、正解した順の範囲ごとの点数（number と同じ形）と、答えられる回数（省くと何度でも）を決める。
  *   choices・slots は送らない
  * - lottery: 引いた順番の範囲ごとの点数（number と同じ形）を決める。choices・slots は送らない
+ * - challenge: 回答者の点数（正解のとき）と観客の点数（不正解のとき）を決める。choices・slots は送らない
  * choiceId・slotId は既存の選択肢・枠を直すときに指定する。新しいものには付けない
  */
 export const gameRequestSchema = z
@@ -463,6 +499,12 @@ export const gameRequestSchema = z
     majorityPoints: points.optional(),
     /** 多数決で、票の最も少ない選択肢を選んだ人に入る点数。省くと 0（入らない） */
     minorityPoints: points.optional(),
+    /** 代表チャレンジで、正解のとき回答者に入る点数。省くと 0（入らない） */
+    responderPoints: points.optional(),
+    /** 代表チャレンジで、不正解のとき観客の全員に入る点数。省くと 0（入らない） */
+    audiencePoints: points.optional(),
+    /** 代表チャレンジで、何もしなくても全員を観客にするか。省くとオン（#457） */
+    audienceAll: z.boolean().optional(),
     /** 合言葉（参加者には見せない）。合言葉の形式だけ。省くとまだ決めていない（開始できない） */
     keyword: keywordText.optional(),
     /** 合言葉の別の正解（表記の揺れでは吸収できない言い方。例: 花火・fireworks）。合言葉の形式だけ。省くと無し */
@@ -539,6 +581,14 @@ export const gameRequestSchema = z
     message: "多数派・少数派の点数を付けられるのは多数決だけです",
     path: ["majorityPoints"],
   })
+  .refine((v) => v.format === "challenge" || (!v.responderPoints && !v.audiencePoints), {
+    message: "回答者・観客の点数を付けられるのは代表チャレンジだけです",
+    path: ["responderPoints"],
+  })
+  .refine((v) => v.format === "challenge" || v.audienceAll === undefined, {
+    message: "全員を観客にするかを決められるのは代表チャレンジだけです",
+    path: ["audienceAll"],
+  })
   .refine((v) => (v.ranks ?? []).every((r) => r.from <= r.to), {
     message: "点数の範囲は、始まりの順位を終わりの順位以下にしてください",
     path: ["ranks"],
@@ -578,7 +628,7 @@ export type GameRequest = z.infer<typeof gameRequestSchema>;
 
 /**
  * ゲームへの答え。クイズは選んだ選択肢、ドボンは選んだ選択肢（1 つ以上、重ねない）、数値予想は数（0〜100 の整数）、
- * 投票は選んだ人、合言葉は言葉、抽選は参加。どれか 1 つ
+ * 投票は選んだ人、合言葉は言葉、抽選は参加、代表チャレンジは参加のしかた。どれか 1 つ
  */
 export const gameAnswerRequestSchema = z
   .object({
@@ -594,21 +644,37 @@ export const gameAnswerRequestSchema = z
     text: keywordText.optional(),
     /** 抽選に参加する */
     entry: z.literal(true).optional(),
+    /** 代表チャレンジに、回答者か観客として参加する（none は取り消し） */
+    role: z.enum(CHALLENGE_ROLES).optional(),
   })
   .refine(
     (v) =>
-      [v.choiceId, v.choiceIds, v.value, v.targetUserId, v.text, v.entry].filter((x) => x !== undefined).length === 1,
+      [v.choiceId, v.choiceIds, v.value, v.targetUserId, v.text, v.entry, v.role].filter((x) => x !== undefined)
+        .length === 1,
     {
       message: "選択肢・数・選んだ人・言葉・参加のどれか 1 つを送ってください",
     },
   );
 export type GameAnswerRequest = z.infer<typeof gameAnswerRequestSchema>;
 
+/** 代表チャレンジで、回答者に選ぶ人。承認を取り消すときは、画面が見ている今の回答者（#429） */
+export const approveResponderRequestSchema = z.object({ userId: idSchema });
+/**
+ * 代表チャレンジの判定。開催中なら判定して終了し、終了した後なら判定を直す。
+ * 古い画面から別の人や判定済みのゲームを判定しないよう、画面が見ている回答者と今の判定（まだなら null）も送る（#429）
+ */
+export const judgeChallengeRequestSchema = z.object({
+  verdict: z.enum(CHALLENGE_VERDICTS),
+  responderId: idSchema,
+  currentVerdict: z.enum(CHALLENGE_VERDICTS).nullable(),
+});
+
 export const ROUND_NAME_MAX_LENGTH = 50;
 /** 1 ラウンドに入れられるゲームの数 */
 export const ROUND_GAMES_MAX = 20;
-/** ラウンドの制限時間（分）の上限（#380） */
-export const ROUND_TIME_LIMIT_MAX = 180;
+/** ラウンドの制限時間（秒）の下限（#444）と上限（180 分。#380） */
+export const ROUND_TIME_LIMIT_MIN_SECONDS = 30;
+export const ROUND_TIME_LIMIT_MAX_SECONDS = 180 * 60;
 
 /** ラウンドの出し方。all: 全問をまとめて出す。sequential: 1 問ずつ順に出す（#367） */
 export const ROUND_MODES = ["all", "sequential"] as const;
@@ -622,14 +688,15 @@ export const roundRequestSchema = z.object({
   name: normalized(ROUND_NAME_MAX_LENGTH),
   mode: z.enum(ROUND_MODES).optional(),
   /**
-   * 制限時間（開始からの分）。時間になると自動で終了する（#380）。省くと作成では無し、更新では今のまま。null で無しにする。
-   * 開始中でも直せる（終了の時刻は開始の時刻から数え直す）
+   * 制限時間（秒。#444 より前は分の timeLimitMinutes で、保存済みのものと ZIP は読むときに直す）。まとめて出すなら開始からの時間で、時間になるとラウンドを自動で終了する（#380）。
+   * 1 問ずつ出すなら 1 問ごとの時間で、時間になると次の問題に自動で切り替える（最後の問題なら終了。#421）。
+   * 省くと作成では無し、更新では今のまま。null で無しにする。開始中でも直せる（同じ時刻から数え直す）
    */
-  timeLimitMinutes: z
+  timeLimitSeconds: z
     .number()
-    .int("制限時間は分（整数）で入れてください")
-    .min(1, "制限時間は 1 分以上にしてください")
-    .max(ROUND_TIME_LIMIT_MAX, `制限時間は ${ROUND_TIME_LIMIT_MAX} 分までです`)
+    .int("制限時間は秒（整数）で入れてください")
+    .min(ROUND_TIME_LIMIT_MIN_SECONDS, `制限時間は ${ROUND_TIME_LIMIT_MIN_SECONDS} 秒以上にしてください`)
+    .max(ROUND_TIME_LIMIT_MAX_SECONDS, `制限時間は ${ROUND_TIME_LIMIT_MAX_SECONDS / 60} 分までです`)
     .nullable()
     .optional(),
   gameIds: z
@@ -648,3 +715,17 @@ export const roundOrderRequestSchema = z.object({ roundIds: z.array(idSchema) })
  */
 export const nextQuestionRequestSchema = z.object({ currentGameId: idSchema.nullable() });
 export type NextQuestionRequest = z.infer<typeof nextQuestionRequestSchema>;
+
+/**
+ * ラウンドを下書きに戻す。1 問ずつ出すラウンドでは、currentGameId（画面が見ている問題。問題と問題の間なら null）が今の問題と違えば断る
+ * （古い画面から、終了した問題のポイントを知らないまま消さないように。#420）。本文や currentGameId を省くと確かめない
+ */
+export const stopRoundRequestSchema = z.object({ currentGameId: idSchema.nullable().optional() }).optional();
+export type StopRoundRequest = NonNullable<z.infer<typeof stopRoundRequestSchema>>;
+
+/**
+ * ラウンドを途中で終える（「ここで終了」。#450）。1 問ずつ出すラウンドでは、currentGameId（画面が見ている問題。問題と問題の間なら null）が
+ * 今の問題と違えば断る（ほかの端末で出したばかりの問題を終えないため）。まとめて出すラウンドでは見ない
+ */
+export const finishRoundRequestSchema = z.object({ currentGameId: idSchema.nullable() });
+export type FinishRoundRequest = z.infer<typeof finishRoundRequestSchema>;

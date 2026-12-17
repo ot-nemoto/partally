@@ -16,9 +16,8 @@ import { confirmDialog } from "../../components/ConfirmDialog";
 import { Modal } from "../../components/Modal";
 import { NumberField } from "../../components/NumberField";
 import { PageTitle } from "../../components/PageTitle";
-import { PrizeChips, PrizeImage } from "../../components/PrizeChips";
+import { PrizeImage } from "../../components/PrizeChips";
 import { useFreshList } from "../../hooks/useFreshList";
-import { useOnReload } from "../../hooks/useReload";
 import { tr, useLang, useT } from "../../i18n";
 import { type ImageDraft, ImageField } from "./ImageField";
 import { ImageUploads, uploadPrizeImage } from "./prizeImage";
@@ -33,6 +32,8 @@ export function AdminPrizes() {
   const [error, setError] = useState<string>();
   const [editing, setEditing] = useState<AdminPrizeDto | "new">();
   const [busy, setBusy] = useState(false);
+  /** 割り当てが残っている景品だけを出すか。景品が減ったと勘違いしないよう、覚えずに毎回全部から始める（#411） */
+  const [onlyLeft, setOnlyLeft] = useState(false);
   // 保存・削除の直後に取り直した一覧が古くても、保存したものを出し、削除したものを出さない
   const { saved, removed, merge, apply } = useFreshList(prizeIdOf);
 
@@ -48,7 +49,6 @@ export function AdminPrizes() {
   useEffect(() => {
     void load();
   }, [load]);
-  useOnReload(load);
 
   async function remove(prize: AdminPrizeDto) {
     if (!(await confirmDialog(tr(`「${prize.name}」を削除します。よろしいですか？`, `Delete “${prize.name}”?`))))
@@ -71,11 +71,25 @@ export function AdminPrizes() {
   const totalQuantity = (prizes ?? []).reduce((sum, p) => sum + p.quantity, 0);
   const totalAssigned = (prizes ?? []).reduce((sum, p) => sum + p.positions.length, 0);
   const totalLeft = totalQuantity - totalAssigned;
+  const withLeft = (prizes ?? []).filter(hasLeft);
+  const listed = onlyLeft ? withLeft : (prizes ?? []);
 
   return (
     <section className="admin-prizes">
       <PageTitle en="Prize" ja="景品">
         <div className="title-actions">
+          {/* 全景品の合計。タイトルの行はスクロールしても残るので、一覧の下の方で割り当てていても見える（#389） */}
+          {prizes && prizes.length > 0 && (
+            <span className="prize-totals" role="status">
+              {t(
+                `景品 ${prizes.length} 種類・数量 ${totalQuantity} 個のうち ${totalAssigned} 個を割り当て済み`,
+                `${prizes.length} ${prizes.length === 1 ? "prize" : "prizes"} · ${totalAssigned} of ${totalQuantity} assigned`,
+              )}
+              <span className={`prize-totals-rest ${totalLeft > 0 ? "prize-totals-left" : "muted"}`}>
+                {totalLeft > 0 ? t(`（残り ${totalLeft}）`, ` (${totalLeft} left)`) : t("（残りなし）", " (none left)")}
+              </span>
+            </span>
+          )}
           <button type="button" className="primary" onClick={() => setEditing("new")}>
             {t("景品を登録", "Add prize")}
           </button>
@@ -92,29 +106,27 @@ export function AdminPrizes() {
 
       {prizes && prizes.length > 0 && (
         <>
-          <h2>{t("登録した景品", "Prizes")}</h2>
-          <p className="prize-totals">
-            {t(
-              `景品 ${prizes.length} 種類・数量 ${totalQuantity} 個のうち ${totalAssigned} 個を割り当て済み`,
-              `${prizes.length} ${prizes.length === 1 ? "prize" : "prizes"} · ${totalAssigned} of ${totalQuantity} assigned`,
-            )}
-            <span className={totalLeft > 0 ? "prize-totals-left" : "muted"}>
-              {totalLeft > 0 ? t(`（残り ${totalLeft}）`, ` (${totalLeft} left)`) : t("（残りなし）", " (none left)")}
-            </span>
-          </p>
+          <div className="prize-list-head">
+            <h2>{t("登録した景品", "Prizes")}</h2>
+            <div className="status-filter">
+              <button
+                type="button"
+                className={onlyLeft ? "on" : undefined}
+                aria-pressed={onlyLeft}
+                onClick={() => setOnlyLeft((v) => !v)}
+              >
+                {t(`未割り当てあり（${withLeft.length}）`, `Not fully assigned (${withLeft.length})`)}
+              </button>
+            </div>
+          </div>
+          {listed.length === 0 && <p className="muted">{t("すべて割り当て済みです。", "Everything is assigned.")}</p>}
           <div className="prize-grid">
-            {prizes.map((p) => (
+            {listed.map((p) => (
               <article key={p.prizeId} className="card prize-card">
                 <PrizeImage prize={p} />
                 <div className="prize-card-body">
                   <h3>{p.name}</h3>
-                  {p.description && <p className="small prize-description">{p.description}</p>}
-                  {p.adminNote && (
-                    <p className="small prize-admin-note">
-                      <span className="prize-admin-note-label">{t("幹事メモ", "Organizer note")}</span>
-                      {p.adminNote}
-                    </p>
-                  )}
+                  <PrizeNotes prize={p} />
                   <p className="small">
                     {t(
                       `数量 ${p.quantity}・割り当て ${p.positions.length}`,
@@ -163,7 +175,26 @@ export function AdminPrizes() {
                     <tr key={position}>
                       <td className="num">{position}</td>
                       <td>
-                        <PrizeChips prizes={list} />
+                        <ul className="prize-rows">
+                          {list.map((p) => (
+                            <li key={p.prizeId} className="prize-row">
+                              <PrizeImage prize={p} small />
+                              <div className="prize-row-body">
+                                <span className="prize-row-name">{p.name}</span>
+                                <PrizeNotes prize={p} />
+                              </div>
+                              <button
+                                type="button"
+                                className="prize-row-edit"
+                                onClick={() => setEditing(p)}
+                                disabled={busy}
+                                aria-label={t(`${p.name}を編集`, `Edit ${p.name}`)}
+                              >
+                                {t("編集", "Edit")}
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
                       </td>
                     </tr>
                   ))}
@@ -179,6 +210,8 @@ export function AdminPrizes() {
           prize={editing === "new" ? undefined : editing}
           onClose={() => setEditing(undefined)}
           onSaved={(prize) => {
+            // 新しく登録した景品が絞り込みで隠れるときは、絞り込みを外して見えるようにする
+            if (editing === "new" && !hasLeft(prize)) setOnlyLeft(false);
             setEditing(undefined);
             saved(prize);
             setPrizes(apply);
@@ -191,6 +224,25 @@ export function AdminPrizes() {
 }
 
 const prizeIdOf = (p: AdminPrizeDto) => p.prizeId;
+
+/** 割り当てが数量に届いていない（1 つも割り当てていないか、一部だけ割り当てた）景品か */
+const hasLeft = (p: AdminPrizeDto) => p.positions.length < p.quantity;
+
+/** 景品の説明と幹事メモ（管理画面だけ）。どちらも、無ければ出さない */
+function PrizeNotes({ prize }: { prize: AdminPrizeDto }) {
+  const t = useT();
+  return (
+    <>
+      {prize.description && <p className="small prize-description">{prize.description}</p>}
+      {prize.adminNote && (
+        <p className="small prize-admin-note">
+          <span className="prize-admin-note-label">{t("幹事メモ", "Organizer note")}</span>
+          {prize.adminNote}
+        </p>
+      )}
+    </>
+  );
+}
 
 function PrizeFormDialog(props: {
   prize?: AdminPrizeDto;

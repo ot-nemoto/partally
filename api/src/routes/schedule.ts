@@ -20,6 +20,32 @@ import type { AppContext } from "./context.js";
 export const SCHEDULE_LOCKED_MESSAGE =
   "スケジュールはロック中です。変えるときは、スケジュールの画面でロックを外してください";
 
+/** ラウンドの列の項目の時間が、ほかのラウンドの項目と重なったときの理由（#388） */
+export const ROUND_ITEM_OVERLAP_MESSAGE = "ほかのラウンドの項目と時間が重なっています。時間をずらしてください";
+
+/** ラウンドの列の項目か（ラウンドを紐づけた項目。#388） */
+const isRoundItem = (item: { roundId?: string }) => item.roundId !== undefined;
+
+/**
+ * 管理画面の一覧。ふつうの列の項目（items）と、ラウンドの列の項目（roundItems。列は 0、参加者に見せない）に分ける。
+ * 列の操作は items だけを使う（#388）
+ */
+function adminScheduleLists(listed: ScheduleItemRecord[]) {
+  return {
+    items: sortSchedule(listed.filter((i) => !isRoundItem(i))),
+    roundItems: sortSchedule(listed.filter(isRoundItem)).map((i) => ({ ...i, column: 0, hidden: true })),
+  };
+}
+
+/** ラウンドの列の項目の応答の形（列は 0、参加者に見せない、列の名前は持たない） */
+function roundItemDto(item: ScheduleItemRecord) {
+  const { columnName: _, ...rest } = toScheduleItemDto(item, 0);
+  return { ...rest, hidden: true };
+}
+
+const overlaps = (a: ScheduleItemRecord, b: { startMinute: number; durationMinutes: number }) =>
+  a.startMinute < b.startMinute + b.durationMinutes && b.startMinute < a.startMinute + a.durationMinutes;
+
 export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
   const { repo, now, newId, requireUser } = ctx;
 
@@ -31,8 +57,11 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
    * 決めた列（項目ごと）と、見せるか・列の名前を決め直した placed を返す
    */
   async function settleLayout(change: { placed?: ScheduleItemRecord; removedIds?: string[] }) {
-    const listed = await repo.listScheduleItems();
+    const all = await repo.listScheduleItems();
     const removed = new Set(change.removedIds);
+    // ラウンドの列の項目は、ふつうの列の並べ方に入れない（#388）
+    const roundItems = all.filter((i) => isRoundItem(i) && !removed.has(i.itemId));
+    const listed = all.filter((i) => !isRoundItem(i));
     const others = listed.filter((i) => i.itemId !== change.placed?.itemId && !removed.has(i.itemId));
     const items = change.placed ? [...others, change.placed] : others;
     const columns = arrangeScheduleColumns(items, change.placed?.itemId);
@@ -57,15 +86,16 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
       if (columnName) placed.columnName = columnName;
       else delete placed.columnName;
     }
-    return { items, columns, placed };
+    return { items, columns, placed, roundItems };
   }
 
   // 参加者に見せるスケジュール。見せない設定のときは無いものとして扱う
   app.get("/schedule", requireUser, async (c) => {
     const settings = await repo.getSettings();
     if (!settings.scheduleVisible) return fail(c, 404, "not_found");
-    // 見せない列の項目は出さず、残った列を詰める。紐づけたラウンドは幹事の画面だけで使うので返さない（#381）
-    const items = visibleSchedule(sortSchedule(await repo.listScheduleItems())).map(({ roundId: _, ...i }) => i);
+    // 見せない列の項目は出さず、残った列を詰める。ラウンドの列の項目は幹事の画面だけで使うので返さない（#388）
+    const listed = (await repo.listScheduleItems()).filter((i) => !isRoundItem(i));
+    const items = visibleSchedule(sortSchedule(listed));
     return c.json({ items, date: settings.scheduleDate });
   });
 
@@ -75,7 +105,7 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
       repo.getSettings(),
       repo.getScheduleLocked(),
     ]);
-    return c.json({ items: sortSchedule(items), date: settings.scheduleDate, locked });
+    return c.json({ ...adminScheduleLists(items), date: settings.scheduleDate, locked });
   });
 
   // ロックの切り替え（#379）。ロック中は、下の項目・列の変更をすべて断る（ほかの幹事の画面・データの取り込みからも）
@@ -91,10 +121,21 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
     return next();
   });
 
-  /** 紐づけるラウンドがあるか。無ければ 400 のレスポンス（"" は外すので確かめない） */
+  /** 紐づけるラウンドがあるか。無ければ 400 のレスポンス */
   const checkRound = async (c: Context, roundId: string | undefined) =>
     roundId && !(await repo.getRound(roundId))
       ? fail(c, 400, "bad_request", "紐づけるラウンドがありません。ラウンドの一覧を読み直してください")
+      : undefined;
+
+  /** ラウンドの列の項目（itemId 以外）と時間が重なるか。ラウンドは同時に 1 つしか開催できないので、重ねて置かない（#388） */
+  const checkRoundOverlap = (
+    c: Context,
+    listed: ScheduleItemRecord[],
+    item: { startMinute: number; durationMinutes: number },
+    itemId?: string,
+  ) =>
+    listed.some((i) => i.itemId !== itemId && isRoundItem(i) && overlaps(i, item))
+      ? fail(c, 409, "invalid_state", ROUND_ITEM_OVERLAP_MESSAGE)
       : undefined;
 
   app.post("/admin/schedule", async (c) => {
@@ -103,15 +144,31 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
     const problem = await checkRound(c, body.data.roundId);
     if (problem) return problem;
     const timestamp = now().toISOString();
-    // 列を省いたら左端の列に置く（重なれば、すぐ右に列を足して移す）。色の "" は標準（色を持たない）、列の名前の "" は名前なし。
-    // ラウンドの "" は紐づけない
+    // 列を省いたら左端の列に置く（重なれば、すぐ右に列を足して移す）。色の "" は標準（色を持たない）、列の名前の "" は名前なし
     const { color, columnName, roundId, ...data } = body.data;
+    if (roundId) {
+      // ラウンドを紐づけた項目は、ラウンドの列に置く（ふつうの列の並べ方には入れない。列・見せるか・列の名前は持たない。#388）
+      const overlap = checkRoundOverlap(c, await repo.listScheduleItems(), data);
+      if (overlap) return overlap;
+      const { column: _column, hidden: _hidden, ...times } = data;
+      const item: ScheduleItemRecord = {
+        itemId: newId(),
+        ...times,
+        ...(color ? { color } : {}),
+        roundId,
+        column: 0,
+        hidden: true,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      };
+      await repo.createScheduleItem(item);
+      return c.json({ item: roundItemDto(item) }, 201);
+    }
     const item: ScheduleItemRecord = {
       itemId: newId(),
       ...data,
       ...(color ? { color } : {}),
       ...(columnName ? { columnName } : {}),
-      ...(roundId ? { roundId } : {}),
       column: body.data.column ?? 0,
       createdAt: timestamp,
       updatedAt: timestamp,
@@ -127,7 +184,10 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
     if (!Number.isInteger(column) || column < 0 || column >= SCHEDULE_COLUMNS_MAX) return fail(c, 404, "not_found");
     const body = await parseBody(c, scheduleColumnRequestSchema);
     if (!body.ok) return body.response;
-    const [listed, settings] = await Promise.all([repo.listScheduleItems(), repo.getSettings()]);
+    const [all, settings] = await Promise.all([repo.listScheduleItems(), repo.getSettings()]);
+    // ラウンドの列の項目は、列の番号に数えない（#388）
+    const roundItems = all.filter(isRoundItem);
+    const listed = all.filter((i) => !isRoundItem(i));
     const columns = arrangeScheduleColumns(listed);
     const targets = listed.filter((i) => columns.get(i.itemId) === column);
     if (targets.length === 0) return fail(c, 404, "not_found");
@@ -157,7 +217,7 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
       }
       return next;
     });
-    return c.json({ items: sortSchedule(items), date: settings.scheduleDate });
+    return c.json({ ...adminScheduleLists([...items, ...roundItems]), date: settings.scheduleDate });
   });
 
   // 列の項目をまとめて削除する（間違って取り込んだ列を消すときなど）。消すのは、画面が確認で件数を見せた項目（itemIds）だけ。
@@ -180,8 +240,11 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
       }
     }
     if (deleted === 0) return fail(c, 404, "not_found");
-    const [{ items }, settings] = await Promise.all([settleLayout({ removedIds: itemIds }), repo.getSettings()]);
-    return c.json({ items: sortSchedule(items), date: settings.scheduleDate });
+    const [{ items, roundItems }, settings] = await Promise.all([
+      settleLayout({ removedIds: itemIds }),
+      repo.getSettings(),
+    ]);
+    return c.json({ ...adminScheduleLists([...items, ...roundItems]), date: settings.scheduleDate });
   });
 
   app.put("/admin/schedule/:itemId", async (c) => {
@@ -189,9 +252,35 @@ export function registerScheduleRoutes(app: Hono<Env>, ctx: AppContext) {
     if (!body.ok) return body.response;
     const problem = await checkRound(c, body.data.roundId);
     if (problem) return problem;
+    const itemId = c.req.param("itemId");
+    // ふつうの列の項目とラウンドの列の項目は、行き来させない（#388）。どちらかは、一覧（作った直後の項目がまだ出ないことがある）
+    // ではなく、1 件を読んで決める
+    const current = await repo.getScheduleItem(itemId);
+    if (!current) return fail(c, 404, "not_found");
+    if (isRoundItem(current)) {
+      const overlap = checkRoundOverlap(c, await repo.listScheduleItems(), body.data, itemId);
+      if (overlap) return overlap;
+      // ラウンドの列の項目は、列・見せるか・列の名前を持たない（送られても使わない）
+      const { column: _column, hidden: _hidden, columnName: _name, ...changes } = body.data;
+      try {
+        const item = await repo.updateScheduleItem(itemId, changes, now().toISOString());
+        return c.json({ item: roundItemDto(item) });
+      } catch (e) {
+        if (e instanceof NotFoundError) return fail(c, 404, "not_found");
+        throw e;
+      }
+    }
+    if (body.data.roundId) {
+      return fail(
+        c,
+        400,
+        "bad_request",
+        "ふつうの列の項目には、ラウンドを紐づけられません。ラウンドの列に項目を作ってください",
+      );
+    }
     try {
-      // 列・見せるか・色・列の名前・ラウンドを省いたら今のまま
-      const item = await repo.updateScheduleItem(c.req.param("itemId"), body.data, now().toISOString());
+      // 列・見せるか・色・列の名前を省いたら今のまま
+      const item = await repo.updateScheduleItem(itemId, body.data, now().toISOString());
       const { columns, placed } = await settleLayout({ placed: item });
       return c.json({ item: toScheduleItemDto(placed!, columns.get(item.itemId) ?? 0) });
     } catch (e) {

@@ -1,4 +1,5 @@
 import {
+  type ChallengeRole,
   type CurrentGameDto,
   GAME_KEYWORD_MAX_LENGTH,
   GAME_NUMBER_MAX,
@@ -9,7 +10,7 @@ import {
 } from "@partally/shared";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { ApiError, errorMessage } from "../api";
-import { useT } from "../i18n";
+import { useNames, useT } from "../i18n";
 import { NumberField } from "./NumberField";
 
 /** 参加者がゲームに送る答え */
@@ -19,12 +20,14 @@ export type GameAnswerBody =
   | { value: number }
   | { targetUserId: string }
   | { text: string }
-  | { entry: true };
+  | { entry: true }
+  | { role: ChallengeRole };
 
 /**
  * 開催中のゲームの画面の中身（参加者の画面と、管理画面のプレビューで共通）。
  * クイズは選択肢から選び、ドボンは選択肢をいくつでも選び、数値予想は数を入れ、投票は参加者から 1 人を選んで「決定」で送る（送った後は答え直せない）。
  * 合言葉は言葉を入れて送り（正解するまで送り直せる）、抽選は参加する。答えたら「対応済み」のスタンプを出す。結果入力は名前と説明だけ。
+ * 代表チャレンジは、押した時点で回答者の希望者か観客として参加し、回答者が決まると名前と問題を出す。
  * 答えは onAnswer に渡す（参加者の画面は API に送り、プレビューは送らない）
  */
 export function GameView(props: {
@@ -39,8 +42,13 @@ export function GameView(props: {
   loadCandidates: () => Promise<GameCandidateDto[]>;
   /** 投票の候補を読もうとしたら、もう終わっていたとき */
   onClosed: () => void;
+  /**
+   * 選んだのに「決定」していないかどうかが変わったとき（ラウンドの進み具合に使う。#407）。
+   * 「決定」で送る形式（クイズ・多数決・ドボン・数値予想・投票）だけが対象
+   */
+  onUndecidedChange?: (undecided: boolean) => void;
 }) {
-  const { game, sending, error, onAnswer } = props;
+  const { game, sending, error, onAnswer, onUndecidedChange } = props;
   const t = useT();
   /** 数値予想で入れている数（空欄は NaN） */
   const [value, setValue] = useState(Number.NaN);
@@ -48,6 +56,8 @@ export function GameView(props: {
   const [picked, setPicked] = useState<string>();
   /** ドボンで選んでいる選択肢（押すたびに選ぶ・外す。「決定」を押すまで送らない） */
   const [pickedMany, setPickedMany] = useState<string[]>([]);
+  /** 投票で人を選んでいるか（選んでいる人は VoteSection が持つ） */
+  const [votePicked, setVotePicked] = useState(false);
 
   // 別のゲームに変わったら、入れている数と選んでいる選択肢を消す
   const gameId = game.gameId;
@@ -56,7 +66,13 @@ export function GameView(props: {
     setValue(Number.NaN);
     setPicked(undefined);
     setPickedMany([]);
+    setVotePicked(false);
   }, [gameId]);
+
+  const undecided = isUndecided(game, { picked, pickedMany, value, votePicked });
+  useEffect(() => {
+    onUndecidedChange?.(undecided);
+  }, [undecided, onUndecidedChange]);
 
   return (
     <>
@@ -66,6 +82,7 @@ export function GameView(props: {
         <h2 className="round-game-title">
           <span className="round-game-number">{props.number}</span>
           {game.name}
+          {undecided && <span className="round-game-undecided">{t("未決定", "Not submitted")}</span>}
         </h2>
       )}
       {(game.imageUrl || game.description) && (
@@ -184,6 +201,13 @@ export function GameView(props: {
           )}
           {error && <p className="error">{error}</p>}
         </section>
+      ) : game.format === "challenge" ? (
+        <ChallengeSection
+          game={game}
+          sending={sending !== undefined}
+          error={error}
+          onJoin={(role) => onAnswer({ role }, role)}
+        />
       ) : game.format === "keyword" ? (
         <KeywordSection
           game={game}
@@ -199,6 +223,7 @@ export function GameView(props: {
           onVote={(userId) => onAnswer({ targetUserId: userId }, userId)}
           loadCandidates={props.loadCandidates}
           onClosed={props.onClosed}
+          onPickedChange={setVotePicked}
         />
       ) : game.format === "number" && game.myValue !== undefined ? (
         <section className="card">
@@ -231,6 +256,110 @@ export function GameView(props: {
       ) : null}
     </>
   );
+}
+
+/**
+ * 代表チャレンジ（#427）。回答者が決まるまでは、押した時点で参加が確定し、取り消しと切り替えができる。
+ * 決まった後は、回答者の名前と自分の立場を出す（答えは口頭なので、入れるものは無い）
+ */
+function ChallengeSection(props: {
+  game: CurrentGameDto;
+  sending: boolean;
+  error?: string;
+  onJoin: (role: ChallengeRole) => void;
+}) {
+  const { myRole, responder } = props.game;
+  // 全員を観客にするゲームでは「観客として参加」を出さない（何も押さない人が観客になる。#457）
+  const audienceAll = props.game.audienceAll === true;
+  const t = useT();
+  const tn = useNames();
+  if (responder) {
+    return (
+      <section className="card game-challenge-view" aria-live="polite">
+        <p className="muted small">{t("回答者", "Responder")}</p>
+        <p className="game-challenge-responder">
+          {responder.me
+            ? t("あなたです！", "It’s you!")
+            : t(`${responder.displayName} さん`, tn.name(responder.displayName))}
+        </p>
+        <p className="small">
+          {responder.me
+            ? t("声に出して答えてください。", "Answer out loud.")
+            : myRole
+              ? t("あなたは観客です。", "You’re in the audience.")
+              : t("参加は締め切られました。", "Entry is closed.")}
+        </p>
+      </section>
+    );
+  }
+  const option = (role: "responder" | "audience", label: string) => (
+    <button
+      type="button"
+      className={myRole === role ? "quiz-choice selected" : "quiz-choice"}
+      aria-pressed={myRole === role}
+      disabled={props.sending}
+      onClick={() => myRole !== role && props.onJoin(role)}
+    >
+      <span className="quiz-choice-text">
+        <span className="quiz-check" aria-hidden="true">
+          {myRole === role ? "✓" : ""}
+        </span>
+        <span>{label}</span>
+      </span>
+    </button>
+  );
+  return (
+    <section className="card game-challenge-view">
+      <p className="small">
+        {audienceAll
+          ? t(
+              "回答者をやりたい人は押してください。回答者は希望者の中から幹事が 1 人選びます。何も押さない人は観客になります。問題は、回答者が決まると出ます。",
+              "Tap if you’d like to be the responder. The organizer picks one from the volunteers. Everyone else is in the audience without tapping. The question appears once the responder is chosen.",
+            )
+          : t(
+              "押すとすぐに参加します。回答者は希望者の中から幹事が 1 人選び、選ばれなかった人は観客になります。問題は、回答者が決まると出ます。",
+              "Tapping joins right away. The organizer picks one responder from the volunteers; the rest join the audience. The question appears once the responder is chosen.",
+            )}
+      </p>
+      <div className="quiz-choices">
+        {option("responder", t("回答者として参加", "Join as the responder"))}
+        {!audienceAll && option("audience", t("観客として参加", "Join the audience"))}
+      </div>
+      <p className="small" role="status">
+        {myRole === "responder"
+          ? t("回答者に立候補しています。幹事の承認を待っています…", "You’ve volunteered. Waiting for the organizer…")
+          : myRole === "audience" || audienceAll
+            ? t("観客として参加しています。", "You’re in the audience.")
+            : ""}
+      </p>
+      {myRole && (!audienceAll || myRole === "responder") && (
+        <button type="button" className="link" disabled={props.sending} onClick={() => props.onJoin("none")}>
+          {t("参加を取り消す", "Leave")}
+        </button>
+      )}
+      {props.error && <p className="error">{props.error}</p>}
+    </section>
+  );
+}
+
+/** 選んだ（入れた）のに「決定」していないか。「決定」で送る形式だけが対象で、答え済みなら false */
+function isUndecided(
+  game: CurrentGameDto,
+  draft: { picked?: string; pickedMany: string[]; value: number; votePicked: boolean },
+): boolean {
+  switch (game.format) {
+    case "quiz":
+    case "majority":
+      return game.myChoiceId === undefined && draft.picked !== undefined;
+    case "dobon":
+      return !game.myChoiceIds?.length && draft.pickedMany.length > 0;
+    case "number":
+      return game.myValue === undefined && !Number.isNaN(draft.value);
+    case "vote":
+      return game.myTargetUserId === undefined && draft.votePicked;
+    default:
+      return false;
+  }
 }
 
 /** 選んだ答えを送るボタン。送った後は答え直せない */
@@ -268,9 +397,12 @@ function VoteSection(props: {
   onVote: (userId: string) => void;
   loadCandidates: () => Promise<GameCandidateDto[]>;
   onClosed: () => void;
+  /** 人を選んでいるかどうかが変わったとき */
+  onPickedChange: (picked: boolean) => void;
 }) {
-  const { game, onClosed, loadCandidates } = props;
+  const { game, onClosed, loadCandidates, onPickedChange } = props;
   const t = useT();
+  const tn = useNames();
   const [candidates, setCandidates] = useState<GameCandidateDto[]>();
   const [loadError, setLoadError] = useState<string>();
   const [query, setQuery] = useState("");
@@ -278,6 +410,9 @@ function VoteSection(props: {
   const reload = useCallback(() => setLoadCount((n) => n + 1), []);
   /** 選んでいる人（「決定」を押すまで送らない） */
   const [picked, setPicked] = useState<string>();
+  useEffect(() => {
+    onPickedChange(picked !== undefined);
+  }, [picked, onPickedChange]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: loadCount は読み直しの合図
   useEffect(() => {
@@ -311,7 +446,8 @@ function VoteSection(props: {
 
   const mine = candidates?.find((c) => c.userId === game.myTargetUserId);
   const q = fold(query);
-  const shown = candidates?.filter((c) => fold(c.displayName).includes(q));
+  // English では英語の二つ名で探せるようにし、日本語の二つ名でも見つかるようにする（#465）
+  const shown = candidates?.filter((c) => fold(c.displayName).includes(q) || fold(tn.name(c.displayName)).includes(q));
 
   if (game.myTargetUserId) {
     return (
@@ -319,7 +455,8 @@ function VoteSection(props: {
         <p aria-live="polite">
           {t("あなたの投票: ", "Your vote: ")}
           <strong className="game-vote-mine">
-            {mine?.displayName ?? (candidates ? t("（今は選べない人）", "(someone you can’t choose now)") : "…")}
+            {(mine && tn.name(mine.displayName)) ??
+              (candidates ? t("（今は選べない人）", "(someone you can’t choose now)") : "…")}
           </strong>
           {!mine && candidates && (
             <span className="muted small">
@@ -335,7 +472,8 @@ function VoteSection(props: {
     );
   }
 
-  const pickedName = candidates?.find((c) => c.userId === picked)?.displayName;
+  const pickedDisplayName = candidates?.find((c) => c.userId === picked)?.displayName;
+  const pickedName = pickedDisplayName && tn.name(pickedDisplayName);
   return (
     <section className="card">
       <input
@@ -365,7 +503,7 @@ function VoteSection(props: {
                 <span className="quiz-check" aria-hidden="true">
                   {selected ? "✓" : ""}
                 </span>
-                <span>{c.displayName}</span>
+                <span>{tn.name(c.displayName)}</span>
               </span>
             </button>
           );

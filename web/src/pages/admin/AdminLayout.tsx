@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { NavLink, Outlet, useNavigate } from "react-router-dom";
 // ADMIN と見出し（PageTitle）の英字の書体。同じオリジンから配信し（外部への通信で表示を待たせない）、
 // 管理画面を開いたときだけ読み込む。読み込むまでは system-ui で表示する
 import "@fontsource/righteous/latin-400.css";
 import { api } from "../../api";
 import { useHeightVar } from "../../hooks/useHeightVar";
-import { ReloadProvider } from "../../hooks/useReload";
 import { LanguageSwitch, useT } from "../../i18n";
 
 /** 管理画面の共通レイアウト。未ログインならログイン画面へ送る */
@@ -13,9 +12,6 @@ export function AdminLayout() {
   const navigate = useNavigate();
   const t = useT();
   const [ready, setReady] = useState(false);
-  // 自動では取り直さない。「更新」で表示中の画面の一覧を取り直す（設定画面は入力中の値を残すため対象外）
-  const [reloadCount, setReloadCount] = useState(0);
-  const onSettings = useLocation().pathname.startsWith("/admin/settings");
 
   useEffect(() => {
     api("GET", "/admin/me")
@@ -46,11 +42,6 @@ export function AdminLayout() {
         </strong>
         <AdminNav className="admin-nav-inline" />
         <LanguageSwitch className="admin-lang admin-lang-inline" />
-        {!onSettings && (
-          <button type="button" className="link" onClick={() => setReloadCount((n) => n + 1)}>
-            {t("↻ 更新", "↻ Refresh")}
-          </button>
-        )}
         <button type="button" className="link" onClick={logout}>
           {t("ログアウト", "Log out")}
         </button>
@@ -61,9 +52,7 @@ export function AdminLayout() {
         <LanguageSwitch className="admin-lang" />
       </div>
       <main className="admin-main">
-        <ReloadProvider value={reloadCount}>
-          <Outlet />
-        </ReloadProvider>
+        <Outlet />
       </main>
     </div>
   );

@@ -119,7 +119,7 @@ describe("API", () => {
       expect(after.佐藤).toEqual([1, 1, 0, 0, 0]);
     });
 
-    it("開催中のゲームやラウンドがあると終了できない（終了するか中断すれば終了できる）", async () => {
+    it("開催中のゲームやラウンドがあると終了できない（終了するか下書きに戻せば終了できる）", async () => {
       const admin = await t.adminClient();
       const game = (
         await admin("POST", "/api/admin/games", {
@@ -137,7 +137,7 @@ describe("API", () => {
       expect(blocked.body.error).toBe("invalid_state");
       expect((await admin("GET", "/api/admin/event")).body.endedAt).toBeUndefined();
 
-      // 中断して、ラウンドで開始しても終了できない
+      // 下書きに戻して、ラウンドで開始しても終了できない
       await admin("POST", `/api/admin/games/${game.gameId}/stop`);
       const round = (await admin("POST", "/api/admin/rounds", { name: "第 1 部", gameIds: [game.gameId] })).body.round;
       expect((await admin("POST", `/api/admin/rounds/${round.roundId}/open`)).status).toBe(200);
@@ -161,7 +161,8 @@ describe("API", () => {
       const second = (await admin("POST", "/api/admin/prizes", { name: "お菓子", quantity: 2, positions: [1, 2] })).body
         .prize;
       const settings = (await admin("GET", "/api/admin/settings")).body.settings;
-      expect(settings).toMatchObject({ homeRankVisible: false, homePrizeVisible: false });
+      // 設定を保存していなければ、どちらもオン（#459）
+      expect(settings).toMatchObject({ homeRankVisible: true, homePrizeVisible: true });
       const set = (changes: object) => admin("PUT", "/api/admin/settings", { ...settings, ...changes });
       const standing = async (request: Client) => {
         const res = await request("GET", "/api/me/standing");
@@ -197,14 +198,19 @@ describe("API", () => {
       await set({ homeRankVisible: false, homePrizeVisible: false });
       expect(await standing(a.request)).toBe(404);
 
-      // 終了を取り消すと、どちらもオフに戻り、返さない（もう一度終了しても、オンにするまで出ない）
+      // 終了を取り消すと返さない。設定は変わらず、もう一度終了すると続けて返す（#459）
       await set({ homeRankVisible: true, homePrizeVisible: true });
       await admin("POST", "/api/admin/event/reopen");
       expect((await admin("GET", "/api/admin/settings")).body.settings).toMatchObject({
-        homeRankVisible: false,
-        homePrizeVisible: false,
+        homeRankVisible: true,
+        homePrizeVisible: true,
       });
       expect(await standing(a.request)).toBe(404);
+      await admin("POST", "/api/admin/event/end");
+      expect(await standing(a.request)).toMatchObject({ rank: 1 });
+      // 終了する前にオフにしておけば、終了しても返さない
+      await admin("POST", "/api/admin/event/reopen");
+      await set({ homeRankVisible: false, homePrizeVisible: false });
       await admin("POST", "/api/admin/event/end");
       expect(await standing(a.request)).toBe(404);
       // ログインしていなければ 401
@@ -251,6 +257,292 @@ describe("API", () => {
       await finishGame(admin, next.userId, 100);
       expect((await top.request("GET", "/api/me/standing")).body.rank).toBe(1);
       expect((await next.request("GET", "/api/me/standing")).body.rank).toBe(2);
+    });
+
+    it("発表の推移は、終了した後に順位の発表と再生がどちらもオンのときだけ返し、終了した時刻で終わり、名前・ポイントは推移の設定で伏せる（#460）", async () => {
+      now = Date.now();
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const admin = await t.adminClient();
+      const boss = await participant("幹事");
+      const a = await participant("甲");
+      const b = await participant("乙");
+      await finishGame(admin, boss.userId, 50);
+      await finishGame(admin, a.userId, 30);
+      await finishGame(admin, b.userId, 20);
+      await admin("PATCH", `/api/admin/users/${boss.userId}`, { excluded: true });
+      const settings = (await admin("GET", "/api/admin/settings")).body.settings;
+      // 設定を保存していなければ、再生もオン
+      expect(settings.homeRaceVisible).toBe(true);
+      const set = (changes: object) => admin("PUT", "/api/admin/settings", { ...settings, ...changes });
+      const race = async (request: Client) => {
+        const res = await request("GET", "/api/me/standing/race");
+        return res.status === 200 ? res.body : res.status;
+      };
+
+      // 終了する前は返さない
+      expect(await race(a.request)).toBe(404);
+      tick();
+      const { endedAt } = (await admin("POST", "/api/admin/event/end")).body;
+      tick();
+      // 終了した後のゲームは推移に入らない
+      await finishGame(admin, b.userId, 100);
+      tick();
+
+      const body = await race(b.request);
+      expect(body.generatedAt).toBe(endedAt);
+      expect(body.hideNames).toBe(false);
+      // 対象外の人は並ばず、順位は景品と同じ数え方
+      expect(body.ranking.map((r: any) => [r.userId, r.rank, r.points])).toEqual([
+        [a.userId, 1, 30],
+        [b.userId, 2, 20],
+      ]);
+      expect(body.me).toBe(b.userId);
+      for (const r of body.ranking) for (const h of r.history) expect(h.at <= endedAt).toBe(true);
+      // 対象外の人には、自分の位置が無い
+      expect((await race(boss.request)).me).toBeUndefined();
+
+      // 名前・ポイントは推移の設定で伏せ、自分の位置は置き換えた ID で返す
+      await set({ trendHideNames: true, trendHidePoints: true });
+      const hidden = await race(b.request);
+      expect(hidden.ranking.map((r: any) => [r.userId, r.name, r.points])).toEqual([
+        ["r1", "???", 100],
+        ["r2", "???", 66.7],
+      ]);
+      expect(hidden.me).toBe("r2");
+
+      // 再生か順位の発表がオフなら返さない（景品だけの発表では再生しない）
+      await set({ homeRaceVisible: false });
+      expect(await race(a.request)).toBe(404);
+      await set({ homeRankVisible: false });
+      expect(await race(a.request)).toBe(404);
+      expect((await createClient(t.app)("GET", "/api/me/standing/race")).status).toBe(401);
+    });
+
+    it("開催中のゲームの確認で、終了と発表の状態だけを知らせる。開催中のゲームがある間は読まない（#435）", async () => {
+      const admin = await t.adminClient();
+      const a = await participant("田中");
+      await finishGame(admin, a.userId, 30);
+      await admin("POST", "/api/admin/prizes", { name: "TV", quantity: 1, positions: [1] });
+      const settings = (await admin("GET", "/api/admin/settings")).body.settings;
+      const set = (changes: object) =>
+        admin("PUT", "/api/admin/settings", {
+          ...settings,
+          homeRankVisible: false,
+          homePrizeVisible: false,
+          ...changes,
+        });
+      const current = async () => (await a.request("GET", "/api/game/current")).body;
+
+      // 終了していなければ、発表がオンでも状態は空
+      await set({ homeRankVisible: true, homePrizeVisible: true });
+      expect((await current()).event).toEqual({});
+      await set({});
+
+      const { endedAt } = (await admin("POST", "/api/admin/event/end")).body;
+      expect((await current()).event).toEqual({
+        endedAt,
+        homeRankVisible: false,
+        homePrizeVisible: false,
+        homeRaceVisible: true,
+      });
+      // 順位・景品そのものは入らない
+      await set({ homeRankVisible: true });
+      expect((await current()).event).toEqual({
+        endedAt,
+        homeRankVisible: true,
+        homePrizeVisible: false,
+        homeRaceVisible: true,
+      });
+      await set({ homePrizeVisible: true });
+      expect((await current()).event).toEqual({
+        endedAt,
+        homeRankVisible: false,
+        homePrizeVisible: true,
+        homeRaceVisible: true,
+      });
+      // 演出だけを切り替えても知らせる（#460）
+      await set({ homePrizeVisible: true, homeRaceVisible: false });
+      expect((await current()).event).toMatchObject({ homeRaceVisible: false });
+
+      await admin("POST", "/api/admin/event/reopen");
+      expect((await current()).event).toEqual({});
+
+      // 開催中のゲームがある間は付けず、読み込みも増やさない
+      const game = (
+        await admin("POST", "/api/admin/games", {
+          format: "quiz",
+          name: "Q",
+          choices: [
+            { text: "A", points: 10 },
+            { text: "B", points: 0 },
+          ],
+        })
+      ).body.game;
+      await admin("POST", `/api/admin/games/${game.gameId}/open`);
+      const readEnd = vi.spyOn(t.repo, "getEventEnd");
+      const readSettings = vi.spyOn(t.repo, "getSettings");
+      const open = await current();
+      expect(open.games).toHaveLength(1);
+      expect(open).not.toHaveProperty("event");
+      expect(readEnd).not.toHaveBeenCalled();
+      expect(readSettings).not.toHaveBeenCalled();
+    });
+
+    it("ホームの順位の計算は 10 秒だけ使い回し、設定・登録・管理画面の変更の後と失敗の後は計算し直す（#435）", async () => {
+      now = Date.now();
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const admin = await t.adminClient();
+      const a = await participant("甲");
+      const b = await participant("乙");
+      await finishGame(admin, a.userId, 30);
+      await finishGame(admin, b.userId, 20);
+      const settings = (await admin("GET", "/api/admin/settings")).body.settings;
+      await admin("PUT", "/api/admin/settings", { ...settings, homeRankVisible: true });
+      tick();
+      await admin("POST", "/api/admin/event/end");
+      const rank = async (request: Client) => {
+        const res = await request("GET", "/api/me/standing");
+        return res.status === 200 ? res.body.rank : res.status;
+      };
+      // ゲームの一覧は、順位の計算のたびに 1 回だけ読む
+      const computed = vi.spyOn(t.repo, "listGames");
+
+      // 同時に来ても、続けて来ても、計算は 1 回
+      expect(await Promise.all([rank(a.request), rank(b.request), rank(a.request)])).toEqual([1, 2, 1]);
+      for (let i = 0; i < 9; i++) tick();
+      expect(await rank(b.request)).toBe(2);
+      expect(computed).toHaveBeenCalledTimes(1);
+      // 10 秒たつと計算し直す
+      tick();
+      expect(await rank(b.request)).toBe(2);
+      expect(computed).toHaveBeenCalledTimes(2);
+
+      // 計算の後に登録した人も、自分の順位が出る
+      const c = await participant("丙");
+      computed.mockClear();
+      expect(await rank(c.request)).toBe(3);
+      expect(await rank(a.request)).toBe(1);
+      expect(computed).toHaveBeenCalledTimes(1);
+
+      // 対象外にすると、すぐ次の人が繰り上がる
+      expect((await admin("PATCH", `/api/admin/users/${a.userId}`, { excluded: true })).status).toBe(200);
+      expect(await rank(b.request)).toBe(1);
+      expect(await rank(a.request)).toBeUndefined();
+
+      // ほかのサーバで設定が変わったとき（この API を通らない変更）も、前の設定の順位は使わない
+      computed.mockClear();
+      const stored = await t.repo.getSettings();
+      await t.repo.putSettings({ ...stored, uploadPoints: stored.uploadPoints + 1 });
+      expect(await rank(b.request)).toBe(1);
+      expect(computed).toHaveBeenCalledTimes(1);
+
+      // 計算に失敗したら、その失敗は使い回さない
+      for (let i = 0; i < 10; i++) tick();
+      computed.mockRejectedValueOnce(new Error("読めない"));
+      expect(await rank(b.request)).toBe(500);
+      expect(await rank(b.request)).toBe(1);
+    });
+
+    it("管理画面のランキングは、開始時刻（from）から後に入ったポイントだけで出せ、参加者のランキングは変わらない（#400）", async () => {
+      now = Date.now();
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const admin = await t.adminClient();
+      const a = await participant("先");
+      const b = await participant("後");
+      await finishGame(admin, a.userId, 30);
+      tick();
+      const from = new Date(now).toISOString();
+      tick();
+      await finishGame(admin, b.userId, 20);
+
+      const ranked = async (query: string) =>
+        ((await admin("GET", `/api/admin/ranking${query}`)).body.ranking as { userId: string; points: number }[]).map(
+          (r) => [r.userId, r.points],
+        );
+      expect(await ranked("")).toEqual([
+        [a.userId, 30],
+        [b.userId, 20],
+      ]);
+      const res = await admin("GET", `/api/admin/ranking?from=${encodeURIComponent(from)}`);
+      expect(res.body.from).toBe(from);
+      expect(await ranked(`?from=${encodeURIComponent(from)}`)).toEqual([
+        [b.userId, 20],
+        [a.userId, 0],
+      ]);
+      // 空の from は全期間、形の正しくない from は 400
+      expect(await ranked("?from=")).toEqual([
+        [a.userId, 30],
+        [b.userId, 20],
+      ]);
+      expect((await admin("GET", "/api/admin/ranking?from=yesterday")).status).toBe(400);
+      // Date.parse が日時として読んでしまう形や、タイムゾーンの無い日時も 400
+      for (const bad of ["1", "foo 2026", "2026-12-14T10:00"]) {
+        expect((await admin("GET", `/api/admin/ranking?from=${encodeURIComponent(bad)}`)).status).toBe(400);
+      }
+      expect(
+        (await admin("GET", `/api/admin/ranking?from=${encodeURIComponent("2026-12-14T19:00+09:00")}`)).body.from,
+      ).toBe("2026-12-14T10:00:00.000Z");
+
+      // 参加者のランキングは全期間のまま
+      const settings = (await admin("GET", "/api/admin/settings")).body.settings;
+      await admin("PUT", "/api/admin/settings", { ...settings, rankingVisible: true });
+      const participantRanking = (await a.request("GET", `/api/ranking?from=${encodeURIComponent(from)}`)).body;
+      expect(participantRanking.ranking.map((r: { userId: string }) => r.userId)).toEqual([a.userId, b.userId]);
+    });
+
+    it("ランキング・景品の対象外にした人（幹事）は、参加者のランキング・推移に出ず、景品の順位は次の人から数える（#397）", async () => {
+      const admin = await t.adminClient();
+      const boss = await participant("幹事");
+      const a = await participant("甲");
+      const b = await participant("乙");
+      // 幹事がいちばん上
+      await finishGame(admin, boss.userId, 50);
+      await finishGame(admin, a.userId, 30);
+      await finishGame(admin, b.userId, 20);
+      const patched = await admin("PATCH", `/api/admin/users/${boss.userId}`, { excluded: true });
+      expect(patched.status).toBe(200);
+      expect(patched.body.user.excluded).toBe(true);
+      // 本人に返すユーザ情報には出さない
+      expect((await boss.request("GET", "/api/me")).body.user.excluded).toBeUndefined();
+
+      const tv = (await admin("POST", "/api/admin/prizes", { name: "TV", quantity: 1, positions: [1] })).body.prize;
+      const settings = (await admin("GET", "/api/admin/settings")).body.settings;
+      await admin("PUT", "/api/admin/settings", {
+        ...settings,
+        rankingVisible: true,
+        trendVisible: true,
+        homeRankVisible: true,
+        homePrizeVisible: true,
+      });
+      expect((await admin("POST", "/api/admin/event/end")).status).toBe(200);
+
+      const ids = (body: { ranking: { userId: string; rank: number }[] }) =>
+        body.ranking.map((r) => [r.userId, r.rank]);
+      expect(ids((await a.request("GET", "/api/ranking")).body)).toEqual([
+        [a.userId, 1],
+        [b.userId, 2],
+      ]);
+      expect(ids((await a.request("GET", "/api/trend")).body)).toEqual([
+        [a.userId, 1],
+        [b.userId, 2],
+      ]);
+      // 管理画面のランキングには、対象外の印を付けて出す（ポイントも見える）
+      const adminRanking = (await admin("GET", "/api/admin/ranking")).body.ranking;
+      expect(adminRanking[0]).toMatchObject({ userId: boss.userId, excluded: true, points: 50 });
+      expect(adminRanking[1].excluded).toBeUndefined();
+
+      // 景品は繰り上がり、幹事のホーム画面には順位・景品を出さない
+      expect((await a.request("GET", "/api/me/standing")).body).toEqual({
+        rank: 1,
+        prizes: [expect.objectContaining({ prizeId: tv.prizeId })],
+      });
+      expect((await b.request("GET", "/api/me/standing")).body).toEqual({ rank: 2, prizes: [] });
+      expect((await boss.request("GET", "/api/me/standing")).body).toEqual({ prizes: [] });
+
+      // 対象外を外すと元に戻る
+      const back = await admin("PATCH", `/api/admin/users/${boss.userId}`, { excluded: false });
+      expect(back.body.user.excluded).toBeUndefined();
+      expect((await boss.request("GET", "/api/me/standing")).body.rank).toBe(1);
     });
   });
 });

@@ -71,8 +71,8 @@ export function prizesForDisplay(prizes: PrizeDto[]): PrizeDto[] {
 }
 
 /** 順位（上から何番目の人か）ごとの景品。景品は登録した順 */
-export function prizesByPosition(prizes: PrizeDto[]): Map<number, PrizeDto[]> {
-  const map = new Map<number, PrizeDto[]>();
+export function prizesByPosition<T extends PrizeDto>(prizes: T[]): Map<number, T[]> {
+  const map = new Map<number, T[]>();
   for (const prize of prizes) {
     for (const position of prize.positions) map.set(position, [...(map.get(position) ?? []), prize]);
   }
@@ -81,10 +81,12 @@ export function prizesByPosition(prizes: PrizeDto[]): Map<number, PrizeDto[]> {
 
 /**
  * ランキングの各行が何番目の人か。景品は上から 1 人ずつ渡すので、同点でも並び順で数える。
- * 紐づけを解除した人は景品を受け取らないので数えない（undefined）
+ * 紐づけを解除した人と、ランキング・景品の対象外にした人（幹事など。#397）は景品を受け取らないので数えない（undefined）
  */
 export function prizePositions(ranking: RankingEntryDto[]): Map<string, number> {
   const positions = new Map<string, number>();
-  for (const entry of ranking) if (entry.status !== "unbound") positions.set(entry.userId, positions.size + 1);
+  for (const entry of ranking) {
+    if (entry.status !== "unbound" && !entry.excluded) positions.set(entry.userId, positions.size + 1);
+  }
   return positions;
 }

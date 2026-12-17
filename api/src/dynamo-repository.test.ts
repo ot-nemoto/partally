@@ -89,6 +89,22 @@ describe("DynamoRepository", () => {
     });
   });
 
+  describe("QR コードのカードの画像（#413）", () => {
+    it("設定とは別の 1 つの項目に保存し、外すと ID を持たない", async () => {
+      ddb.on(PutCommand).resolves({});
+      await repo.setQrImageId("img1", "2026-01-01T18:00:00.000Z");
+      await repo.setQrImageId(undefined, "2026-01-01T19:00:00.000Z");
+      expect(ddb.commandCalls(PutCommand).map((call) => call.args[0].input.Item)).toEqual([
+        { PK: "QR_IMAGE", SK: "GLOBAL", imageId: "img1", updatedAt: "2026-01-01T18:00:00.000Z" },
+        { PK: "QR_IMAGE", SK: "GLOBAL", updatedAt: "2026-01-01T19:00:00.000Z" },
+      ]);
+      ddb.on(GetCommand).resolves({ Item: { PK: "QR_IMAGE", SK: "GLOBAL", imageId: "img1" } });
+      expect(await repo.getQrImageId()).toBe("img1");
+      ddb.on(GetCommand).resolves({});
+      expect(await repo.getQrImageId()).toBeUndefined();
+    });
+  });
+
   describe("スケジュールのロック（#379）", () => {
     it("ロックの状態を 1 つの項目に保存し、読むときは記録が無ければロックしていない", async () => {
       ddb.on(PutCommand).resolves({});
@@ -198,6 +214,37 @@ describe("DynamoRepository", () => {
     it("二つ名ロックの条件チェック失敗は EpithetTakenError", async () => {
       ddb.on(TransactWriteCommand).rejects(canceled(["None", "None", "ConditionalCheckFailed"]));
       await expect(repo.registerUser(user)).rejects.toBeInstanceOf(EpithetTakenError);
+    });
+
+    it("ランキング・景品の対象外は、true なら保存し、false なら項目ごと消し、省けば変えない（#397）", async () => {
+      ddb.on(GetCommand).resolves({ Item: user });
+      ddb.on(UpdateCommand).resolves({ Attributes: { ...user, excluded: true } });
+      expect((await repo.updateUser("u1", { excluded: true }, "t")).excluded).toBe(true);
+      await repo.updateUser("u1", { excluded: false }, "t");
+      await repo.updateUser("u1", { name: "鈴木" }, "t");
+      const [set, removed, kept] = ddb.commandCalls(UpdateCommand).map((c) => c.args[0].input);
+      expect(set).toMatchObject({
+        UpdateExpression: "SET updatedAt = :updatedAt, excluded = :excluded",
+        ExpressionAttributeValues: { ":excluded": true },
+      });
+      expect(removed!.UpdateExpression).toBe("SET updatedAt = :updatedAt REMOVE excluded");
+      expect(kept!.UpdateExpression).not.toContain("excluded");
+
+      // 対象外でなければ、読み出したユーザに excluded を付けない
+      ddb.reset();
+      ddb.on(UpdateCommand).resolves({ Attributes: { ...user } });
+      ddb.on(GetCommand).resolves({ Item: user });
+      expect(await repo.updateUser("u1", { excluded: false }, "t")).not.toHaveProperty("excluded");
+
+      // 二つ名も変える（トランザクションの）経路でも同じ
+      ddb.reset();
+      ddb.on(GetCommand).resolves({ Item: { ...user, excluded: true } });
+      ddb.on(TransactWriteCommand).resolves({});
+      const renamed = await repo.updateUser("u1", { epithet: "宴の幹事", excluded: false }, "t");
+      expect(renamed).toMatchObject({ epithet: "宴の幹事" });
+      expect(renamed).not.toHaveProperty("excluded");
+      const [update] = ddb.commandCalls(TransactWriteCommand)[0]!.args[0].input.TransactItems!;
+      expect(update!.Update!.UpdateExpression).toBe("SET updatedAt = :updatedAt, epithet = :epithet REMOVE excluded");
     });
   });
 
@@ -776,6 +823,17 @@ describe("DynamoRepository", () => {
       expect(kept!.UpdateExpression).not.toContain("roundId");
     });
 
+    it("項目を 1 件読むときは、強い整合性で読む（作った直後の項目も読める。#388）", async () => {
+      ddb
+        .on(GetCommand)
+        .resolvesOnce({ Item: { itemId: "S1", title: "x", roundId: "R1" } })
+        .resolvesOnce({});
+      expect((await repo.getScheduleItem("S1"))?.roundId).toBe("R1");
+      expect(await repo.getScheduleItem("S2")).toBeUndefined();
+      const [first] = ddb.commandCalls(GetCommand).map((c) => c.args[0].input);
+      expect(first).toMatchObject({ Key: { PK: "SCHEDULE#S1", SK: "META" }, ConsistentRead: true });
+    });
+
     it('列の名前は、送れば保存し、"" なら消し、省けば変えない（項目の更新と、列のまとめての変更）', async () => {
       ddb.on(UpdateCommand).resolves({ Attributes: { itemId: "S1", title: "x", columnName: "メイン" } });
       const base = { title: "x", detail: "", startMinute: 0, durationMinutes: 5 };
@@ -850,6 +908,8 @@ describe("DynamoRepository", () => {
       voterPoints: 0,
       majorityPoints: 0,
       minorityPoints: 0,
+      responderPoints: 0,
+      audiencePoints: 0,
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-01T00:01:00.000Z",
     };
@@ -863,6 +923,8 @@ describe("DynamoRepository", () => {
       voterPoints: 0,
       majorityPoints: 0,
       minorityPoints: 0,
+      responderPoints: 0,
+      audiencePoints: 0,
     };
 
     it("版を渡すと、保存済みの updatedAt が同じときだけ更新する。違えば InvalidStateError、無ければ NotFoundError", async () => {
@@ -876,7 +938,7 @@ describe("DynamoRepository", () => {
       expect(ddb.commandCalls(UpdateCommand)[1]!.args[0].input.ConditionExpression).toBe("attribute_exists(PK)");
       // 画像・正解の数・合言葉・別の正解・答えられる回数が無ければ消し、あれば付ける（0 も正解の数として付ける）
       expect(ddb.commandCalls(UpdateCommand)[1]!.args[0].input.UpdateExpression).toMatch(
-        / REMOVE imageId, correctNumber, overIsOut, keyword, keywordAliases, keywordMaxAttempts$/,
+        / REMOVE imageId, correctNumber, overIsOut, audienceAll, keyword, keywordAliases, keywordMaxAttempts$/,
       );
       await repo.updateGame(
         "G1",
@@ -885,7 +947,7 @@ describe("DynamoRepository", () => {
       );
       expect(ddb.commandCalls(UpdateCommand)[2]!.args[0].input).toMatchObject({
         UpdateExpression: expect.stringMatching(
-          /, imageId = :imageId, correctNumber = :correctNumber, overIsOut = :overIsOut REMOVE keyword, keywordAliases, keywordMaxAttempts$/,
+          /, imageId = :imageId, correctNumber = :correctNumber, overIsOut = :overIsOut REMOVE audienceAll, keyword, keywordAliases, keywordMaxAttempts$/,
         ),
         ExpressionAttributeValues: {
           ":imageId": "IMG1",
@@ -912,14 +974,14 @@ describe("DynamoRepository", () => {
       const updated = await repo.updateGame("G1", { ...changes, ...stored }, "t2");
       expect(ddb.commandCalls(UpdateCommand)[0]!.args[0].input).toMatchObject({
         UpdateExpression: expect.stringMatching(
-          /, keyword = :keyword, keywordAliases = :keywordAliases, keywordMaxAttempts = :keywordMaxAttempts REMOVE imageId, correctNumber, overIsOut$/,
+          /, keyword = :keyword, keywordAliases = :keywordAliases, keywordMaxAttempts = :keywordMaxAttempts REMOVE imageId, correctNumber, overIsOut, audienceAll$/,
         ),
         ExpressionAttributeValues: { ":keyword": "かぎ", ":keywordAliases": ["鍵", "key"], ":keywordMaxAttempts": 3 },
       });
       expect(updated).toMatchObject(stored);
       await repo.updateGame("G1", { ...changes, keyword: "かぎ", keywordAliases: [] }, "t3");
       expect(ddb.commandCalls(UpdateCommand)[1]!.args[0].input.UpdateExpression).toMatch(
-        / REMOVE imageId, correctNumber, overIsOut, keywordAliases, keywordMaxAttempts$/,
+        / REMOVE imageId, correctNumber, overIsOut, audienceAll, keywordAliases, keywordMaxAttempts$/,
       );
     });
 
@@ -963,7 +1025,7 @@ describe("DynamoRepository", () => {
       });
       expect(items[1]!.Update).toMatchObject({
         Key: { PK: "GAME#G1", SK: "META" },
-        UpdateExpression: "SET #status = :to, updatedAt = :at, openedAt = :at",
+        UpdateExpression: "SET #status = :to, updatedAt = :at, openedAt = :at, answersFrom = :at",
         ConditionExpression: "#status = :from",
         ExpressionAttributeValues: { ":to": "open", ":from": "draft" },
       });
@@ -989,7 +1051,8 @@ describe("DynamoRepository", () => {
       // 開催中を通らない変更は、ゲームのアイテムだけ
       await repo.changeGameStatus("G1", "confirmed", "draft", "t2");
       expect(ddb.commandCalls(UpdateCommand)[0]!.args[0].input).toMatchObject({
-        UpdateExpression: "SET #status = :to, updatedAt = :at REMOVE confirmedAt, drawOrder",
+        UpdateExpression:
+          "SET #status = :to, updatedAt = :at REMOVE confirmedAt, drawOrder, responderId, verdict, audienceIds",
         ExpressionAttributeValues: { ":to": "draft", ":from": "confirmed" },
       });
       expect(ddb.commandCalls(TransactWriteCommand)).toHaveLength(1);
@@ -999,6 +1062,101 @@ describe("DynamoRepository", () => {
       expect(ddb.commandCalls(UpdateCommand)[1]!.args[0].input).toMatchObject({
         UpdateExpression: "SET #status = :to, updatedAt = :at, confirmedAt = :at, drawOrder = :drawOrder",
         ExpressionAttributeValues: { ":drawOrder": ["u2", "u1"] },
+      });
+    });
+
+    it("代表チャレンジは、回答者が読んだときのままなら判定を付けて確定する。承認・取り消し・判定の修正も条件付き（#427）", async () => {
+      ddb.on(TransactWriteCommand).resolves({});
+      const item = { ...gameItem("open"), format: "challenge", responderId: "u1", verdict: "wrong" };
+      ddb.on(UpdateCommand).resolves({ Attributes: item });
+      ddb.on(GetCommand).resolves({ Item: item });
+      await repo.changeGameStatus("G1", "open", "confirmed", "t1", undefined, { verdict: "wrong", responderId: "u1" });
+      const [, change] = ddb.commandCalls(TransactWriteCommand)[0]!.args[0].input.TransactItems!;
+      expect(change!.Update).toMatchObject({
+        UpdateExpression: "SET #status = :to, updatedAt = :at, confirmedAt = :at, verdict = :verdict",
+        ConditionExpression: "#status = :from AND responderId = :responderId",
+        ExpressionAttributeValues: { ":verdict": "wrong", ":responderId": "u1" },
+      });
+
+      const updated = await repo.setResponder("G1", undefined, "u1", "t2");
+      expect(updated).toMatchObject({ format: "challenge", responderId: "u1", verdict: "wrong" });
+      await repo.setResponder("G1", "u1", undefined, "t3");
+      await repo.setVerdict("G1", { responderId: "u1", verdict: "wrong" }, "correct", "t4");
+      const inputs = ddb.commandCalls(UpdateCommand).map((c) => c.args[0].input);
+      expect(inputs).toMatchObject([
+        {
+          UpdateExpression: "SET updatedAt = :at, responderId = :responder",
+          ConditionExpression:
+            "#status = :open AND attribute_not_exists(verdict) AND attribute_not_exists(responderId)",
+          ExpressionAttributeValues: { ":at": "t2", ":open": "open", ":responder": "u1" },
+        },
+        {
+          UpdateExpression: "SET updatedAt = :at REMOVE responderId",
+          ConditionExpression: "#status = :open AND attribute_not_exists(verdict) AND responderId = :from",
+          ExpressionAttributeValues: { ":at": "t3", ":open": "open", ":from": "u1" },
+        },
+        {
+          UpdateExpression: "SET updatedAt = :at, verdict = :verdict",
+          ConditionExpression: "#status <> :draft AND responderId = :responderId AND verdict = :from",
+          ExpressionAttributeValues: {
+            ":at": "t4",
+            ":verdict": "correct",
+            ":draft": "draft",
+            ":responderId": "u1",
+            ":from": "wrong",
+          },
+        },
+      ]);
+      // まだ判定していない（ラウンドの中で開催中に判定する。#441）
+      await repo.setVerdict("G1", { responderId: "u1", verdict: undefined }, "correct", "t5");
+      expect(ddb.commandCalls(UpdateCommand).at(-1)!.args[0].input).toMatchObject({
+        ConditionExpression: "#status <> :draft AND responderId = :responderId AND attribute_not_exists(verdict)",
+        ExpressionAttributeValues: { ":at": "t5", ":verdict": "correct", ":draft": "draft", ":responderId": "u1" },
+      });
+
+      ddb.on(UpdateCommand).rejects(new ConditionalCheckFailedException({ message: "failed", $metadata: {} }));
+      await expect(repo.setResponder("G1", undefined, "u2", "t5")).rejects.toBeInstanceOf(InvalidStateError);
+      ddb.on(GetCommand).resolves({});
+      await expect(
+        repo.setVerdict("G1", { responderId: "u1", verdict: "correct" }, "wrong", "t6"),
+      ).rejects.toBeInstanceOf(NotFoundError);
+    });
+
+    it("代表チャレンジの観客の一覧は、最初に判定したときだけ保存し（if_not_exists）、読み戻せる（#457）", async () => {
+      ddb.on(TransactWriteCommand).resolves({});
+      const item = {
+        ...gameItem("confirmed"),
+        format: "challenge",
+        responderId: "u1",
+        verdict: "wrong",
+        audienceAll: false,
+        audienceIds: ["u2", "u3"],
+      };
+      ddb.on(UpdateCommand).resolves({ Attributes: item });
+      ddb.on(GetCommand).resolves({ Item: item });
+      await repo.changeGameStatus("G1", "open", "confirmed", "t1", undefined, {
+        verdict: "wrong",
+        responderId: "u1",
+        audienceIds: ["u2", "u3"],
+      });
+      const [, change] = ddb.commandCalls(TransactWriteCommand)[0]!.args[0].input.TransactItems!;
+      expect(change!.Update).toMatchObject({
+        UpdateExpression:
+          "SET #status = :to, updatedAt = :at, confirmedAt = :at, verdict = :verdict, audienceIds = if_not_exists(audienceIds, :audienceIds)",
+        ExpressionAttributeValues: { ":audienceIds": ["u2", "u3"] },
+      });
+      const updated = await repo.setVerdict("G1", { responderId: "u1", verdict: undefined }, "wrong", "t2", ["u2"]);
+      expect(ddb.commandCalls(UpdateCommand).at(-1)!.args[0].input).toMatchObject({
+        UpdateExpression:
+          "SET updatedAt = :at, verdict = :verdict, audienceIds = if_not_exists(audienceIds, :audienceIds)",
+        ExpressionAttributeValues: { ":audienceIds": ["u2"] },
+      });
+      expect(updated).toMatchObject({ audienceAll: false, audienceIds: ["u2", "u3"] });
+      // 全員を観客にするか（しないときだけ false を持つ）
+      await repo.updateGame("G1", { ...changes, audienceAll: false }, "t3");
+      expect(ddb.commandCalls(UpdateCommand).at(-1)!.args[0].input).toMatchObject({
+        UpdateExpression: expect.stringContaining("audienceAll = :audienceAll"),
+        ExpressionAttributeValues: { ":audienceAll": false },
       });
     });
 
@@ -1107,8 +1265,9 @@ describe("DynamoRepository", () => {
       });
       expect(items[1]!.Update).toMatchObject({
         Key: { PK: "ROUND#R1", SK: "META" },
-        UpdateExpression: "SET updatedAt = :at",
-        ConditionExpression: "#status = :from AND gameIds = :gameIds",
+        // 問題を出した時刻も変える。読んだときに無ければ、今も無いことを条件にする（#421）
+        UpdateExpression: "SET updatedAt = :at, questionOpenedAt = :at",
+        ConditionExpression: "#status = :from AND gameIds = :gameIds AND attribute_not_exists(questionOpenedAt)",
         ExpressionAttributeValues: { ":from": "open", ":gameIds": ["G1", "G2"] },
       });
       expect(items[2]!.Update).toMatchObject({ Key: { PK: "GAME#G2", SK: "META" } });
@@ -1148,23 +1307,70 @@ describe("DynamoRepository", () => {
       ).rejects.toBeInstanceOf(GameAlreadyOpenError);
     });
 
+    it("時間になったときの切り替えは、最後に問題を出した時刻が読んだときのままであることを条件に、終了は時間になった時刻・開始は今の時刻にする（#421）", async () => {
+      const round = {
+        roundId: "R1",
+        name: "R",
+        mode: "sequential" as const,
+        gameIds: ["G1", "G2"],
+        status: "open" as const,
+        position: 0,
+        createdAt: "t0",
+        updatedAt: "t0",
+        questionOpenedAt: "t1",
+      };
+      ddb.on(TransactWriteCommand).resolves({});
+      ddb.on(GetCommand).resolves({ Item: { PK: "ROUND#R1", SK: "META", ...round, questionOpenedAt: "t3" } });
+      const updated = await repo.stepRound(
+        round,
+        {
+          games: [
+            { gameId: "G1", from: "open", to: "confirmed" },
+            { gameId: "G2", from: "draft", to: "open" },
+          ],
+          confirmedAt: "t2",
+          marker: { kind: "set", gameIds: ["G2"], expect: ["G1"] },
+        },
+        "t3",
+      );
+      expect(updated.questionOpenedAt).toBe("t3");
+      const items = ddb.commandCalls(TransactWriteCommand)[0]!.args[0].input.TransactItems!;
+      expect(items[1]!.Update).toMatchObject({
+        UpdateExpression: "SET updatedAt = :at, questionOpenedAt = :at",
+        ConditionExpression: "#status = :from AND gameIds = :gameIds AND questionOpenedAt = :questionOpenedAt",
+        ExpressionAttributeValues: { ":at": "t3", ":questionOpenedAt": "t1" },
+      });
+      expect(items[2]!.Update).toMatchObject({
+        UpdateExpression: "SET #status = :to, updatedAt = :at, confirmedAt = :confirmedAt",
+        ExpressionAttributeValues: { ":at": "t3", ":confirmedAt": "t2" },
+      });
+      // 使わない値を渡すと DynamoDB が断るので、開始するゲームには終了の時刻を渡さない
+      expect(items[3]!.Update!.UpdateExpression).toBe(
+        "SET #status = :to, updatedAt = :at, openedAt = :at, answersFrom = :at",
+      );
+      expect(items[3]!.Update!.ExpressionAttributeValues).not.toHaveProperty(":confirmedAt");
+    });
+
     it("ラウンドの制限時間は SET で入れ、null なら REMOVE で消す。読むときは数のときだけ持つ（#380）", async () => {
       const item = { PK: "ROUND#R1", SK: "META", roundId: "R1", name: "R", gameIds: [], status: "open", position: 0 };
-      ddb.on(UpdateCommand).resolves({ Attributes: { ...item, timeLimitMinutes: 5 } });
-      expect((await repo.updateRound("R1", { timeLimitMinutes: 5 }, "t1")).timeLimitMinutes).toBe(5);
+      ddb.on(UpdateCommand).resolves({ Attributes: { ...item, timeLimitSeconds: 300 } });
+      expect((await repo.updateRound("R1", { timeLimitSeconds: 300 }, "t1")).timeLimitSeconds).toBe(300);
       const set = ddb.commandCalls(UpdateCommand)[0]!.args[0].input;
-      expect(set.UpdateExpression).toBe("SET updatedAt = :at, timeLimitMinutes = :limit");
+      expect(set.UpdateExpression).toBe("SET updatedAt = :at, timeLimitSeconds = :limit REMOVE timeLimitMinutes");
       // 制限時間は開始中でも直せる（下書きの条件を付けない）
       expect(set.ConditionExpression).toBe("attribute_exists(PK)");
-      expect(set.ExpressionAttributeValues).toMatchObject({ ":limit": 5 });
+      expect(set.ExpressionAttributeValues).toMatchObject({ ":limit": 300 });
 
       ddb.on(UpdateCommand).resolves({ Attributes: item });
-      expect(await repo.updateRound("R1", { name: "R", timeLimitMinutes: null }, "t2")).not.toHaveProperty(
-        "timeLimitMinutes",
+      expect(await repo.updateRound("R1", { name: "R", timeLimitSeconds: null }, "t2")).not.toHaveProperty(
+        "timeLimitSeconds",
       );
       expect(ddb.commandCalls(UpdateCommand)[1]!.args[0].input.UpdateExpression).toBe(
-        "SET updatedAt = :at, #name = :name REMOVE timeLimitMinutes",
+        "SET updatedAt = :at, #name = :name REMOVE timeLimitSeconds, timeLimitMinutes",
       );
+      // 前の版が「分」で保存したラウンドは、秒にして読む（#444）
+      ddb.on(GetCommand).resolves({ Item: { ...item, timeLimitMinutes: 3 } });
+      expect((await repo.getRound("R1"))?.timeLimitSeconds).toBe(180);
     });
 
     it("終了した 1 問ずつのラウンドの取り消しは、開催中の印に触れない（#380）", async () => {
@@ -1206,6 +1412,41 @@ describe("DynamoRepository", () => {
         choiceId: "A",
       });
       expect(ddb.commandCalls(TransactWriteCommand)).toHaveLength(0);
+    });
+
+    it("前に開催したときの答えの消し漏れは、無いものとして上書きできる（#452）", async () => {
+      ddb.on(PutCommand).resolves({});
+      const answer = { gameId: "G1", userId: "u1", choiceId: "A", answeredAt: "t3" };
+      await repo.putGameAnswer(answer, { answeredAt: undefined, staleBefore: "t2" });
+      expect(ddb.commandCalls(PutCommand)[0]!.args[0].input).toMatchObject({
+        ConditionExpression: "attribute_not_exists(PK) OR answeredAt < :staleBefore",
+        ExpressionAttributeValues: { ":staleBefore": "t2" },
+      });
+    });
+
+    it("下書きに戻したゲームの答えは、戻した時刻までのものだけを、時刻を条件に消す。先に付け直されていたら残す（#452）", async () => {
+      const item = (userId: string, answeredAt: string) => ({
+        PK: `USER#${userId}`,
+        SK: "GANSWER#G1",
+        gameId: "G1",
+        userId,
+        answeredAt,
+      });
+      ddb.on(QueryCommand).resolves({ Items: [item("u1", "t1"), item("u2", "t2"), item("u3", "t4")] });
+      ddb
+        .on(DeleteCommand)
+        .resolvesOnce({})
+        .rejectsOnce(new ConditionalCheckFailedException({ message: "", $metadata: {} }));
+      await repo.clearGameAnswers("G1", "t3");
+      const inputs = ddb.commandCalls(DeleteCommand).map((call) => call.args[0].input);
+      expect(inputs.map((i) => i.Key)).toEqual([
+        { PK: "USER#u1", SK: "GANSWER#G1" },
+        { PK: "USER#u2", SK: "GANSWER#G1" },
+      ]);
+      expect(inputs[0]).toMatchObject({
+        ConditionExpression: "answeredAt <= :before",
+        ExpressionAttributeValues: { ":before": "t3" },
+      });
     });
 
     it("ドボンの答えは、選んだ選択肢の一覧のまま保存し、読み戻す", async () => {

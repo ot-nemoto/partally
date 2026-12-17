@@ -11,10 +11,12 @@ import {
   PHONE,
   PREVIEW_URL,
   postPhoto,
+  setQrImage,
   stopOpenGamesAndRounds,
   unique,
   updateSettings,
   useDefaultSettings,
+  useNoQrImage,
 } from "./helpers";
 
 /**
@@ -28,6 +30,7 @@ const POLICY = contentSecurityPolicy("ap-northeast-1");
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? "admin";
 
 useDefaultSettings();
+useNoQrImage();
 
 let admin: AdminApi;
 test.beforeAll(async () => {
@@ -196,10 +199,12 @@ test("CSP 管理画面：ログイン・各画面・QR の印刷・データの�
   expect((await download).suggestedFilename()).toMatch(/\.zip$/);
   expect(await violations()).toEqual([]);
 
-  // QR の印刷ページ（QR の画像は data: の URL）
+  // QR の印刷ページ（QR の画像は data: の URL。カードの画像は配信の署名付き URL）
   await issueToken(admin);
+  await setQrImage(admin, await jpeg(page));
   await page.goto("/admin/tokens/print");
   await expectImagesLoaded(page, ".qr-card img.qr");
+  await expectImagesLoaded(page, ".qr-card-image img");
   expect(await violations()).toEqual([]);
 });
 

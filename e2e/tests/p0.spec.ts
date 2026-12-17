@@ -89,12 +89,26 @@ test("P0-4 幹事がログインして QR を発行し、通し番号付きで�
   await page.getByRole("button", { name: "発行", exact: true }).click();
   await acceptConfirm(page);
   await expect.poll(async () => (await admin.get("/admin/tokens")).tokens.length).toBe(before + 3);
-  const print = await context.newPage();
-  await print.goto("/admin/tokens/print?filter=unbound");
+  // 「未使用分を印刷」「全件を印刷」は、別のタブで印刷のページを開く（#433）
+  const openPrint = async (name: string) => {
+    const opened = context.waitForEvent("page");
+    await page.getByRole("link", { name }).click();
+    return opened;
+  };
+  const print = await openPrint("未使用分を印刷");
   const labels = await admin.get("/admin/tokens");
   const last = labels.tokens.at(-1).label;
   await expect(print.locator(".qr-label", { hasText: `No. ${last}` })).toBeVisible();
   await expect(print.locator(".qr-card img.qr").first()).toBeVisible();
+  // 登録済みの QR は「全件を印刷」にだけ並ぶ
+  const { token } = labels.tokens.at(-1);
+  const registered = await page.request.post("/api/auth/register", { data: { token, name: "印刷 済み", pin: "1234" } });
+  expect(registered.ok()).toBe(true);
+  const all = await openPrint("全件を印刷");
+  await expect(all.locator(".qr-label", { hasText: `No. ${last}` })).toBeVisible();
+  await print.reload();
+  await expect(print.locator(".qr-card img.qr").first()).toBeVisible();
+  await expect(print.locator(".qr-label", { hasText: `No. ${last}` })).toHaveCount(0);
 });
 
 test("P0-5 写真を投稿して幹事が承認すると、ほかの参加者に見え、投稿者にポイントが入る", async ({ browser }) => {
@@ -282,7 +296,10 @@ test("P0-9 ランキングを公開すると参加者に出て、幹事の推移
   // 同じ名前の人がいても 1 人に決まるよう、二つ名付きの表示名（二つ名は全員で重ならない）で探す
   const top = adm.locator(".race-row").filter({ has: adm.getByTitle(ranking[0].displayName, { exact: true }) });
   await expect(top.locator(".race-rank")).toHaveText("1");
-  await adm.getByRole("button", { name: "表に戻る" }).click();
+  // 「もう一度」で始めから再生し直し、途中で「停止」を押すと表に戻る（#433）
+  await adm.getByRole("button", { name: "もう一度" }).click();
+  await expect(adm.getByRole("button", { name: "表に戻る" })).toHaveCount(0);
+  await adm.getByRole("button", { name: "停止" }).click();
   await expect(adm.locator(".ranking-table")).toContainText(ranking[0].name);
 });
 

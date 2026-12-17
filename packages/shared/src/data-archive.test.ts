@@ -15,6 +15,8 @@ const game = (g: Partial<GameArchiveItem> & Pick<GameArchiveItem, "format" | "na
   voterPoints: 0,
   majorityPoints: 0,
   minorityPoints: 0,
+  responderPoints: 0,
+  audiencePoints: 0,
   ...g,
 });
 const settings: SettingsArchive = {
@@ -35,6 +37,8 @@ const settings: SettingsArchive = {
   prizesVisible: true,
   tieBreakOrder: [...TIE_BREAK_KEYS].reverse(),
   scheduleVisible: true,
+  // ランキングの開始時刻は時刻だけを引き継ぐ（#403）
+  rankingFromTime: "19:00",
 };
 const all: DataArchive = {
   prizes: [
@@ -83,6 +87,46 @@ describe("まとめた ZIP（Data タブ）", () => {
       "images/03.jpg",
     ]);
     expect(readDataArchive(zip)).toEqual({ ok: true, data: all });
+  });
+
+  it("QR コードのカードの画像を設定と一緒に移す。無いことも書き出し、以前のファイル（項目が無い）と見分ける（#413）", () => {
+    const at = "2026-01-01T00:00:00.000Z";
+    // 画像は最後の通し番号で入る
+    const withImage = buildDataArchive({ ...all, qrImage: jpeg(9) }, at);
+    expect(unzipSync(withImage)["images/04.jpg"]).toEqual(jpeg(9));
+    expect(readDataArchive(withImage)).toEqual({ ok: true, data: { ...all, qrImage: jpeg(9) } });
+    // 登録していない
+    expect(readDataArchive(buildDataArchive({ settings, qrImage: null }, at))).toEqual({
+      ok: true,
+      data: { settings, qrImage: null },
+    });
+    // 以前のファイル
+    const old = readDataArchive(zipOf({ settings }));
+    expect(old.ok && "qrImage" in old.data).toBe(false);
+    // 設定を選ばなければ、画像も書き出さない
+    const without = buildDataArchive(
+      { prizes: [{ name: "お菓子", quantity: 1, positions: [] }], qrImage: jpeg(9) },
+      at,
+    );
+    expect(Object.keys(unzipSync(without))).toEqual(["data.json"]);
+    // 画像が無い・パスがおかしい
+    expect(errorOf(zipOf({ settings: { ...settings, qrImage: "images/01.jpg" } }))).toBe(
+      "設定: 画像 images/01.jpg が ZIP の中にありません。",
+    );
+    expect(errorOf(zipOf({ settings: { ...settings, qrImage: 1 } }))).toBe(
+      "設定: QR コードのカードの画像のパスが正しくありません。",
+    );
+  });
+
+  it("スケジュールのラウンドの項目も書き出して読む。一覧が無い以前の ZIP では、無いまま（#418）", () => {
+    const roundItems = [
+      { startMinute: 1140, durationMinutes: 30, detail: "", round: { name: "第 1 部", position: 0 } },
+    ];
+    const schedule = { date: undefined, items: all.schedule!.items, roundItems };
+    expect(readDataArchive(buildDataArchive({ schedule }, "t"))).toEqual({ ok: true, data: { schedule } });
+    expect(readDataArchive(strToU8(buildScheduleFile(schedule, "t")))).toEqual({ ok: true, data: { schedule } });
+    const old = readDataArchive(zipOf({ schedule: { items: all.schedule!.items } }));
+    expect(old.ok && old.data.schedule).not.toHaveProperty("roundItems");
   });
 
   it("選んだ種類だけを書き出せ、入っている種類だけが読める", () => {
@@ -152,5 +196,8 @@ describe("まとめた ZIP（Data タブ）", () => {
     expect(errorOf(zipOf({ schedule: { items: [] } }))).toContain("スケジュール: 項目が 1 つも入っていません");
     expect(errorOf(zipOf({ settings: { ...settings, moderation: "x" } }))).toContain("設定: moderation");
     expect(errorOf(zipOf({ settings: { uploadPoints: 1 } }))).toContain("設定:");
+    expect(errorOf(zipOf({ settings: { ...settings, rankingFromTime: "2026-12-24T19:00" } }))).toContain(
+      "設定: rankingFromTime",
+    );
   });
 });

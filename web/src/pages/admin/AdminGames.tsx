@@ -18,15 +18,16 @@ import {
 } from "@partally/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NavLink } from "react-router-dom";
-import { api, errorMessage } from "../../api";
+import { ApiError, api, errorMessage } from "../../api";
 import { confirmDialog } from "../../components/ConfirmDialog";
 import { PageTitle } from "../../components/PageTitle";
 import { StatusFilter, useShownStatuses } from "../../components/StatusFilter";
 import { SwitchField } from "../../components/SwitchField";
 import { formatRecentTime } from "../../format";
 import { useFreshList } from "../../hooks/useFreshList";
-import { useOnReload } from "../../hooks/useReload";
-import { people, pts, tr, useLang, useT } from "../../i18n";
+import { people, pts, tr, useLang, useNames, useT } from "../../i18n";
+import { ChallengePanel } from "./games/ChallengePanel";
+import { backToDraftMessage } from "./games/draftMessage";
 import { FORMAT_ICON } from "./games/formats";
 import { GameAnswersDialog } from "./games/GameAnswersDialog";
 import { GameFormDialog } from "./games/GameFormDialog";
@@ -47,7 +48,7 @@ const STATUSES: GameStatus[] = ["open", "draft", "confirmed"];
 const FRESH_MS = 10_000;
 const roundIdOf = (r: RoundDto) => r.roundId;
 
-/** 「更新」で、もう一度取り直すまでの間 */
+/** 画面を開いた後、もう一度取り直すまでの間 */
 const RELOAD_AGAIN_MS = 2_000;
 
 /** ゲームの表示で、ラウンドに入っているゲームも出すか（このブラウザに覚える） */
@@ -62,6 +63,7 @@ const WITH_ROUNDS_KEY = "partally.admin.gamesWithRounds";
 export function AdminGames(props: { view?: "games" | "rounds" }) {
   const view = props.view ?? "games";
   const t = useT();
+  const tn = useNames();
   const lang = useLang();
   const statusLabels: Record<GameStatus, string> = {
     draft: t(...STATUS_LABEL.draft),
@@ -109,11 +111,14 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
 
   const load = useCallback(async () => {
     try {
-      const [g, u, t, r] = await Promise.all([
-        api<GamesResponse>("GET", "/admin/games"),
+      // ゲームはラウンドの後に読む。間に自動で次の問題へ切り替わっても、ラウンドだけが新しくなって前の問題の表示が残らないように
+      // （ラウンドのほうが古いだけなら、時間を過ぎているのでもう一度読み直す。#421）
+      const [[r, g], u, t] = await Promise.all([
+        api<RoundsResponse>("GET", "/admin/rounds").then(
+          async (rounds) => [rounds, await api<GamesResponse>("GET", "/admin/games")] as const,
+        ),
         api<UsersResponse>("GET", "/admin/users"),
         api<TokensResponse>("GET", "/admin/tokens"),
-        api<RoundsResponse>("GET", "/admin/rounds"),
       ]);
       setRounds(mergeRounds(r.rounds));
       const labels = new Map(t.tokens.flatMap((tok) => (tok.userId ? [[tok.userId, tok.label] as const] : [])));
@@ -132,20 +137,13 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
     }
   }, [mergeRounds]);
 
+  // 回答数は答えの一覧から数えるが、一覧は少し遅れて反映される。開いたときに読んだうえで、
+  // 少し後にもう一度取り直す（答えた直後に画面を読み込み直しても、数が増えるように）
   useEffect(() => {
     void load();
+    const timer = setTimeout(() => void load(), RELOAD_AGAIN_MS);
+    return () => clearTimeout(timer);
   }, [load]);
-  // 回答数は答えの一覧から数えるが、一覧は少し遅れて反映される。「更新」では、すぐ取り直したうえで、
-  // 少し後にもう一度取り直す（答えた直後に押しても、数が増えるように）
-  const reloadTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(reloadTimer.current), []);
-  useOnReload(
-    useCallback(() => {
-      void load();
-      clearTimeout(reloadTimer.current);
-      reloadTimer.current = setTimeout(() => void load(), RELOAD_AGAIN_MS);
-    }, [load]),
-  );
 
   const byId = useMemo(() => new Map(members.map((m) => [m.user.userId, m.user])), [members]);
 
@@ -169,6 +167,8 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
       else await load();
     } catch (e) {
       alert(errorMessage(e));
+      // ほかの幹事が先に変えていて断られたときは、今の状態を出す（#429）
+      if (e instanceof ApiError && e.status === 409) await load();
     } finally {
       setBusy(false);
     }
@@ -185,36 +185,19 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
       return;
     return post(g, "confirm");
   };
-  const stopGame = async (g: GameDto) => {
-    if (
-      !(await confirmDialog(
-        tr(
-          `「${g.name}」を中断して下書きに戻します。${hasGameAnswers(g) ? "答えは残ります。" : ""}よろしいですか？`,
-          `Pause “${g.name}” and return it to draft?${hasGameAnswers(g) ? " Answers are kept." : ""}`,
-        ),
-      ))
-    )
-      return;
-    return post(g, "stop");
-  };
-  const unconfirmGame = async (g: GameDto) => {
-    const redraw =
-      g.format === "lottery"
-        ? tr(
-            "\n抽選の結果も消え、開始し直してもう一度終了すると引き直しになります（発表した後は取り消さないでください）。",
-            "\nThe draw results are also removed, and starting and ending it again redraws (don’t undo after announcing).",
-          )
-        : "";
-    if (
-      !(await confirmDialog(
-        tr(
-          `「${g.name}」の終了を取り消して下書きに戻します。入ったポイントも消えます。${redraw}\nよろしいですか？`,
-          `Undo ending “${g.name}” and return it to draft? The awarded points are removed.${redraw}`,
-        ),
-      ))
-    )
-      return;
-    return post(g, "unconfirm");
+  /** 下書きに戻す（開催中・終了のどちらからも）。答えと参加も消え、最初の状態になる（#452） */
+  const toDraft = async (g: GameDto) => {
+    setBusy(true);
+    const ended = g.status === "confirmed";
+    const message = await backToDraftMessage({
+      name: g.name,
+      ended,
+      games: [g],
+      points: ended ? tr("入ったポイント", "the awarded points") : undefined,
+      redraw: ended && g.format === "lottery",
+    }).finally(() => setBusy(false));
+    if (!(await confirmDialog(message))) return;
+    return post(g, ended ? "unconfirm" : "stop");
   };
   const remove = async (g: GameDto) => {
     const note =
@@ -335,7 +318,10 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
           g.status === "draft"
             ? gameStartProblem(g, lang)
             : g.status === "open"
-              ? gameConfirmProblem(g, lang)
+              ? // 代表チャレンジは、カードの中の「正解」「不正解」で終了する
+                g.format === "challenge"
+                ? undefined
+                : gameConfirmProblem(g, lang)
               : undefined;
         const problemId = `game-problem-${g.gameId}`;
         return (
@@ -351,7 +337,7 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
                 <span className="muted small">
                   {g.format === "keyword"
                     ? t(`正解 ${g.answerCount} 人`, `${g.answerCount} correct`)
-                    : g.format === "lottery"
+                    : g.format === "lottery" || g.format === "challenge"
                       ? t(`参加 ${g.answerCount} 人`, `${g.answerCount} entered`)
                       : t(`回答 ${g.answerCount} 人`, `${g.answerCount} answered`)}
                 </span>
@@ -379,7 +365,7 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
                   {t("開始", "Start")}
                 </button>
               )}
-              {!g.roundId && g.status === "open" && (
+              {!g.roundId && g.status === "open" && g.format !== "challenge" && (
                 <button
                   type="button"
                   className="primary game-start"
@@ -489,6 +475,8 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
                   </ul>
                 )}
               </>
+            ) : g.format === "challenge" ? (
+              <ChallengePanel game={g} busy={busy} run={run} />
             ) : g.slots.length === 0 ? (
               <p className="muted small">
                 {t(
@@ -517,7 +505,10 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
                     {s.userIds.length > 0 ? (
                       <p className="small game-slot-members">
                         {s.userIds
-                          .map((id) => byId.get(id)?.displayName ?? t("（不明なユーザ）", "(unknown user)"))
+                          .map((id) => {
+                            const name = byId.get(id)?.displayName;
+                            return name ? tn.name(name) : t("（不明なユーザ）", "(unknown user)");
+                          })
                           .join(t("、", ", "))}
                       </p>
                     ) : (
@@ -528,7 +519,7 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
               </ul>
             )}
             <div className="actions game-actions">
-              {/* 削除（開催中は中断）はほかのボタンから離して左端に置く（押し間違えないように） */}
+              {/* 削除（開催中は下書きに戻す）はほかのボタンから離して左端に置く（押し間違えないように） */}
               {/* 開始中のラウンドのゲーム（1 問ずつ出すときは下書き・終了のものもある）は消せない */}
               {g.status !== "open" && !(g.roundId && openRoundIds.has(g.roundId)) && (
                 <button type="button" className="danger game-actions-left" onClick={() => remove(g)} disabled={busy}>
@@ -536,13 +527,13 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
                 </button>
               )}
               {!g.roundId && g.status === "open" && (
-                <button type="button" className="game-actions-left" onClick={() => stopGame(g)} disabled={busy}>
-                  {t("中断", "Pause")}
+                <button type="button" className="game-actions-left" onClick={() => toDraft(g)} disabled={busy}>
+                  {t("下書きに戻す", "Back to draft")}
                 </button>
               )}
               {!g.roundId && g.status === "confirmed" && (
-                <button type="button" onClick={() => unconfirmGame(g)} disabled={busy}>
-                  {t("終了を取り消す", "Undo end")}
+                <button type="button" onClick={() => toDraft(g)} disabled={busy}>
+                  {t("下書きに戻す", "Back to draft")}
                 </button>
               )}
               <button type="button" onClick={() => setPreviewing(g)}>
@@ -560,8 +551,8 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
             {g.status === "draft" && hasOpen && (
               <p className="muted small">
                 {t(
-                  "開催中のゲームを終了するか中断すると、開始できます。",
-                  "End or pause the live game to start this one.",
+                  "開催中のゲームを終了するか下書きに戻すと、開始できます。",
+                  "End the live game or return it to draft to start this one.",
                 )}
                 {liveRound
                   ? t("（開催中のラウンドは「ラウンド」にあります）", " (the live round is under “Rounds”)")
@@ -616,8 +607,8 @@ function GamesHead(props: { withRounds: boolean; onWithRounds: (value: boolean) 
     <>
       <p className="muted small">
         {t(
-          "形式は「クイズ」「ドボン」「多数決」「数値予想」「投票」「合言葉」「抽選」「結果入力」から選べます（それぞれの説明は「ゲームを作る」に出ます）。「開始」と参加者の画面にお知らせが出ます（開催中にできるのは 1 問か 1 ラウンドのどちらか 1 つだけ）。「終了」でポイントが入ります。",
-          "Choose a format: Quiz, Bust, Majority, Number guess, Vote, Keyword, Lottery or Result entry (each is explained in “New game”). “Start” shows a notice on participants’ screens (only one game or one round can be live at a time). “End” awards the points.",
+          "形式は「クイズ」「ドボン」「多数決」「数値予想」「投票」「合言葉」「抽選」「代表チャレンジ」「結果入力」から選べます（それぞれの説明は「ゲームを作る」に出ます）。「開始」と参加者の画面にお知らせが出ます（開催中にできるのは 1 問か 1 ラウンドのどちらか 1 つだけ）。「終了」でポイントが入ります。",
+          "Choose a format: Quiz, Bust, Majority, Number guess, Vote, Keyword, Lottery, Challenge or Result entry (each is explained in “New game”). “Start” shows a notice on participants’ screens (only one game or one round can be live at a time). “End” awards the points.",
         )}
       </p>
       <div className="game-with-rounds">

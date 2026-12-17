@@ -16,7 +16,7 @@ import { useEffect, useState } from "react";
 import { api, errorMessage } from "../../../api";
 import { Modal } from "../../../components/Modal";
 import { formatRecentTime } from "../../../format";
-import { people, pts, useLang, useT } from "../../../i18n";
+import { people, pts, useLang, useNames, useT } from "../../../i18n";
 
 /** 参加者が答える形式（クイズ・ドボン・数値予想・投票・合言葉・抽選）で、だれが何を答えたか */
 export function GameAnswersDialog(props: { game: GameDto; onClose: () => void }) {
@@ -26,7 +26,16 @@ export function GameAnswersDialog(props: { game: GameDto; onClose: () => void })
   const confirmedAt = data?.game.status === "confirmed" ? data.game.confirmedAt : undefined;
   const isLate = (a: { answeredAt: string }) => confirmedAt !== undefined && a.answeredAt > confirmedAt;
   // 合言葉の不正解だけの人（言葉の無い答え。不正解の回数を数えるためのもの）は、答えとして並べない
-  const answers = data?.answers.filter((a) => data.game.format !== "keyword" || a.text !== undefined);
+  // 代表チャレンジの参加を取り消した人も並べない
+  // 表示名は、ここで今の言語に合わせておく（English なら二つ名を英語にする。#465）
+  const tn = useNames();
+  const answers = data?.answers
+    .filter((a) => (data.game.format !== "keyword" || a.text !== undefined) && a.role !== "none")
+    .map((a) => ({
+      ...a,
+      ...(a.displayName ? { displayName: tn.name(a.displayName) } : {}),
+      ...(a.targetDisplayName ? { targetDisplayName: tn.name(a.targetDisplayName) } : {}),
+    }));
   const counted = answers?.filter((a) => !isLate(a));
   const late = answers?.filter(isLate) ?? [];
   const [error, setError] = useState<string>();
@@ -60,6 +69,9 @@ export function GameAnswersDialog(props: { game: GameDto; onClose: () => void })
         {data?.game.format === "vote" && counted && <VoteAnswers game={data.game} answers={counted} />}
         {data?.game.format === "keyword" && counted && <KeywordAnswers game={data.game} answers={counted} />}
         {data?.game.format === "lottery" && counted && <LotteryAnswers game={data.game} answers={counted} />}
+        {data?.game.format === "challenge" && counted && (
+          <ChallengeAnswers game={data.game} answers={counted} audienceCount={data.audienceCount} />
+        )}
         {data?.game.format === "dobon" && counted && <DobonAnswers game={data.game} answers={counted} />}
         {data?.game.choices.map((ch, i, all) => {
           const names = (counted ?? []).filter((a) => a.choiceId === ch.choiceId || a.choiceIds?.includes(ch.choiceId));
@@ -298,11 +310,47 @@ function LotteryAnswers(props: { game: GameDto; answers: GameAnswersResponse["an
       {missed.length > 0 && (
         <p className="muted small">
           {t(
-            `抽選に入っていない参加者（${missed.length} 人）: ${missed.map((a) => names.get(a.userId)).join("、")}。紐づけを解除した人と、終了の直前に参加して間に合わなかった人です。入れるなら終了を取り消して開始し直してもう一度終了します（引き直しになります）。`,
-            `Entrants not in the draw (${missed.length}): ${missed.map((a) => names.get(a.userId)).join(", ")}. These are unlinked people and people who entered just before ending. To include them, undo ending, start it again and end it (this redraws).`,
+            `抽選に入っていない参加者（${missed.length} 人）: ${missed.map((a) => names.get(a.userId)).join("、")}。紐づけを解除した人と、終了の直前に参加して間に合わなかった人です。入れるには、下書きに戻して開始し直し、全員にもう一度参加してもらってください（引き直しになります）。`,
+            `Entrants not in the draw (${missed.length}): ${missed.map((a) => names.get(a.userId)).join(", ")}. These are unlinked people and people who entered just before ending. To include them, return it to draft, start it again and have everyone enter again (this redraws).`,
           )}
         </p>
       )}
+    </>
+  );
+}
+
+/** 代表チャレンジで、回答者（決まるまでは希望者を押した順に）と観客 */
+function ChallengeAnswers(props: { game: GameDto; answers: GameAnswersResponse["answers"]; audienceCount?: number }) {
+  const t = useT();
+  const { responderId } = props.game;
+  const isResponder = (a: { userId: string; role?: string }) =>
+    responderId === undefined ? a.role === "responder" : a.userId === responderId;
+  const names = (list: GameAnswersResponse["answers"]) =>
+    list.map((a) => a.displayName ?? t("（不明なユーザ）", "(unknown user)")).join(t("、", ", ")) || t("なし", "None");
+  return (
+    <>
+      <section className="quiz-result">
+        <h3>
+          {responderId === undefined
+            ? t("回答者の希望者（押した順）", "Volunteers to respond (in order)")
+            : t("回答者", "Responder")}
+        </h3>
+        <p className="small">{names(props.answers.filter(isResponder))}</p>
+      </section>
+      <section className="quiz-result">
+        <h3>{t("観客", "Audience")}</h3>
+        <p className="small">
+          {props.game.audienceAll
+            ? // 全員を観客にするゲームは、押していない人も観客なので名前を並べない（#457）
+              props.audienceCount === undefined
+              ? t("回答者以外の全員", "Everyone but the responder")
+              : t(
+                  `回答者以外の全員（${props.audienceCount} 人）`,
+                  `Everyone but the responder (${props.audienceCount})`,
+                )
+            : names(props.answers.filter((a) => !isResponder(a)))}
+        </p>
+      </section>
     </>
   );
 }

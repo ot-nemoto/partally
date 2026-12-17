@@ -1,5 +1,10 @@
 import { isRecord, issueText } from "./archive-json.js";
-import { type ScheduleColor, scheduleItemRequestSchema, updateSettingsRequestSchema } from "./schemas.js";
+import {
+  roundRequestSchema,
+  type ScheduleColor,
+  scheduleItemRequestSchema,
+  updateSettingsRequestSchema,
+} from "./schemas.js";
 
 /**
  * スケジュールのエクスポート・インポートに使う JSON ファイル。項目とイベントの日付を入れる
@@ -29,10 +34,25 @@ export interface ScheduleFileItem {
   columnName?: string;
 }
 
+/**
+ * ラウンドの列の項目（いつ・どのラウンドを行うか。#418）。ラウンドの ID は環境ごとに違い、取り込みでも新しい ID で作り直すので、
+ * 名前と並びで表す
+ */
+export interface ScheduleFileRoundItem {
+  startMinute: number;
+  durationMinutes: number;
+  detail: string;
+  color?: ScheduleColor;
+  /** つないだラウンドの名前と、ラウンドの一覧での並び（0 から。ゲームの一覧の round.position と同じ） */
+  round: { name: string; position: number };
+}
+
 export interface ScheduleFile {
   /** イベントの日付（YYYY-MM-DD）。決めていなければ無い */
   date?: string;
   items: ScheduleFileItem[];
+  /** ラウンドの列の項目。これを持つ前に書き出したファイルには無い（取り込んでも、今のラウンドの項目には触らない） */
+  roundItems?: ScheduleFileRoundItem[];
 }
 
 /** スケジュールを JSON にする（項目は開始時刻の早い順） */
@@ -70,7 +90,7 @@ export function readScheduleFile(text: string): ScheduleFileResult {
 }
 
 /** スケジュール（日付と項目の一覧）を、ファイルに書く形にする（項目は開始時刻の早い順） */
-export function scheduleManifest(schedule: ScheduleFile): { date?: string; items: ScheduleFileItem[] } {
+export function scheduleManifest(schedule: ScheduleFile): ScheduleFile {
   const items = [...schedule.items]
     .sort((a, b) => a.startMinute - b.startMinute)
     .map(({ title, detail, startMinute, durationMinutes, column, hidden, color, columnName }) => ({
@@ -83,16 +103,35 @@ export function scheduleManifest(schedule: ScheduleFile): { date?: string; items
       ...(color ? { color } : {}),
       ...(columnName ? { columnName } : {}),
     }));
-  return { ...(schedule.date ? { date: schedule.date } : {}), items };
+  const roundItems =
+    schedule.roundItems &&
+    [...schedule.roundItems]
+      .sort((a, b) => a.startMinute - b.startMinute)
+      .map(({ startMinute, durationMinutes, detail, color, round }) => ({
+        startMinute,
+        durationMinutes,
+        detail,
+        ...(color ? { color } : {}),
+        round: { name: round.name, position: round.position },
+      }));
+  return {
+    ...(schedule.date ? { date: schedule.date } : {}),
+    items,
+    ...(roundItems ? { roundItems } : {}),
+  };
 }
 
 /**
- * スケジュール（{date?, items}）を確かめる。各項目はスケジュールの項目の作成と同じ決まり（scheduleItemRequestSchema）で確かめ、
+ * スケジュール（{date?, items, roundItems?}）を確かめる。各項目はスケジュールの項目の作成と同じ決まり（scheduleItemRequestSchema）で確かめ、
  * 1 つでも問題があれば、何も取り込まないよう全体を失敗にする
  */
 export function parseSchedule(raw: unknown): ScheduleFileResult {
   if (!isRecord(raw) || !Array.isArray(raw.items)) return fail("スケジュールの項目の一覧（items）がありません。");
-  if (raw.items.length === 0) return fail("項目が 1 つも入っていません。");
+  const rawRounds = raw.roundItems ?? undefined;
+  if (rawRounds !== undefined && !Array.isArray(rawRounds)) {
+    return fail("ラウンドの項目（roundItems）の一覧の形になっていません。");
+  }
+  if (raw.items.length === 0 && !rawRounds?.length) return fail("項目が 1 つも入っていません。");
   let date: string | undefined;
   if (raw.date !== undefined && raw.date !== null && raw.date !== "") {
     const parsed = updateSettingsRequestSchema.shape.scheduleDate.safeParse(raw.date);
@@ -125,7 +164,38 @@ export function parseSchedule(raw: unknown): ScheduleFileResult {
     });
   }
   items.sort((a, b) => a.startMinute - b.startMinute);
-  return { ok: true, ...(date ? { date } : {}), items };
+  let roundItems: ScheduleFileRoundItem[] | undefined;
+  if (rawRounds) {
+    roundItems = [];
+    for (const [i, item] of rawRounds.entries()) {
+      const label = `ラウンドの項目の ${i + 1} 件目`;
+      if (!isRecord(item) || !isRecord(item.round)) return fail(`${label}: 項目の形になっていません。`);
+      const name = roundRequestSchema.shape.name.safeParse(item.round.name);
+      const { position } = item.round;
+      if (!name.success || typeof position !== "number" || !Number.isInteger(position) || position < 0) {
+        return fail(`${label}: ラウンドの名前（round.name）か並び（round.position）が正しくありません。`);
+      }
+      // タイトルはラウンドの名前になる
+      const parsed = scheduleItemRequestSchema.safeParse({
+        title: name.data,
+        detail: item.detail ?? "",
+        startMinute: item.startMinute,
+        durationMinutes: item.durationMinutes,
+        color: item.color ?? undefined,
+      });
+      if (!parsed.success) return fail(`${label}（${name.data}）: ${issueText(parsed.error.issues)}`);
+      const { startMinute, durationMinutes, detail, color } = parsed.data;
+      roundItems.push({
+        startMinute,
+        durationMinutes,
+        detail,
+        ...(color ? { color } : {}),
+        round: { name: name.data, position },
+      });
+    }
+    roundItems.sort((a, b) => a.startMinute - b.startMinute);
+  }
+  return { ok: true, ...(date ? { date } : {}), items, ...(roundItems ? { roundItems } : {}) };
 }
 
 function fail(error: string): ScheduleFileResult {

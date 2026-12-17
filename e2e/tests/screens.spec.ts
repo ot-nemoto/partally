@@ -1,16 +1,20 @@
-import { expect, type Page, test } from "@playwright/test";
+import { epithetInEnglish } from "@partally/shared";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
   ADMIN_PASSWORD,
   type AdminApi,
   adminApi,
   adminPage,
   issueToken,
+  jpeg,
   PHONE,
   participant,
+  setQrImage,
   stopOpenGamesAndRounds,
   unique,
   updateSettings,
   useDefaultSettings,
+  useNoQrImage,
 } from "./helpers";
 
 /**
@@ -20,6 +24,7 @@ import {
  * 準備のデータは API で作り、確かめたい流れだけを画面から操作する
  */
 useDefaultSettings();
+useNoQrImage();
 
 let admin: AdminApi;
 test.beforeAll(async () => {
@@ -40,7 +45,7 @@ test.afterEach(async ({ browser }) => {
 /** 画面が横にはみ出していない（横にスクロールしない） */
 const fitsWidth = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 
-test("P1 日本語・English の切り替えがその場で効き、再読み込みしても保たれる。入れた内容と二つ名は訳さない", async ({
+test("P1 日本語・English の切り替えがその場で効き、再読み込みしても保たれる。入れた内容は訳さず、抽選の二つ名は英語で出る（#465）", async ({
   browser,
 }) => {
   const a = await participant(browser, admin, unique("言語 見る"));
@@ -56,9 +61,11 @@ test("P1 日本語・English の切り替えがその場で効き、再読み込
   await expect(tabbar.getByRole("link", { name: "Home" })).toBeVisible();
   await expect(tabbar.getByRole("link", { name: "Everyone" })).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
-  // 名前と二つ名は、入れたまま（訳さない）
+  // 名前は入れたまま（訳さない）。抽選の二つ名は英語で出る（#465）
+  const english = epithetInEnglish(a.user.epithet);
+  expect(english).not.toBe(a.user.epithet);
   await expect(page.locator(".profile .name")).toHaveText(a.user.name);
-  await expect(page.locator(".profile .epithet")).toHaveText(`〈${a.user.epithet}〉`);
+  await expect(page.locator(".profile .epithet")).toHaveText(`〈${english}〉`);
 
   // 再読み込みしても英語のまま。幹事が入れた景品の名前は訳さない
   await page.reload();
@@ -72,6 +79,32 @@ test("P1 日本語・English の切り替えがその場で効き、再読み込
   await page.getByRole("group", { name: "Language / 言語" }).getByRole("button", { name: "日本語" }).click();
   await expect(tabbar.getByRole("link", { name: "ホーム" })).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("lang", "ja");
+  await expect(page.locator(".profile .epithet")).toHaveText(`〈${a.user.epithet}〉`);
+});
+
+test("P1 English の管理画面のユーザ一覧とランキングでは、抽選の二つ名が英語で出て、幹事が書き換えた二つ名はそのまま出る（#465）", async ({
+  browser,
+}) => {
+  const a = await participant(browser, admin, unique("英語の二つ名 一郎"));
+  const b = await participant(browser, admin, unique("英語の二つ名 二郎"));
+  const free = unique("E2E 自由な二つ名");
+  await admin.patch(`/admin/users/${b.user.userId}`, { epithet: free });
+  const { page: adm } = await adminPage(browser);
+  await adm.goto("/admin/users");
+  const row = (name: string) => adm.locator("tr", { hasText: name });
+  await expect(row(a.user.name)).toContainText(`〈${a.user.epithet}〉`);
+  await adm.getByRole("group", { name: "Language / 言語" }).getByRole("button", { name: "English" }).click();
+  await expect(row(a.user.name)).toContainText(`〈${epithetInEnglish(a.user.epithet)}〉${a.user.name}`);
+  await expect(row(b.user.name)).toContainText(`〈${free}〉${b.user.name}`);
+  // ランキングでも同じ（言語はブラウザに覚えているので、開き直しても English）
+  await adm.goto("/admin/ranking");
+  const rankingRow = (name: string) => adm.locator(".ranking-table tr", { hasText: name });
+  await expect(rankingRow(a.user.name)).toContainText(`〈${epithetInEnglish(a.user.epithet)}〉${a.user.name}`);
+  await expect(rankingRow(b.user.name)).toContainText(`〈${free}〉${b.user.name}`);
+  await adm.goto("/admin/users");
+  // 日本語に戻すと、日本語の二つ名に戻る
+  await adm.getByRole("group", { name: "Language / 言語" }).getByRole("button", { name: "日本語" }).click();
+  await expect(row(a.user.name)).toContainText(`〈${a.user.epithet}〉${a.user.name}`);
 });
 
 test("P2 管理画面のログイン画面とメニュー、QR の登録の画面でも、日本語・English を切り替えられる", async ({
@@ -149,20 +182,30 @@ test("P2 以前の URL（/quiz・/favorites・/admin/quizzes）を開くと、�
   await expect(adm).toHaveURL(/\/admin\/games$/);
 });
 
-test("P2 QR の印刷ページを印刷の見た目にしても、QR・通し番号・日英の案内が欠けず、カードが途中で切れない", async ({
+/** 要素の位置と大きさ（mm） */
+const boxInMm = async (target: Locator) => {
+  const box = (await target.boundingBox())!;
+  const mm = (px: number) => Math.round(((px * 25.4) / 96) * 10) / 10;
+  return { x: mm(box.x), y: mm(box.y), width: mm(box.width), height: mm(box.height) };
+};
+
+test("P2 QR の印刷は、名刺サイズ（91×55mm）のカードが A4 に 10 枚ずつ並び、QR・通し番号・日英の案内が欠けない（#413）", async ({
   browser,
 }) => {
-  const { tokens } = await admin.post("/admin/tokens", { count: 1 });
-  const label: string = tokens[0].label;
+  // 2 枚目の用紙ができるように発行する
+  const { tokens } = await admin.post("/admin/tokens", { count: 11 });
+  const label: string = tokens.at(-1).label;
   const { page: adm } = await adminPage(browser);
   // 未使用の分だけを出す（使用済みの多い環境でも軽く）
   await adm.goto("/admin/tokens/print?filter=unbound");
   const card = adm.locator(".qr-card").filter({ has: adm.getByText(`No. ${label}`, { exact: true }) });
   await expect(card.locator("img.qr")).toBeVisible();
+  await expect(adm.getByText("倍率を 100%")).toBeVisible();
 
   await adm.emulateMedia({ media: "print" });
-  // 印刷のボタンなどは出さない
+  // 印刷のボタン・案内などは出さない
   await expect(adm.locator(".print-toolbar")).toBeHidden();
+  await expect(adm.getByText("倍率を 100%")).toBeHidden();
   const qr = card.locator("img.qr");
   await expect(qr).toBeVisible();
   expect(await qr.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
@@ -170,8 +213,149 @@ test("P2 QR の印刷ページを印刷の見た目にしても、QR・通し番
   await expect(card.getByText("スマホのカメラで読み込んでください")).toBeVisible();
   await expect(card.getByText("Scan with your phone’s camera")).toBeVisible();
   await expect(card).toHaveCSS("break-inside", "avoid");
-  // PDF にできる（Chromium の印刷）
-  expect((await adm.pdf({ format: "A4" })).byteLength).toBeGreaterThan(0);
+  // 画像を登録していなければ、画像の場所は空けない
+  await expect(adm.locator(".qr-card-image")).toHaveCount(0);
+
+  // 1 枚目の用紙：左上から 14mm・11mm の所に、91×55mm のカードが 2 列×5 段で隙間なく並ぶ
+  const first = adm.locator(".qr-sheet").first().locator(".qr-card");
+  await expect(first).toHaveCount(10);
+  expect(await boxInMm(first.nth(0))).toEqual({ x: 14, y: 11, width: 91, height: 55 });
+  expect(await boxInMm(first.nth(1))).toEqual({ x: 105, y: 11, width: 91, height: 55 });
+  expect(await boxInMm(first.nth(9))).toEqual({ x: 105, y: 231, width: 91, height: 55 });
+
+  // PDF（Chromium の印刷）は、用紙の枚数と同じページ数になる（余計な白いページが出ない）
+  const sheets = await adm.locator(".qr-sheet").count();
+  expect(sheets).toBeGreaterThan(1);
+  const pdf = (await adm.pdf({ preferCSSPageSize: true })).toString("latin1");
+  expect(pdf.match(/\/Type\s*\/Page\b/g)).toHaveLength(sheets);
+});
+
+test("P1 設定で登録した画像が QR コードのカードの左半分に入り、差し替え・外すとそのとおりに変わる（#413）", async ({
+  browser,
+}) => {
+  await issueToken(admin);
+  const { page: adm } = await adminPage(browser);
+  const field = adm.getByRole("group", { name: "カードの画像" });
+  const save = adm.getByRole("button", { name: "保存", exact: true });
+  const saveAll = async () => {
+    await save.click();
+    await expect(adm.getByText("保存しました。")).toBeVisible({ timeout: 20_000 });
+  };
+  /** 印刷ページの最初のカードの画像の、左上の色と中央の色（画像の中の比の位置） */
+  const colorsOnCard = async () => {
+    await adm.goto("/admin/tokens/print?filter=unbound");
+    const image = adm.locator(".qr-card-image img").first();
+    await expect(image).toBeVisible();
+    return await image.evaluate(async (img: HTMLImageElement) => {
+      const bitmap = await createImageBitmap(await (await fetch(img.src)).blob());
+      const canvas = document.createElement("canvas");
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const ctx = canvas.getContext("2d")!;
+      ctx.drawImage(bitmap, 0, 0);
+      // JPEG で少し変わるので、大まかな明るさにする
+      const at = (x: number, y: number) =>
+        [...ctx.getImageData(x, y, 1, 1).data.slice(0, 3)].map((v) => (v > 170 ? 1 : v < 85 ? 0 : 0.5));
+      return [at(5, 5), at(bitmap.width / 2, bitmap.height / 2)];
+    });
+  };
+
+  // 背景が透明な PNG（中央に青い四角）を登録する
+  await adm.goto("/admin/settings");
+  const png = Buffer.from(
+    await adm.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 300;
+      canvas.height = 150;
+      const ctx = canvas.getContext("2d")!;
+      ctx.fillStyle = "#0000ff";
+      ctx.fillRect(100, 50, 100, 50);
+      return canvas.toDataURL("image/png").split(",")[1]!;
+    }),
+    "base64",
+  );
+  await expect(save).toBeDisabled();
+  await field.locator("input[type=file]").setInputFiles({ name: "logo.png", mimeType: "image/png", buffer: png });
+  await expect(field.getByRole("img", { name: "選んだ画像" })).toBeVisible();
+  await saveAll();
+  await expect(save).toBeDisabled();
+
+  // 透明だった所は白になる（黒くならない）
+  expect(await colorsOnCard()).toEqual([
+    [1, 1, 1],
+    [0, 0, 1],
+  ]);
+  // カードの左半分に画像、右半分に QR が入り、どちらも切れていない
+  await adm.emulateMedia({ media: "print" });
+  const card = adm.locator(".qr-card").first();
+  const [cardBox, imageBox, qrBox] = [
+    await boxInMm(card),
+    await boxInMm(card.locator(".qr-card-image img")),
+    await boxInMm(card.locator("img.qr")),
+  ];
+  expect([cardBox.width, cardBox.height]).toEqual([91, 55]);
+  const halves = [await boxInMm(card.locator(".qr-card-image")), await boxInMm(card.locator(".qr-card-code"))];
+  expect(halves.map((half) => half.width)).toEqual([45.5, 45.5]);
+  expect(imageBox.x).toBeGreaterThan(cardBox.x);
+  expect(imageBox.x + imageBox.width).toBeLessThanOrEqual(cardBox.x + 45.5);
+  expect(qrBox.x).toBeGreaterThanOrEqual(cardBox.x + 45.5);
+  expect(qrBox.x + qrBox.width).toBeLessThan(cardBox.x + 91);
+  await adm.emulateMedia({ media: null });
+
+  // 開き直しても残り、ほかの設定を保存しても消えない
+  await adm.goto("/admin/settings");
+  await expect(field.getByRole("img", { name: "選んだ画像" })).toBeVisible();
+  await updateSettings(admin, { uploadPoints: 3 });
+  expect((await admin.get("/admin/settings/qr-image")).imageId).toBeTruthy();
+
+  // 差し替える（全体が赤い画像）
+  await field
+    .locator("input[type=file]")
+    .setInputFiles({ name: "red.jpg", mimeType: "image/jpeg", buffer: await jpeg(adm, "#ff0000") });
+  await saveAll();
+  expect((await colorsOnCard())[0]).toEqual([1, 0, 0]);
+
+  // 外す
+  await adm.goto("/admin/settings");
+  await field.getByRole("button", { name: "カードの画像を外す" }).click();
+  await saveAll();
+  await adm.goto("/admin/tokens/print?filter=unbound");
+  await expect(adm.locator(".qr-card img.qr").first()).toBeVisible();
+  await expect(adm.locator(".qr-card-image")).toHaveCount(0);
+});
+
+test("P2 QR コードのカードの画像を読み込めないときは、その旨が出て、QR コードだけのカードを印刷できる（#431）", async ({
+  browser,
+}) => {
+  await issueToken(admin);
+  const { page: adm } = await adminPage(browser);
+  await setQrImage(admin, await jpeg(adm, "#ff0000"));
+  const { imageUrl } = await admin.get("/admin/settings/qr-image");
+  const { pathname } = new URL(imageUrl, adm.url());
+  const notice = adm.getByText("カードの画像を読み込めませんでした。");
+  const print = adm.getByRole("button", { name: "印刷", exact: true });
+
+  // 画像だけを読み込めなくする
+  await adm.route(
+    (url) => url.pathname === pathname,
+    (route) => route.abort(),
+  );
+  await adm.goto("/admin/tokens/print?filter=unbound");
+  await expect(notice).toBeVisible();
+  await expect(print).toBeEnabled();
+  await expect(adm.locator(".qr-card img.qr").first()).toBeVisible();
+  await expect(adm.locator(".qr-card-image")).toHaveCount(0);
+  // 案内は印刷しない
+  await adm.emulateMedia({ media: "print" });
+  await expect(notice).toBeHidden();
+  await expect(adm.locator(".qr-card img.qr").first()).toBeVisible();
+  await adm.emulateMedia({ media: null });
+
+  // 読み込めるようになれば、開き直すと画像入りになり、案内は出ない
+  await adm.unrouteAll({ behavior: "wait" });
+  await adm.reload();
+  await expect(adm.locator(".qr-card-image img").first()).toBeVisible();
+  await expect(notice).toHaveCount(0);
 });
 
 test("P2 名前・ゲームの説明・景品名に入れた HTML は、文字のまま出て、スクリプトは動かない", async ({ browser }) => {

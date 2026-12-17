@@ -1,16 +1,21 @@
-import { ARCHIVE_MAX_BYTES, type GamesResponse, type PrizesResponse, type ScheduleResponse } from "@partally/shared";
+import {
+  ARCHIVE_MAX_BYTES,
+  type GamesResponse,
+  type PrizesResponse,
+  type RoundsResponse,
+  type ScheduleResponse,
+} from "@partally/shared";
 import type { DataArchive } from "@partally/shared/data-archive";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api, errorMessage } from "../../api";
 import { PageTitle } from "../../components/PageTitle";
-import { useOnReload } from "../../hooks/useReload";
 import { tr, useT } from "../../i18n";
 import { type CurrentData, DataImportDialog } from "./data/DataImportDialog";
 import { dateStamp, download } from "./data/files";
 import { exportGames } from "./data/games";
 import { exportPrizes } from "./data/prizes";
 import { exportSchedule } from "./data/schedule";
-import { exportSettings } from "./data/settings";
+import { exportQrImage, exportSettings } from "./data/settings";
 
 /** ZIP のライブラリは使うときだけ読み込む（管理画面のほかのページを重くしない） */
 const loadArchive = () => import("@partally/shared/data-archive");
@@ -48,15 +53,18 @@ export function AdminData() {
 
   const load = useCallback(async () => {
     try {
-      const [prizes, games, schedule] = await Promise.all([
+      const [prizes, games, schedule, rounds] = await Promise.all([
         api<PrizesResponse>("GET", "/admin/prizes"),
         api<GamesResponse>("GET", "/admin/games"),
         api<ScheduleResponse>("GET", "/admin/schedule"),
+        api<RoundsResponse>("GET", "/admin/rounds"),
       ]);
       setCurrent({
         prizes: prizes.prizes,
         gameCount: games.games.length,
         scheduleItems: schedule.items,
+        scheduleRoundItems: schedule.roundItems ?? [],
+        rounds: rounds.rounds,
         scheduleDate: schedule.date,
         scheduleLocked: schedule.locked === true,
       });
@@ -68,12 +76,15 @@ export function AdminData() {
   useEffect(() => {
     void load();
   }, [load]);
-  useOnReload(load);
 
   const counts: Record<Kind, number | undefined> = {
     prizes: current?.prizes.length,
     games: current?.gameCount,
-    schedule: current?.scheduleItems.length,
+    // 消したラウンドにつながったままの項目は書き出さないので、数えない（#418）
+    schedule:
+      current &&
+      current.scheduleItems.length +
+        current.scheduleRoundItems.filter((i) => current.rounds.some((r) => r.roundId === i.roundId)).length,
     settings: undefined,
   };
   /** 書き出せるか（0 件の種類は書き出さない。設定はいつも書き出せる） */
@@ -91,6 +102,7 @@ export function AdminData() {
         games: chosen.includes("games") ? await exportGames() : undefined,
         schedule: chosen.includes("schedule") ? await exportSchedule() : undefined,
         settings: chosen.includes("settings") ? await exportSettings() : undefined,
+        qrImage: chosen.includes("settings") ? await exportQrImage() : undefined,
       };
       const now = new Date();
       const zip = buildDataArchive(data, now.toISOString());
@@ -127,8 +139,11 @@ export function AdminData() {
     try {
       const { readDataArchive } = await loadArchive();
       const result = readDataArchive(new Uint8Array(await file.arrayBuffer()));
-      if (result.ok) setImported(result.data);
-      else
+      if (result.ok) {
+        // 取り込まない理由や件数が、この画面を開いた後の変更とずれないよう、今のデータを読み直してから開く（#418）
+        await load();
+        setImported(result.data);
+      } else
         alert(tr(`このファイルは取り込めません。\n${result.error}`, `This file can’t be imported.\n(${result.error})`));
     } catch (e) {
       alert(tr(`ファイルを読めませんでした。${errorMessage(e)}`, `The file couldn’t be read. ${errorMessage(e)}`));
@@ -218,9 +233,16 @@ export function AdminData() {
           data={imported}
           current={current}
           onClose={() => setImported(undefined)}
-          onDone={() => {
+          onDone={(skipped) => {
             setImported(undefined);
-            setMessage(["取り込みました。", "Imported."]);
+            setMessage(
+              skipped > 0
+                ? [
+                    `取り込みました（ラウンドの項目 ${skipped} 件は取り込んでいません）。`,
+                    `Imported (${skipped === 1 ? "1 round item was" : `${skipped} round items were`} skipped).`,
+                  ]
+                : ["取り込みました。", "Imported."],
+            );
             void load();
           }}
           onStopped={() => {

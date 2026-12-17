@@ -1,4 +1,6 @@
 import {
+  type ChallengeRole,
+  type ChallengeVerdict,
   type GameFormat,
   type GameStatus,
   type PhotoStatus,
@@ -33,6 +35,8 @@ export interface UserRecord {
   pinHash?: string;
   /** 暗証番号を続けて間違えた回数（試す前に数え、合えば 0 に戻す）。PIN_MAX_FAILURES 以上ならロック中 */
   pinFailures?: number;
+  /** ランキング・景品の対象外（幹事など）。対象外のときだけ true（#397） */
+  excluded?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -163,6 +167,20 @@ export interface GameRecord {
   /** 多数決で、多数派・少数派を選んだ人に入る点数（ほかの形式では 0） */
   majorityPoints: number;
   minorityPoints: number;
+  /** 代表チャレンジで、正解のとき回答者・不正解のとき観客に入る点数（ほかの形式では 0） */
+  responderPoints: number;
+  audiencePoints: number;
+  /** 代表チャレンジで、全員を観客にしないとき false（#457）。無ければオン */
+  audienceAll?: false;
+  /**
+   * 代表チャレンジで、全員を観客にするゲームを最初に判定したときの登録者（回答者を除く）。不正解ならこの人たちに点数が入る。
+   * 判定を直しても変えず、下書きに戻すと消える。無ければ（この機能より前に判定したゲーム・全員を観客にしないゲーム）押した人が観客
+   */
+  audienceIds?: string[];
+  /** 代表チャレンジで、幹事が承認した回答者。下書きに戻すと消える */
+  responderId?: string;
+  /** 代表チャレンジの判定（終了するときに付ける）。確定を取り消すと消える */
+  verdict?: ChallengeVerdict;
   /** 合言葉（ほかの形式では無い） */
   keyword?: string;
   /** 合言葉の別の正解（無ければ無いか空） */
@@ -175,6 +193,8 @@ export interface GameRecord {
   updatedAt: string;
   /** 最後に開催した時刻 */
   openedAt?: string;
+  /** この時刻からの答えだけを数える（最後に開始した時刻。#452）。記録する前に開始したゲームには無く、すべて数える */
+  answersFrom?: string;
   /** 確定した時刻。確定を取り消すと消える */
   confirmedAt?: string;
 }
@@ -188,8 +208,10 @@ export interface RoundRecord {
   /** 入っているゲーム（参加者に出す順） */
   gameIds: string[];
   status: GameStatus;
-  /** 制限時間（開始からの分）。無ければ自動では終了しない（#380） */
-  timeLimitMinutes?: number;
+  /** 制限時間（秒）。1 問ずつ出すなら 1 問ごと（#421）、まとめて出すなら開始から。無ければ自動では終了しない（#380） */
+  timeLimitSeconds?: number;
+  /** 1 問ずつ出すラウンドで、最後に問題を出した時刻（1 問ごとの制限時間を数える。#421）。この項目を足す前に開始したラウンドには無い */
+  questionOpenedAt?: string;
   /** ラウンドの並び（小さい順） */
   position: number;
   createdAt: string;
@@ -208,11 +230,14 @@ export interface OpenState {
 /**
  * 1 問ずつ出すラウンドを 1 歩進めるときに変えるもの。ラウンド・ゲーム・開催中の印を 1 回でまとめて変える。
  * 印は put（無いことを条件に作る）・set（このラウンドの印で、出しているゲームが expect のときだけ gameIds を変える）・
- * delete（同じ条件で消す）・keep（印に触れない。開始中でないラウンドの、終了の取り消しに使う）のどれか
+ * delete（同じ条件で消す）・keep（印に触れない。終了したラウンドを下書きに戻すときに使う）のどれか。
+ * 問題を出すと、ラウンドの questionOpenedAt も変える
  */
 export interface RoundStep {
   round?: { from: GameStatus; to: GameStatus };
   games: { gameId: string; from: GameStatus; to: GameStatus; drawOrder?: string[] }[];
+  /** 終了の時刻（confirmedAt）。制限時間で終えるときの、時間になった時刻（#421）。省くと操作の時刻 */
+  confirmedAt?: string;
   marker:
     | { kind: "put"; gameIds: string[] }
     | { kind: "set"; gameIds: string[]; expect: string[] }
@@ -220,9 +245,9 @@ export interface RoundStep {
     | { kind: "keep" };
 }
 
-/** ラウンドを直すときに変える項目。timeLimitMinutes は null で無しにする */
+/** ラウンドを直すときに変える項目。timeLimitSeconds は null で無しにする */
 export type RoundChanges = Partial<Pick<RoundRecord, "name" | "gameIds" | "position" | "mode">> & {
-  timeLimitMinutes?: number | null;
+  timeLimitSeconds?: number | null;
 };
 
 /** ゲームを直すときに変える項目（形式・状態・時刻は変えない） */
@@ -239,6 +264,9 @@ export type GameChanges = Pick<
   | "voterPoints"
   | "majorityPoints"
   | "minorityPoints"
+  | "responderPoints"
+  | "audiencePoints"
+  | "audienceAll"
   | "keyword"
   | "keywordAliases"
   | "keywordMaxAttempts"
@@ -281,13 +309,25 @@ export interface GameAnswerRecord {
   missCount?: number;
   /** 抽選に参加した */
   entry?: boolean;
+  /** 代表チャレンジの参加のしかた。none は取り消した（点数・参加の人数には入らない） */
+  role?: ChallengeRole;
   answeredAt: string;
+}
+
+/** 代表チャレンジの判定と、判定した相手 */
+export interface ChallengeJudgement {
+  verdict: ChallengeVerdict;
+  responderId: string;
+  /** 全員を観客にするゲームで、観客にする人（まだ一覧が無いときだけ保存する。#457） */
+  audienceIds?: string[];
 }
 
 /** 答えを保存するとき、保存済みの答えが読んだときのままかを確かめる値（putGameAnswer） */
 export interface GameAnswerExpectation {
   answeredAt: string | undefined;
   missCount?: number | undefined;
+  /** answeredAt が undefined のとき、この時刻より前の答え（前に開催したときの消し漏れ。#452）は無いものとして上書きする */
+  staleBefore?: string | undefined;
 }
 
 /** 管理者のログインを 1 回試す分を数えるときの値（数え方は api/src/admin-login-limit.ts） */
@@ -330,15 +370,20 @@ export const DEFAULT_SETTINGS: Settings = {
   tieBreakOrder: [...TIE_BREAK_KEYS],
   scheduleVisible: false,
   gameResultsVisible: false,
-  // 自分の順位・景品の発表は、イベントを終了した後に管理者がオンにする
-  homeRankVisible: false,
-  homePrizeVisible: false,
+  // 自分の順位・景品は、イベントを終了したら続けて発表する（終了するまではオンでも見せない。#459）
+  homeRankVisible: true,
+  homePrizeVisible: true,
+  // 順位の発表を、推移の再生とクラッカーで盛り上げる（#460）
+  homeRaceVisible: true,
   scheduleDate: "",
+  // 管理画面の Ranking・Trend は、幹事が開始時刻を入れるまで全期間で出す（#403）
+  rankingFromTime: "",
 };
 
 export interface UserChanges {
   name?: string;
   epithet?: string;
+  excluded?: boolean;
 }
 
 /** 未紐づけでないトークンに登録しようとした */
@@ -551,6 +596,8 @@ export interface Repository {
   createScheduleItem(item: ScheduleItemRecord): Promise<void>;
   /** 作成順（古い順）で返す */
   listScheduleItems(): Promise<ScheduleItemRecord[]>;
+  /** 項目を 1 件読む（一覧と違い、作った・直した直後の内容を返す。無ければ undefined） */
+  getScheduleItem(itemId: string): Promise<ScheduleItemRecord | undefined>;
   /** @throws NotFoundError */
   updateScheduleItem(itemId: string, changes: ScheduleItemChanges, updatedAt: string): Promise<ScheduleItemRecord>;
   /**
@@ -584,6 +631,26 @@ export interface Repository {
     at: string,
     /** 確定するときに保存する抽選の順番（確定から戻すと消える） */
     drawOrder?: string[],
+    /** 代表チャレンジを確定するときの判定。回答者が responderId のままのときだけ確定する */
+    judgement?: ChallengeJudgement,
+  ): Promise<GameRecord>;
+  /**
+   * 開催中の代表チャレンジの回答者を、from から to に変える（undefined は決まっていない）。
+   * @throws NotFoundError / InvalidStateError 開催中でない・今の回答者が from でない・もう判定した
+   */
+  setResponder(gameId: string, from: string | undefined, to: string | undefined, at: string): Promise<GameRecord>;
+  /**
+   * 代表チャレンジの判定だけを付ける・直す（状態と、終了した時刻はそのまま）。終了した後に直すときと、
+   * ラウンドの中で開催中に判定するとき（#441）に使う。from は読んだときの回答者と判定（まだなら undefined）。
+   * @throws NotFoundError / InvalidStateError 回答者か判定が from でない
+   */
+  setVerdict(
+    gameId: string,
+    from: Pick<ChallengeJudgement, "responderId"> & { verdict: ChallengeVerdict | undefined },
+    verdict: ChallengeVerdict,
+    at: string,
+    /** 全員を観客にするゲームで、観客にする人（まだ一覧が無いときだけ保存する。#457） */
+    audienceIds?: string[],
   ): Promise<GameRecord>;
   /** 開催中のゲームの ID */
   /** 開催中のもの。無ければ undefined */
@@ -597,7 +664,7 @@ export interface Repository {
   listRounds(): Promise<RoundRecord[]>;
   /**
    * 名前・ゲーム・並び・制限時間を変える。gameIds を変えるときは下書きのラウンドだけ（違えば InvalidStateError）。
-   * timeLimitMinutes は null で無しにする。anyStatus を付けると状態によらず変える（ゲームを削除したときに、入っていたラウンドから外す）
+   * timeLimitSeconds は null で無しにする。anyStatus を付けると状態によらず変える（ゲームを削除したときに、入っていたラウンドから外す）
    * @throws NotFoundError / InvalidStateError
    */
   updateRound(
@@ -621,7 +688,8 @@ export interface Repository {
     drawOrders?: Record<string, string[]>,
   ): Promise<RoundRecord>;
   /**
-   * 1 問ずつ出すラウンドを 1 歩進める（step の変更を同じ時刻でまとめて行う）。ラウンドの中身（gameIds）が読んだときのままであることも条件にする
+   * 1 問ずつ出すラウンドを 1 歩進める（step の変更をまとめて行う）。ラウンドの中身（gameIds）と、最後に問題を出した時刻（questionOpenedAt）が
+   * 読んだときのままであることも条件にする（時間になったときに同時に呼ばれても、2 問進めないように）
    * @throws NotFoundError / InvalidStateError 状態か印が違う / GameAlreadyOpenError 印を作るときにほかが開催中
    */
   stepRound(round: RoundRecord, step: RoundStep, at: string): Promise<RoundRecord>;
@@ -647,11 +715,23 @@ export interface Repository {
   ): Promise<GameAnswerRecord | undefined>;
   listGameAnswersByUser(userId: string): Promise<GameAnswerRecord[]>;
   listGameAnswersByGame(gameId: string): Promise<GameAnswerRecord[]>;
+  /**
+   * 下書きに戻したゲームの答えを消す（before までに付いた答えだけ。すぐに開始し直した後の新しい答えは消さない。#452）。
+   * 一覧の遅れで消し漏れることがあるので、数えるかどうかは currentAnswers で決める
+   */
+  clearGameAnswers(gameId: string, before: string): Promise<void>;
 
   // ---- 設定 ----
 
   getSettings(): Promise<Settings>;
   putSettings(settings: Settings): Promise<void>;
+
+  // ---- QR コードのカードの画像（#413） ----
+
+  /** 登録した画像の ID。登録していなければ undefined */
+  getQrImageId(): Promise<string | undefined>;
+  /** 画像を登録する・外す（undefined）。ほかの設定の保存と重ならないよう、設定とは別に持つ */
+  setQrImageId(imageId: string | undefined, at: string): Promise<void>;
 
   // ---- スケジュールのロック（#379） ----
 
