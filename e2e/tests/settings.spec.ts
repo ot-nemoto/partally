@@ -1065,6 +1065,8 @@ test.describe("参加者への公開", () => {
       const top = adm.locator(".results-top-row");
       await expect(top.first()).toBeVisible({ timeout: 40_000 });
       await expect(adm.locator(".race")).toHaveCount(0);
+      // 1 位が出ると、クラッカーの紙吹雪が出る（#475）
+      await expect(adm.locator(".confetti")).toBeVisible();
 
       // 順位は景品と同じ数え方（解除した人と幹事を除く）で、上から 5 人。1 位には 1 位の景品が添えられる
       const { ranking }: RankingResponse = await admin.get("/admin/ranking");
@@ -1082,8 +1084,26 @@ test.describe("参加者への公開", () => {
 
       // 開き直すと、発表のやり直しと終了の取り消しが出る。取り消すと終了のボタンに戻る
       await adm.reload();
-      await expect(adm.getByRole("button", { name: "▶ 推移を再生して発表" })).toBeVisible();
+      const replay = adm.getByRole("button", { name: "▶ 推移を再生して発表" });
+      await expect(replay).toBeVisible();
       await expect(top).toHaveCount(0);
+
+      // Ranking・Trend の開始時刻を引き継ぐ（#475）。まだ誰にも点が入っていない明日の 0:00 にすると、
+      // その時刻からのポイント（全員 0）で出し、景品は全期間の順位で渡すので添えない
+      const d = new Date(Date.now() + 24 * 60 * 60_000);
+      const pad = (n: number) => String(n).padStart(2, "0");
+      await updateSettings(admin, {
+        scheduleDate: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
+        rankingFromTime: "00:00",
+      });
+      await replay.click();
+      const note = adm.locator(".ranking-from-note");
+      await expect(note).toContainText(`${d.getMonth() + 1}/${d.getDate()} 0:00 からのポイントで出しています。`);
+      // 開始時刻がイベントの終了より後なので、再生する間が無く、すぐ発表になる
+      await expect(top.first()).toBeVisible();
+      await expect(note).toContainText("景品は全期間の順位で渡すので");
+      await expect(top.first().locator(".results-top-points")).toHaveText("0 pt");
+      await expect(adm.locator(".results-top .prize-chips")).toHaveCount(0);
       await reopenEventOnScreen(adm);
       expect((await admin.get("/admin/event")).endedAt).toBeUndefined();
     } finally {
