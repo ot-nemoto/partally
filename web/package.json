@@ -10,7 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@fontsource/righteous": "^5.3.0",
+    "@fontsource/righteous": "^5.3.1",
     "@partally/shared": "*",
     "heic2any": "^0.0.4",
     "qrcode": "^1.5.4",

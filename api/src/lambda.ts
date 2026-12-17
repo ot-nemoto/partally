@@ -1,4 +1,4 @@
-import { handle, type LambdaContext, type LambdaEvent } from "hono/aws-lambda";
+import { handle, type LambdaContext, type LambdaEvent } from "@hono/aws-lambda";
 import { type AppDeps, createApp } from "./app.js";
 import { createPhotoStorage, createRepository, createRoundTimerStarter, getParameter, requireEnv } from "./aws.js";
 import { cachedValue } from "./cached-value.js";
