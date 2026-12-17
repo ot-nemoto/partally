@@ -223,7 +223,10 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       round.questionOpenedAt !== game.openedAt;
     if (movedOn) return fail(c, 409, "game_closed");
     const endsAt = inRound ? roundEndsAt(round!) : undefined;
-    if (endsAt && now().toISOString() >= endsAt) {
+    // 答えの時刻は、開催中と制限時間を確かめたこの時刻にする（#458）。この後に読み取り（合言葉の前の答え・投票の相手など）で
+    // 時間がかかって保存が締め切りを過ぎても、受け付けた答えは締め切りの前の時刻になり、ポイントに数える
+    const at = now().toISOString();
+    if (endsAt && at >= endsAt) {
       await expireRound(round);
       return fail(c, 409, "game_closed", "制限時間を過ぎたため、答えを受け付けられません");
     }
@@ -256,10 +259,10 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
         }
         const missCount = (existing?.missCount ?? 0) + 1;
         const answer: GameAnswerRecord = correct
-          ? { gameId: game.gameId, userId, text, missCount: existing?.missCount, answeredAt: now().toISOString() }
+          ? { gameId: game.gameId, userId, text, missCount: existing?.missCount, answeredAt: at }
           : existing
             ? { ...existing, missCount }
-            : { gameId: game.gameId, userId, missCount, answeredAt: now().toISOString() };
+            : { gameId: game.gameId, userId, missCount, answeredAt: at };
         try {
           await repo.putGameAnswer(answer, {
             answeredAt: existing?.answeredAt,
@@ -276,7 +279,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       }
     }
     // 答えは「決定」で 1 回だけ（答え直せない）。既に答えていれば 409 にし、先の答えのまま
-    // 時刻は開催中を確かめた後に付ける。この後に終了されて保存が遅れた答えは、点数の計算で除かれる
+    // 時刻は開催中と制限時間を確かめたときのもの（#458）。保存が締め切りの後になっても、受け付けた答えは数える
     const answer = {
       gameId: game.gameId,
       userId,
@@ -287,7 +290,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       targetUserId,
       text,
       entry,
-      answeredAt: now().toISOString(),
+      answeredAt: at,
     };
     try {
       await repo.putGameAnswer(answer, { answeredAt: undefined, staleBefore: game.answersFrom });
