@@ -72,10 +72,13 @@ describe("二つ名の英語（#465）", () => {
     for (const free of ["王", "疾風の", "疾風の社長", "", "Gale Wizard"]) expect(epithetInEnglish(free)).toBe(free);
   });
 
-  it("表示名の〈二つ名〉だけを英語にし、名前と、ほかの文字はそのまま", () => {
+  it("表示名の先頭の〈二つ名〉だけを英語にし、名前はそのまま（名前に〈〉があっても訳さない）", () => {
     expect(displayNameInEnglish("〈疾風の魔術師〉田中")).toBe("〈Gale Wizard〉田中");
-    expect(displayNameInEnglish("〈疾風の魔術師〉田中、〈幹事〉鈴木")).toBe("〈Gale Wizard〉田中、〈幹事〉鈴木");
+    expect(displayNameInEnglish("〈幹事〉〈疾風の魔術師〉")).toBe("〈幹事〉〈疾風の魔術師〉");
+    expect(displayNameInEnglish("〈王〉〈疾風の魔術師〉")).toBe("〈王〉〈疾風の魔術師〉");
+    expect(displayNameInEnglish("〈月影の月〉〈疾風の魔術師〉")).toBe("〈Moonlit Moon〉〈疾風の魔術師〉");
     expect(displayNameInEnglish("田中")).toBe("田中");
+    expect(displayNameInEnglish("???")).toBe("???");
   });
 });
 

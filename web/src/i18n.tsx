@@ -5,7 +5,7 @@ import { useCallback, useMemo, useSyncExternalStore } from "react";
  * 画面の言語（日本語・英語）。文言は呼ぶ所に日本語と英語を並べて書く（`t("日本語", "English")`）。
  * 選んだ言語はブラウザに覚え、選んでいなければブラウザの言語設定で決める（日本語以外は英語）。
  * 幹事や参加者が入れた内容（ゲームの問題・スケジュール・名前など）は訳さない。二つ名は、抽選の語の組み合わせなら
- * English のときに英語で出す（useNames・trName。保存する値は日本語のまま。#465）
+ * English のときに英語で出す（useNames。保存する値は日本語のまま。#465）
  */
 export type Lang = "ja" | "en";
 
@@ -73,11 +73,6 @@ export function tr(ja: string, en: string): string {
 export function useT(): (ja: string, en: string) => string {
   const lang = useLang();
   return useCallback((ja: string, en: string) => (lang === "en" ? en : ja), [lang]);
-}
-
-/** 表示名（〈二つ名〉名前）を今の言語で出す（React の外で使う。English なら二つ名を英語にする。#465） */
-export function trName(displayName: string): string {
-  return getLang() === "en" ? displayNameInEnglish(displayName) : displayName;
 }
 
 /**

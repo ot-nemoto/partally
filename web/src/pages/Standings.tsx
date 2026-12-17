@@ -87,6 +87,7 @@ export function Standings() {
  */
 function GameResultsView() {
   const t = useT();
+  const tn = useNames();
   const lang = useLang();
   const [rounds, setRounds] = useState<RoundResultDto[]>();
   const [error, setError] = useState<string>();
@@ -118,7 +119,8 @@ function GameResultsView() {
           : t("答えていません", "Didn’t answer");
     }
     const parts = [
-      g.myAnswer,
+      // 投票は選んだ人の表示名なので、二つ名を言語に合わせる（#465）
+      g.format === "vote" && g.myAnswer ? tn.name(g.myAnswer) : g.myAnswer,
       g.myCorrect === undefined ? undefined : g.myCorrect ? t("◯ 正解", "◯ Correct") : t("× 不正解", "× Wrong"),
       g.myResult ?? (g.format === "lottery" ? t("はずれ", "Not drawn") : undefined),
     ].filter((x) => x !== undefined);

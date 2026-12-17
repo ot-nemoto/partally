@@ -244,7 +244,10 @@ export function epithetInEnglish(epithet: string): string {
   return epithet;
 }
 
-/** 表示名（formatDisplayName の形）の中の〈二つ名〉を、すべて英語にする（名前はそのまま。#465） */
-export function displayNameInEnglish(text: string): string {
-  return text.replace(/〈([^〈〉]*)〉/g, (_, epithet: string) => `〈${epithetInEnglish(epithet)}〉`);
+/**
+ * 表示名（formatDisplayName の形）の先頭の〈二つ名〉を英語にする。名前は、〈〉を含んでいてもそのまま（#465）。
+ * 1 人分の表示名に使う（並べた名前は 1 人ずつ渡す）
+ */
+export function displayNameInEnglish(displayName: string): string {
+  return displayName.replace(/^〈([^〈〉]*)〉/, (_, epithet: string) => `〈${epithetInEnglish(epithet)}〉`);
 }
