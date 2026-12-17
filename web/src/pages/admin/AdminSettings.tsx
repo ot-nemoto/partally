@@ -391,20 +391,37 @@ export function AdminSettings() {
       )}
       <EventEndCard
         endedAt={endedAt}
-        onEndedAtChange={(next) => {
-          setEndedAt(next);
-          // 終了を取り消すと、サーバでホームでの発表をオフに戻すので、画面の値（保存済みの値も）を合わせる
-          if (next === null) {
-            const off = { homeRankVisible: false, homePrizeVisible: false };
-            setSettings((prev) => prev && { ...prev, ...off });
-            setSaved((prev) => prev && { ...prev, ...off });
-          }
-        }}
+        onEndedAtChange={setEndedAt}
         loadError={eventError}
         settings={settings}
+        saved={saved}
         update={update}
       />
     </section>
+  );
+}
+
+/** 終了の確認に添える、ホームに順位・景品が出るかどうか。出るかは保存済みの設定で決まるので、保存していない変更があれば知らせる */
+function announcementNote(settings: Settings | undefined, saved: Settings | undefined, ja: boolean) {
+  if (!settings || !saved) {
+    return ja
+      ? "「ホーム画面での発表」がオンなら、参加者のホームに順位・景品がすぐに出ます。"
+      : "If announcing on the home screen is on, ranks and prizes appear to participants right away.";
+  }
+  const { homeRankVisible: rank, homePrizeVisible: prize } = saved;
+  const note = ja
+    ? rank || prize
+      ? `終了すると、参加者のホームに自分の${rank && prize ? "順位と景品" : rank ? "順位" : "景品"}がすぐに出ます。`
+      : "参加者のホームに、順位・景品は出ません（「ホーム画面での発表」がオフです）。"
+    : rank || prize
+      ? `Each participant’s ${rank && prize ? "rank and prize" : rank ? "rank" : "prize"} will appear on their home screen right away.`
+      : "Ranks and prizes won’t appear on participants’ home screens (announcing is off).";
+  if (settings.homeRankVisible === rank && settings.homePrizeVisible === prize) return note;
+  return (
+    note +
+    (ja
+      ? "「ホーム画面での発表」に、まだ保存していない変更があります。"
+      : " You have unsaved changes to announcing on the home screen.")
   );
 }
 
@@ -417,12 +434,15 @@ function EventEndCard({
   onEndedAtChange: setEndedAt,
   loadError,
   settings,
+  saved,
   update,
 }: {
   endedAt: string | null | undefined;
   onEndedAtChange: (endedAt: string | null) => void;
   loadError?: string;
   settings?: Settings;
+  /** 保存済みの設定。終了したときの発表は、画面で変えただけの値ではなくこちらで決まる */
+  saved?: Settings;
   update: <K extends keyof Settings>(key: K, value: Settings[K]) => void;
 }) {
   const t = useT();
@@ -434,8 +454,8 @@ function EventEndCard({
     const question =
       action === "end"
         ? tr(
-            "イベントを終了します。今より後の写真・お気に入り・ゲームはポイントに数えません（受付は続きます）。確認待ちの写真でポイントに入れたいものは、先に承認してください。よろしいですか？",
-            "End the event? Photos, favorites and games after now won’t count toward points (they’re still accepted). Approve any pending photos you want counted first.",
+            `イベントを終了します。今より後の写真・お気に入り・ゲームはポイントに数えません（受付は続きます）。確認待ちの写真でポイントに入れたいものは、先に承認してください。\n\n${announcementNote(settings, saved, true)}\n\nよろしいですか？`,
+            `End the event? Photos, favorites and games after now won’t count toward points (they’re still accepted). Approve any pending photos you want counted first.\n\n${announcementNote(settings, saved, false)}`,
           )
         : tr(
             "イベントの終了を取り消します。終了した後の写真・お気に入り・ゲームもポイントに数えます。よろしいですか？",
@@ -498,15 +518,13 @@ function EventEndCard({
                   "Turn on and press “Save” above to show it on each participant’s home screen. Ranks use the points when the event ended and, like prizes, skip unlinked people.",
                 )
               : t(
-                  "イベントを終了するとオンにできます（終了を取り消すと、どちらもオフに戻ります）。",
-                  "You can turn these on after the event ends (undoing the end turns both off).",
+                  "オンにして保存しておくと、イベントを終了したときに、参加者それぞれのホーム画面に続けて出ます（終了するまでは出ません）。順位を確かめてから発表したいときは、終了する前にオフにして保存してください。",
+                  "If these are on and saved, they appear on each participant’s home screen as soon as the event ends (not before). To check the ranks first, turn them off and save before ending.",
                 )}
           </p>
           <SwitchField
             label={t("参加者のホーム画面に自分の順位を表示する", "Show each participant’s rank on their home screen")}
             checked={settings.homeRankVisible}
-            // 終了していない間はオンにできない（取り込みなどでオンになっていたら、オフには戻せる）
-            disabled={!endedAt && !settings.homeRankVisible}
             onChange={(v) => update("homeRankVisible", v)}
           />
           <SwitchField
@@ -515,7 +533,6 @@ function EventEndCard({
               "Show the prize for their rank (image and name) on their home screen",
             )}
             checked={settings.homePrizeVisible}
-            disabled={!endedAt && !settings.homePrizeVisible}
             onChange={(v) => update("homePrizeVisible", v)}
           />
         </div>

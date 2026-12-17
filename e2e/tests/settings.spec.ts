@@ -417,7 +417,7 @@ test.describe("参加者への公開", () => {
     }
   });
 
-  test("P1 開催中のゲームがあるとイベントを終了できない。終了した後だけ、ホームでの順位・景品の発表を切り替えられる", async ({
+  test("P1 開催中のゲームがあるとイベントを終了できない。ホームでの順位・景品の発表は終了する前にオフにでき、終了した後も切り替えられる", async ({
     browser,
   }) => {
     await prepareEventEnd();
@@ -438,9 +438,22 @@ test.describe("参加者への公開", () => {
     const prizeIds: string[] = [];
     try {
       await adm.goto("/admin/settings");
-      // 終了する前は切り替えられない
-      await expect(rankSwitch).toBeDisabled();
-      await expect(prizeSwitch).toBeDisabled();
+      // 既定はどちらもオン。終了する前でも切り替えて保存でき、オフにしておくと終了しても出ない（#459）
+      for (const s of [rankSwitch, prizeSwitch]) {
+        await expect(s).toBeChecked();
+        await s.uncheck();
+      }
+      // 保存していない変更があるうちは、終了の確認に、保存済みの値で出ることと、変更があることが書かれている
+      await adm.getByRole("button", { name: "イベントを終了する" }).click();
+      const confirm = adm.locator("dialog[open]");
+      await expect(confirm).toContainText("参加者のホームに自分の順位と景品がすぐに出ます");
+      await expect(confirm).toContainText("まだ保存していない変更があります");
+      await confirm.getByRole("button", { name: "キャンセル" }).click();
+      await saveSettings(adm);
+      await adm.getByRole("button", { name: "イベントを終了する" }).click();
+      await expect(confirm).toContainText("順位・景品は出ません");
+      await expect(confirm).not.toContainText("まだ保存していない変更があります");
+      await confirm.getByRole("button", { name: "キャンセル" }).click();
 
       // 開催中のゲームがあると、終了できず理由が出る
       await adm.getByRole("button", { name: "イベントを終了する" }).click();
@@ -448,13 +461,13 @@ test.describe("参加者への公開", () => {
       await expect(adm.locator(".event-end .error")).toContainText("開催中のゲームがあります");
       expect((await admin.get("/admin/event")).endedAt).toBeUndefined();
 
-      // 下書きに戻すと終了でき、切り替えられるようになる
+      // 下書きに戻すと終了できる
       await admin.post(`/admin/games/${game.gameId}/stop`);
       await adm.getByRole("button", { name: "イベントを終了する" }).click();
       await acceptConfirm(adm);
       await expect(adm.getByRole("button", { name: "終了を取り消す" })).toBeVisible();
-      await expect(rankSwitch).toBeEnabled();
-      await expect(prizeSwitch).toBeEnabled();
+      await expect(rankSwitch).not.toBeChecked();
+      await expect(prizeSwitch).not.toBeChecked();
 
       // 自分の順位（紐づけを解除した人を除いて上から何番目か）に景品を用意する
       const { ranking }: RankingResponse = await admin.get("/admin/ranking");
@@ -528,15 +541,12 @@ test.describe("参加者への公開", () => {
       await publish(true, true);
       await expect(card.locator(".home-rank-value")).toHaveText(`${rank} 位`);
 
-      // 終了を取り消すと、どちらもオフに戻り、出ない
+      // 終了を取り消すと出なくなる。設定は変わらずに残る（#459）
       await adm.getByRole("button", { name: "終了を取り消す" }).click();
       await acceptConfirm(adm);
       await expect(adm.getByRole("button", { name: "イベントを終了する" })).toBeVisible();
-      await expect(rankSwitch).not.toBeChecked();
-      await expect(rankSwitch).toBeDisabled();
-      await expect(prizeSwitch).not.toBeChecked();
-      await expect(prizeSwitch).toBeDisabled();
-      // 画面の値も保存済みの値に合わせているので、保存し直す必要はない
+      await expect(rankSwitch).toBeChecked();
+      await expect(prizeSwitch).toBeChecked();
       await expect(adm.getByRole("button", { name: "保存", exact: true })).toBeDisabled();
       await a.page.goto("/");
       await expect(a.page.locator(".event-ended")).toHaveCount(0);
@@ -553,6 +563,8 @@ test.describe("参加者への公開", () => {
   }) => {
     test.setTimeout(240_000);
     await prepareEventEnd();
+    // 終了だけが先に伝わり、後から発表する流れを確かめるので、初めはオフにしておく
+    await updateSettings(admin, { homeRankVisible: false, homePrizeVisible: false });
     const a = await participant(browser, admin, unique("自動の発表"));
     await award(a.user.userId, 100, "E2E の自動の発表");
     const { page } = a;
@@ -610,10 +622,19 @@ test.describe("参加者への公開", () => {
       await publish(false, true);
       await expect(card.locator(".home-prizes li", { hasText: prizeName })).toBeVisible(auto);
       await expect(card.locator(".home-rank")).toHaveCount(0);
+      await publish(true, true);
+      await expect(card.locator(".home-rank")).toBeVisible(auto);
       await adm.getByRole("button", { name: "終了を取り消す" }).click();
       await acceptConfirm(adm);
       await expect(notice).toHaveCount(0, auto);
       await expect(card).toHaveCount(0);
+
+      // オンのまま終了すると、幹事がほかに何もしなくても、続けて順位と景品が出る（#459）
+      await adm.getByRole("button", { name: "イベントを終了する" }).click();
+      await expect(adm.locator("dialog[open]")).toContainText("参加者のホームに自分の順位と景品がすぐに出ます");
+      await acceptConfirm(adm);
+      await expect(card.locator(".home-rank-value")).toHaveText(`${rank} 位`, auto);
+      await expect(card.locator(".home-prizes li", { hasText: prizeName })).toBeVisible();
       await expect(page.locator("body")).toHaveAttribute("data-e2e-kept", "1");
     } finally {
       await reopenIfEnded();
@@ -858,13 +879,12 @@ test.describe("参加者への公開", () => {
     }
   });
 
-  test("P2 終了の前にオンになっていてもホームには出ず、オフに戻せる。スイッチは保存するまで効かず、取り消してもう一度終了しても、オンにするまで出ない", async ({
+  test("P2 終了の前にオンになっていてもホームには出ず、オフにできる。スイッチは保存するまで効かず、取り消してもう一度終了すると、保存した設定のとおりに出る", async ({
     browser,
   }) => {
     await prepareEventEnd();
     const a = await participant(browser, admin, unique("発表 保存"));
     await award(a.user.userId, 10, "E2E の発表 保存");
-    // データの取り込みなどで、終了する前にオンになっている
     await updateSettings(admin, { homeRankVisible: true, homePrizeVisible: true });
     const { page: adm } = await adminPage(browser);
     const { rank: rankSwitch, prize: prizeSwitch } = homeSwitches(adm);
@@ -877,17 +897,12 @@ test.describe("参加者への公開", () => {
       await expect(card).toHaveCount(0);
       await expectNoStanding(a.page);
 
-      // オンのスイッチはオフに戻せ、戻すとオンにはできなくなる
+      // 終了する前に、どちらもオフにして保存する
       await adm.goto("/admin/settings");
       await expect(rankSwitch).toBeChecked();
-      await expect(rankSwitch).toBeEnabled();
       await expect(prizeSwitch).toBeChecked();
-      await expect(prizeSwitch).toBeEnabled();
       await rankSwitch.uncheck();
-      await expect(rankSwitch).toBeDisabled();
-      await expect(prizeSwitch).toBeEnabled();
       await prizeSwitch.uncheck();
-      await expect(prizeSwitch).toBeDisabled();
       await saveSettings(adm);
       expect((await admin.get("/admin/settings")).settings).toMatchObject({
         homeRankVisible: false,
@@ -907,19 +922,17 @@ test.describe("参加者への公開", () => {
       await a.page.reload();
       await expect(card.locator(".home-rank-value")).toBeVisible();
 
-      // 取り消してから、もう一度終了しても、オフのまま（オンにするまで出ない）
+      // 取り消してから、もう一度終了すると、保存した設定（順位だけオン）のとおりに出る（#459）
       await adm.getByRole("button", { name: "終了を取り消す" }).click();
       await acceptConfirm(adm);
       await adm.getByRole("button", { name: "イベントを終了する" }).click();
       await acceptConfirm(adm);
       await expect(adm.getByRole("button", { name: "終了を取り消す" })).toBeVisible();
-      await expect(rankSwitch).toBeEnabled();
-      await expect(rankSwitch).not.toBeChecked();
+      await expect(rankSwitch).toBeChecked();
       await expect(prizeSwitch).not.toBeChecked();
       await a.page.reload();
-      await expect(a.page.locator(".event-ended")).toBeVisible();
-      await expect(card).toHaveCount(0);
-      await expectNoStanding(a.page);
+      await expect(card.locator(".home-rank-value")).toBeVisible();
+      await expect(card.locator(".home-prizes")).toHaveCount(0);
     } finally {
       await reopenIfEnded();
     }
