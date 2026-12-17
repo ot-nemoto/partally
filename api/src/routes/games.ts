@@ -566,7 +566,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
   });
 
   // 開催中・確定済みでも直せる（ポイントは直した内容で数え直し、推移では確定した時刻のまま）。
-  // クイズの選択肢を増やす・減らすのは、答えと食い違わないよう、まだ答えが無い下書きの間だけ
+  // クイズの選択肢を増やす・減らすのは、答えと食い違わないよう、下書きの間だけ（下書きに戻すと答えは消える。#452）
   app.put("/admin/games/:gameId", async (c) => {
     const body = await parseBody(c, gameRequestSchema);
     if (!body.ok) return body.response;

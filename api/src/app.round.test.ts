@@ -179,6 +179,12 @@ describe("API", () => {
 
       expect((await finish()).body.round.status).toBe("confirmed");
       expect(await statuses(admin)).toMatchObject({ E1: "confirmed", 正解待ち: "draft" });
+      // 終了できずに下書きに戻った問題の答えだけが、保存したものから消えている（#452）
+      const stored = async () => [
+        (await t.repo.listGameAnswersByGame(q1.gameId)).length,
+        (await t.repo.listGameAnswersByGame(number.gameId)).length,
+      ];
+      expect(await stored()).toEqual([1, 0]);
       expect((await a.request("GET", "/api/me")).body.user.gamePoints).toBe(10);
       expect(await t.repo.getOpenState()).toBeUndefined();
       expect((await finish()).status).toBe(409);
@@ -187,10 +193,16 @@ describe("API", () => {
       expect(await statuses(admin)).toMatchObject({ E1: "draft", 正解待ち: "draft" });
       expect((await a.request("GET", "/api/me")).body.user.gamePoints).toBe(0);
       // 全問の答えが消えている（#452）
+      expect(await stored()).toEqual([0, 0]);
       await step("open");
       const { games } = (await a.request("GET", "/api/game/current")).body;
       expect(games.map((g: any) => g.myChoiceId ?? g.myValue)).toEqual([undefined, undefined]);
+      // 開始中から下書きに戻しても、全問の答えが消える
+      await a.request("PUT", `/api/game/${q1.gameId}/answer`, { choiceId: q1.choices[0].choiceId });
+      await a.request("PUT", `/api/game/${number.gameId}/answer`, { value: 5 });
+      expect(await stored()).toEqual([1, 1]);
       await step("stop");
+      expect(await stored()).toEqual([0, 0]);
 
       // 終了できる問題が 1 つも無ければ、終えられない
       await admin("PUT", `/api/admin/rounds/${id}`, { name: "途中まで", gameIds: [number.gameId] });

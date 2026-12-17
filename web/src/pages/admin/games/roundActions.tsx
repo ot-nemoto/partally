@@ -19,7 +19,7 @@ import { RoundTimer } from "../../../components/RoundTimer";
 import { formatRecentTime } from "../../../format";
 import { type Lang, tr, useLang, useT } from "../../../i18n";
 import { ChallengePanel } from "./ChallengePanel";
-import { backToDraftMessage } from "./draftMessage";
+import { backToDraftMessage, erasedByFinish } from "./draftMessage";
 
 /**
  * ラウンドの操作（開始・次の問題へ・終了・ここで終了・下書きに戻す）と、その確認の文言・押せるかの決め方。
@@ -245,8 +245,10 @@ export function useRoundActions(props: { onSaved: (round: RoundDto) => void; onC
     );
   };
   /** 途中で終える（「ここで終了」。#450）。そこまでの結果を残す。どの問題にポイントが入るかを確認に出す */
-  const finish = (r: RoundDto, view: RoundView) => {
+  const finish = async (r: RoundDto, view: RoundView) => {
     const { done, ends, drops, skipped } = view.finish;
+    setBusy(true);
+    const erased = await erasedByFinish(drops).finally(() => setBusy(false));
     const names = (games: GameDto[]) => games.map((g) => tr(`「${g.name}」`, `“${g.name}”`)).join(tr("", ", "));
     const lines = [
       done.length > 0 &&
@@ -260,10 +262,15 @@ export function useRoundActions(props: { onSaved: (round: RoundDto) => void; onC
           `• ${names(ends)}: ends with the current answers and awards points`,
         ),
       drops.length > 0 &&
-        tr(
-          `・出している${names(drops)}: 終了できないので、ポイントは入りません`,
-          `• ${names(drops)}: can’t end, so no points`,
-        ),
+        (erased
+          ? tr(
+              `・出している${names(drops)}: 終了できないので、ポイントは入らず、${erased}も消えます（元に戻せません）`,
+              `• ${names(drops)}: can’t end, so no points, and this removes ${erased} (can’t be undone)`,
+            )
+          : tr(
+              `・出している${names(drops)}: 終了できないので、ポイントは入りません`,
+              `• ${names(drops)}: can’t end, so no points`,
+            )),
       skipped.length > 0 &&
         tr(`・まだ出していない ${skipped.length} 問: 出さずに終わります`, `• ${skipped.length} not shown yet: skipped`),
     ].filter(Boolean);

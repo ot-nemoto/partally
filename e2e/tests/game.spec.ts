@@ -745,6 +745,33 @@ test.describe("ラウンド", () => {
     expect(await homePoints(a.page)).toBe(0);
   });
 
+  test("P2 終了できない問題があるラウンドを「ここで終了」すると、その問題の答えが消えることと、元に戻せないことが確認に出る（#452）", async ({
+    browser,
+  }) => {
+    const a = await participant(browser, admin, "切り上げ 二郎");
+    const quiz = await createQuiz("終われる問題", 10);
+    const number = await createGame({ format: "number", name: "正解の数が無い問題" });
+    const { round } = await admin.post("/admin/rounds", {
+      name: unique("まとめて切り上げ"),
+      gameIds: [quiz.gameId, number.gameId],
+    });
+    await admin.post(`/admin/rounds/${round.roundId}/open`);
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/games/rounds");
+    const rCard = roundCard(adm, round.name);
+    await expect(rCard.locator("header .status")).toHaveText("開催中");
+    // 管理画面を開いた後に届いた答えも、確認の数に入る
+    await answer(a.page, number.gameId, { value: 50 });
+    await waitForAnswers(admin, number.gameId, (answers) => answers.length === 1);
+    await rCard.getByRole("button", { name: "ここで終了" }).click();
+    await expect(adm.locator("dialog.confirm-dialog[open]")).toContainText(
+      `出している「${number.name}」: 終了できないので、ポイントは入らず、1 人の答えも消えます（元に戻せません）`,
+    );
+    await acceptConfirm(adm);
+    await expect(rCard.locator("header .status")).toHaveText("終了");
+    expect(await getGame(number.gameId)).toMatchObject({ status: "draft", storedAnswerCount: 0 });
+  });
+
   test("P2 古い画面からラウンドを下書きに戻そうとすると断って読み直し、終了した抽選があれば、確認に引き直しになることが出る（#420）", async ({
     browser,
   }) => {
