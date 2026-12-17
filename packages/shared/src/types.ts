@@ -701,6 +701,10 @@ export interface GameResultDto {
   myResult?: string;
   /** 結果（入った人。結果入力は枠ごと、数値予想・投票・合言葉・抽選は点数が入った順位ごと。クイズ・代表チャレンジは無い） */
   winners: { label: string; names: string[] }[];
+  /** 数値予想で、数えた全員の答えた数（小さい順。誰の答えかは返さない。#469） */
+  numberValues?: number[];
+  /** 多数決で、選択肢ごとの人数（選択肢の順）と、自分が選んだか（誰が選んだかは返さない。#469） */
+  choiceCounts?: { text: string; count: number; mine?: true }[];
 }
 
 /** 参加者に見せる、終了したラウンドの結果。中のゲームは、出した順（ラウンドに入れた順） */

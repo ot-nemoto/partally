@@ -381,6 +381,25 @@ test.describe("参加者への公開", () => {
       /^結果多数派: 犬派 \/ 少数派: 猫派あなた犬派\s*多数派（犬派）$/,
     );
     await expect(card(majority.name).locator(".game-result-awards")).toHaveCount(0);
+    // 正解・不正解のスタンプは、クイズ（自分の正誤）と合言葉（正解できたか）にだけ出る（#469）
+    await expect(card(quiz.name).locator(".result-stamp")).toHaveText("正解");
+    await expect(card(quiz.name).locator(".result-stamp")).toHaveClass(/is-correct/);
+    await expect(card(keyword.name).locator(".result-stamp")).toHaveText("不正解");
+    for (const g of [dobon, majority, number, vote, lottery]) {
+      await expect(card(g.name).locator(".result-stamp")).toHaveCount(0);
+    }
+    // 多数決は選択肢ごとの人数と、自分の選択肢（名前は出ない。#469）
+    const counts = card(majority.name).locator(".majority-counts li");
+    await expect(counts).toHaveText([/^犬派あなた.*2 人$/, /^猫派.*1 人$/]);
+    await expect(counts.nth(0)).toHaveClass(/mine/);
+    await expect(card(majority.name).locator(".majority-counts")).not.toContainText(c.user.name);
+    // 数値予想は全員の答えの分布（40〜50）と正解の線、自分の答えの棒（#469）
+    const dist = card(number.name).locator(".number-distribution");
+    await expect(dist.locator("figcaption")).toHaveText("2 人の答え（40〜50）");
+    await expect(dist.locator(".number-distribution-bin.mine")).toHaveCount(1);
+    await expect(dist.locator(".number-distribution-correct")).toHaveCount(1);
+    await expect(dist).toContainText("正解 42");
+    await expect(dist).toContainText("あなた 40");
     await expect(card(number.name).locator(".game-result-rows")).toHaveText(/^正解42あなた40\s*1 位（予想 40）$/);
     await expect(card(number.name).locator(".game-result-awards li")).toHaveCount(1);
     await expect(card(number.name).locator(".game-result-awards")).toContainText(a.user.name);

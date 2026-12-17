@@ -2222,13 +2222,14 @@ test.describe("形式別", () => {
       [b, "観客", "参加していません"],
     ] as const) {
       await p.page.goto("/standings");
-      const rows = (name: string) =>
-        p.page
-          .locator(".round-result", { hasText: roundName })
-          .locator(".game-result", { hasText: name })
-          .locator(".game-result-rows");
+      const card = (name: string) =>
+        p.page.locator(".round-result", { hasText: roundName }).locator(".game-result", { hasText: name });
+      const rows = (name: string) => card(name).locator(".game-result-rows");
       await expect(rows(g1.name)).toHaveText(new RegExp(`^回答者.*一郎.*× 不正解あなた${own1}$`));
       await expect(rows(g2.name)).toHaveText(new RegExp(`^回答者.*一郎.*◯ 正解あなた${own2}$`));
+      // スタンプは回答者の判定（見る人の立場によらない。#469）
+      await expect(card(g1.name).locator(".result-stamp")).toHaveText("不正解");
+      await expect(card(g2.name).locator(".result-stamp")).toHaveText("正解");
     }
 
     // 下書きに戻す確認に、回答者と判定も消えることが出る

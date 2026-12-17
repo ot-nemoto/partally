@@ -29,6 +29,9 @@
   --schedule-green: #16a34a;
   /* 「回答済」の印の背景（白い小さな文字を載せるので、スケジュールの緑より濃くする。#468） */
   --answered-bg: #15803d;
+  /* ゲームの結果の正解・不正解のスタンプ（#469） */
+  --stamp-correct: #dc2626;
+  --stamp-wrong: #2563eb;
   --schedule-cyan: #0891b2;
   --schedule-blue: #2563eb;
   --schedule-purple: #9333ea;
@@ -52,6 +55,8 @@
     --schedule-yellow: #facc15;
     --schedule-green: #4ade80;
     --answered-bg: #4ade80;
+    --stamp-correct: #f87171;
+    --stamp-wrong: #60a5fa;
     --schedule-cyan: #22d3ee;
     --schedule-blue: #60a5fa;
     --schedule-purple: #c084fc;
@@ -3537,6 +3542,162 @@ table.import-table td.nowrap {
 
 .game-result-rows dd {
   margin: 0;
+}
+
+/* 正解・不正解のスタンプ（#469）。カードの右上に、少し傾けた判子のように重ねる */
+.game-result {
+  position: relative;
+}
+
+.game-result.has-stamp h4 {
+  padding-right: 4.75rem;
+}
+
+.result-stamp {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.75rem;
+  display: grid;
+  place-items: center;
+  width: 4.25rem;
+  height: 4.25rem;
+  border: 3px double currentColor;
+  border-radius: 50%;
+  font-size: 0.85rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  transform: rotate(-14deg);
+  opacity: 0.9;
+  pointer-events: none;
+}
+
+.result-stamp.is-correct {
+  color: var(--stamp-correct);
+}
+
+.result-stamp.is-wrong {
+  color: var(--stamp-wrong);
+}
+
+/* 数値予想の分布と、多数決の人数（#469）。自分のところは --accent で示す */
+.result-chart {
+  margin: 0 0 0.5rem;
+}
+
+.number-distribution figcaption {
+  margin-bottom: 0.25rem;
+}
+
+.number-distribution-plot {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 4.5rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.number-distribution-bin {
+  flex: 1;
+  min-width: 0;
+  border-radius: 2px 2px 0 0;
+  background: var(--muted);
+  opacity: 0.45;
+}
+
+.number-distribution-bin.mine {
+  background: var(--accent);
+  opacity: 1;
+}
+
+.number-distribution-correct {
+  position: absolute;
+  top: -0.25rem;
+  bottom: 0;
+  width: 0;
+  border-left: 2px dashed var(--gold);
+}
+
+.number-distribution-axis {
+  display: flex;
+  justify-content: space-between;
+}
+
+.number-distribution-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin: 0.25rem 0 0;
+}
+
+.legend-correct::before,
+.legend-mine::before {
+  content: "";
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.75rem;
+  margin-right: 0.3rem;
+  vertical-align: -0.1rem;
+}
+
+.legend-correct::before {
+  border-left: 2px dashed var(--gold);
+  width: 0;
+}
+
+.legend-mine::before {
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.majority-counts {
+  display: grid;
+  grid-template-columns: minmax(0, auto) 1fr auto;
+  align-items: center;
+  gap: 0.35rem 0.6rem;
+  padding: 0;
+  list-style: none;
+}
+
+.majority-counts li {
+  display: contents;
+}
+
+.majority-counts-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  overflow-wrap: anywhere;
+}
+
+.majority-counts li.mine .majority-counts-text {
+  font-weight: 700;
+}
+
+.majority-counts-you {
+  padding: 0 0.4rem;
+  border-radius: 0.25rem;
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.majority-counts-bar {
+  height: 0.75rem;
+  border-radius: 2px;
+  background: var(--border);
+}
+
+.majority-counts-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--muted);
+}
+
+.majority-counts li.mine .majority-counts-bar span {
+  background: var(--accent);
 }
 
 /* ラウンドの問題（参加者の画面。順に並べる） */
