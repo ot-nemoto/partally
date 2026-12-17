@@ -736,7 +736,7 @@ describe("API", () => {
         });
       });
 
-      it("制限時間を確かめた後、保存するまでに時間を過ぎても、受け付けた答えは締め切りの前の時刻で数える（クイズ・合言葉・投票。#458）", async () => {
+      it("制限時間を確かめた後、保存するまでに時間を過ぎても、受け付けた答えは締め切りの前の時刻で数える（合言葉・投票。クイズも変わらず数える。#458）", async () => {
         await withClock(async (advance) => {
           const admin = await t.adminClient();
           const a = await participant("間際 甲");
@@ -767,6 +767,8 @@ describe("API", () => {
           ).body.round;
           await admin("POST", `/api/admin/rounds/${round.roundId}/open`);
           const choiceId = (await a.request("GET", "/api/game/current")).body.games[0].choices[0].choiceId;
+          // 直す前に数えられなかったのは、確かめた後に読み取りのある合言葉と投票。クイズは読み取りが無いが、
+          // 保存が遅れても数えることを一緒に確かめる
           // 締め切りの 1 ミリ秒前に受け付け、確かめた後の読み取り（合言葉の前の答え・投票の相手）と保存に時間がかかって、
           // 保存するときには締め切りを過ぎている。3 つの答えをどれも締め切りの前に受け付けるよう、1 つ送るたびに時刻を戻す
           advance(MIN - 1);
