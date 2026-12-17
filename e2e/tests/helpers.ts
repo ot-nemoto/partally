@@ -238,6 +238,26 @@ export async function acceptConfirm(page: Page) {
 }
 
 /**
+ * 管理画面の結果発表（Result）で、イベントを終了する（#470）。終了すると順位の推移の再生が始まるので、
+ * 「スキップ」で 1〜5 位の発表へ進め、取り消しのボタンが出るまで待つ
+ */
+export async function endEventOnScreen(page: Page) {
+  await page.goto("/admin/result");
+  await page.getByRole("button", { name: "イベントを終了する" }).click();
+  await acceptConfirm(page);
+  await page.getByRole("button", { name: "スキップ" }).click();
+  await expect(page.getByRole("button", { name: "終了を取り消す" })).toBeVisible();
+}
+
+/** 管理画面の結果発表（Result）で、イベントの終了を取り消す（#470） */
+export async function reopenEventOnScreen(page: Page) {
+  await page.goto("/admin/result");
+  await page.getByRole("button", { name: "終了を取り消す" }).click();
+  await acceptConfirm(page);
+  await expect(page.getByRole("button", { name: "イベントを終了する" })).toBeVisible();
+}
+
+/**
  * テスト用の JPEG（ブラウザの canvas で作る。写真・景品の画像のアップロードに使う）。
  * 大きさを省くと 320×240
  */

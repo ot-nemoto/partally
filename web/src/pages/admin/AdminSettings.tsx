@@ -10,14 +10,14 @@ import {
   TIE_BREAK_LABEL_EN,
 } from "@partally/shared";
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { api, errorMessage } from "../../api";
-import { confirmDialog } from "../../components/ConfirmDialog";
 import { NumberField } from "../../components/NumberField";
 import { PageTitle } from "../../components/PageTitle";
 import { SortableList } from "../../components/SortableList";
 import { SwitchField } from "../../components/SwitchField";
 import { formatRecentTime } from "../../format";
-import { tr, useLang, useT } from "../../i18n";
+import { useLang, useT } from "../../i18n";
 import { type ImageDraft, ImageField } from "./ImageField";
 import { ImageUploads, uploadQrImage } from "./prizeImage";
 
@@ -389,123 +389,50 @@ export function AdminSettings() {
           )}
         </form>
       )}
-      <EventEndCard
-        endedAt={endedAt}
-        onEndedAtChange={setEndedAt}
-        loadError={eventError}
-        settings={settings}
-        saved={saved}
-        update={update}
-      />
+      <EventEndCard endedAt={endedAt} loadError={eventError} settings={settings} update={update} />
     </section>
   );
 }
 
-/** 終了の確認に添える、ホームに順位・景品が出るかどうか。出るかは保存済みの設定で決まるので、保存していない変更があれば知らせる */
-function announcementNote(settings: Settings | undefined, saved: Settings | undefined, ja: boolean) {
-  if (!settings || !saved) {
-    return ja
-      ? "「ホーム画面での発表」がオンなら、10〜15 秒ほどで参加者のホームに順位・景品が出ます。"
-      : "If announcing on the home screen is on, ranks and prizes appear on participants’ home screens within 10–15 seconds.";
-  }
-  const { homeRankVisible: rank, homePrizeVisible: prize } = saved;
-  const note = ja
-    ? rank || prize
-      ? `終了すると、10〜15 秒ほどで参加者のホームに自分の${rank && prize ? "順位と景品" : rank ? "順位" : "順位の景品（景品のある順位の人だけ）"}が出ます。`
-      : "参加者のホームに、順位・景品は出ません（「ホーム画面での発表」がオフです）。"
-    : rank || prize
-      ? `Within 10–15 seconds, each participant’s ${rank && prize ? "rank and prize" : rank ? "rank" : "prize for their rank (if there is one)"} will appear on their home screen.`
-      : "Ranks and prizes won’t appear on participants’ home screens (announcing is off).";
-  if (settings.homeRankVisible === rank && settings.homePrizeVisible === prize) return note;
-  return (
-    note +
-    (ja
-      ? "「ホーム画面での発表」に、まだ保存していない変更があります。"
-      : " You have unsaved changes to announcing on the home screen.")
-  );
-}
-
 /**
- * イベントの終了。押した時刻より後の写真・お気に入り・ゲームはポイントに数えない（受付は続ける）。
- * 設定の保存とは別に、押したときにすぐ反映する
+ * イベントの終了の様子と、ホーム画面での発表の設定。終了・取り消しのボタンは結果発表（Result）の画面にある（#470）
  */
 function EventEndCard({
   endedAt,
-  onEndedAtChange: setEndedAt,
-  loadError,
+  loadError: error,
   settings,
-  saved,
   update,
 }: {
   endedAt: string | null | undefined;
-  onEndedAtChange: (endedAt: string | null) => void;
   loadError?: string;
   settings?: Settings;
-  /** 保存済みの設定。終了したときの発表は、画面で変えただけの値ではなくこちらで決まる */
-  saved?: Settings;
   update: <K extends keyof Settings>(key: K, value: Settings[K]) => void;
 }) {
   const t = useT();
-  const [busy, setBusy] = useState(false);
-  const [actionError, setError] = useState<string>();
-  const error = actionError ?? loadError;
-
-  async function change(action: "end" | "reopen") {
-    const question =
-      action === "end"
-        ? tr(
-            `イベントを終了します。今より後の写真・お気に入り・ゲームはポイントに数えません（受付は続きます）。確認待ちの写真でポイントに入れたいものは、先に承認してください。\n\n${announcementNote(settings, saved, true)}\n\nよろしいですか？`,
-            `End the event? Photos, favorites and games after now won’t count toward points (they’re still accepted). Approve any pending photos you want counted first.\n\n${announcementNote(settings, saved, false)}`,
-          )
-        : tr(
-            "イベントの終了を取り消します。終了した後の写真・お気に入り・ゲームもポイントに数えます。よろしいですか？",
-            "Undo ending the event? Photos, favorites and games after it ended will count toward points again.",
-          );
-    if (!(await confirmDialog(question))) return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      const res = await api<EventStateResponse>("POST", `/admin/event/${action}`);
-      setEndedAt(res.endedAt ?? null);
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  }
 
   return (
     <div className="card settings event-end">
       <h2>{t("イベントの終了", "End of event")}</h2>
       {endedAt === undefined && !error && <p className="muted">{t("読み込み中…", "Loading…")}</p>}
       {endedAt === null && (
-        <>
-          <p className="muted small">
-            {t(
-              "押した時刻より後の写真の公開・お気に入り・ゲームの終了は、ポイントに数えません（ランキング・推移・景品の順位も止まります）。写真のアップロードやお気に入り、ゲームの回答の受付は続きます。参加者の画面には「イベントは終了しました」と出ます。開催中のゲーム（ラウンドを含む）があるときは、先に終了するか下書きに戻してください。",
-              "Photos published, favorites chosen and games ended after you press this don’t count toward points (the ranking, trend and prize positions stop too). Uploads, favorites and game answers are still accepted. Participants see “The event has ended”. If a game (or round) is running, end it or return it to draft first.",
-            )}
-          </p>
-          <button type="button" className="danger" onClick={() => change("end")} disabled={busy}>
-            {t("イベントを終了する", "End the event")}
-          </button>
-        </>
+        <p className="muted small">
+          {t("イベントの終了は、", "End the event on the ")}
+          <Link to="/admin/result">{t("結果発表（Result）", "Result")}</Link>
+          {t(
+            "の画面で行います。押すと、順位の推移の再生に続けて 1〜5 位を発表します。",
+            " screen. Pressing it replays the ranking and then announces the top 5.",
+          )}
+        </p>
       )}
       {endedAt && (
-        <>
-          <p>
-            <strong>{t(`${formatRecentTime(endedAt)} に終了しました`, `Ended at ${formatRecentTime(endedAt)}`)}</strong>
-          </p>
-          <p className="muted small">
-            {t(
-              "この時刻より後の出来事はポイントに数えていません。取り消すと、終了した後の分も数えます。",
-              "Anything after this time isn’t counted. Undoing counts it again.",
-            )}
-          </p>
-          <button type="button" onClick={() => change("reopen")} disabled={busy}>
-            {t("終了を取り消す", "Undo end")}
-          </button>
-        </>
+        <p>
+          <strong>{t(`${formatRecentTime(endedAt)} に終了しました`, `Ended at ${formatRecentTime(endedAt)}`)}</strong>
+          <span className="muted small">
+            {t("（取り消しは", " (undo it on the ")}
+            <Link to="/admin/result">{t("結果発表（Result）", "Result")}</Link>
+            {t("の画面で）", " screen)")}
+          </span>
+        </p>
       )}
       {error && <p className="error">{error}</p>}
       {settings && (

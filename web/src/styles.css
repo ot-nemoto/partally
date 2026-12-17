@@ -633,11 +633,6 @@ tr.dimmed .ranking-bar,
   font-variant-numeric: tabular-nums;
 }
 
-.race-actions {
-  display: flex;
-  gap: 0.5rem;
-}
-
 .race-progress {
   height: 3px;
   margin: 0.5rem 0 0.75rem;
@@ -4128,4 +4123,86 @@ table.import-table td.nowrap {
   .announce-rank {
     animation: none;
   }
+}
+
+/* 結果発表（#470）。会場のスクリーンに映すので、終了のボタンと 1〜5 位を大きく出す */
+.results-start {
+  display: grid;
+  justify-items: center;
+  gap: 1rem;
+  margin: 3rem auto;
+  max-width: 40rem;
+  text-align: center;
+}
+
+.results-end {
+  min-height: 3.5rem;
+  padding: 0 2.5rem;
+  font-size: 1.25rem;
+}
+
+.results-top {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0 0 1.5rem;
+  padding: 0;
+  list-style: none;
+}
+
+.results-top-row {
+  display: grid;
+  grid-template-columns: 5rem 1fr auto;
+  align-items: center;
+  gap: 1rem;
+  font-size: 1.25rem;
+  animation: results-top-in 0.5s ease both;
+}
+
+/* 出す順番（遅らせる時間）は画面で行ごとに決める（5 位から順に、最後に 1 位） */
+.results-top-1 {
+  border-color: var(--gold);
+  font-size: 1.6rem;
+}
+
+@keyframes results-top-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.75rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .results-top-row {
+    animation: none;
+  }
+}
+
+.results-top-rank {
+  font-weight: 800;
+  color: var(--gold);
+}
+
+.results-top-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 700;
+}
+
+.results-top-points {
+  white-space: nowrap;
+}
+
+.results-ended {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.results-ended p {
+  margin: 0;
 }
