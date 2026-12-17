@@ -736,6 +736,96 @@ describe("API", () => {
         });
       });
 
+      it("制限時間を確かめた後、保存するまでに時間を過ぎても、受け付けた答えは締め切りの前の時刻で数える（合言葉・投票。クイズも変わらず数える。#458）", async () => {
+        await withClock(async (advance) => {
+          const admin = await t.adminClient();
+          const a = await participant("間際 甲");
+          const b = await participant("間際 乙");
+          const q = await quiz(admin, "間際 Q");
+          const kw = (
+            await admin("POST", "/api/admin/games", {
+              format: "keyword",
+              name: "間際 合言葉",
+              keyword: "花火",
+              ranks: [{ from: 1, to: 3, points: 20 }],
+            })
+          ).body.game;
+          const vote = (
+            await admin("POST", "/api/admin/games", {
+              format: "vote",
+              name: "間際 投票",
+              ranks: [{ from: 1, to: 1, points: 30 }],
+              voterPoints: 2,
+            })
+          ).body.game;
+          const round = (
+            await admin("POST", "/api/admin/rounds", {
+              name: "間際",
+              gameIds: [q.gameId, kw.gameId, vote.gameId],
+              timeLimitSeconds: 60,
+            })
+          ).body.round;
+          await admin("POST", `/api/admin/rounds/${round.roundId}/open`);
+          const choiceId = (await a.request("GET", "/api/game/current")).body.games[0].choices[0].choiceId;
+          // 直す前に数えられなかったのは、確かめた後に読み取りのある合言葉と投票。クイズは読み取りが無いが、
+          // 保存が遅れても数えることを一緒に確かめる
+          // 締め切りの 1 ミリ秒前に受け付け、確かめた後の読み取り（合言葉の前の答え・投票の相手）と保存に時間がかかって、
+          // 保存するときには締め切りを過ぎている。3 つの答えをどれも締め切りの前に受け付けるよう、1 つ送るたびに時刻を戻す
+          advance(MIN - 1);
+          let drift = 0;
+          const slow = () => {
+            advance(5);
+            drift += 5;
+          };
+          const getAnswer = t.repo.getGameAnswer.bind(t.repo);
+          const getUser = t.repo.getUser.bind(t.repo);
+          const save = t.repo.putGameAnswer.bind(t.repo);
+          const spies = [
+            vi.spyOn(t.repo, "getGameAnswer").mockImplementation(async (...args) => {
+              slow();
+              return getAnswer(...args);
+            }),
+            // ログインの確かめ（答えた本人）では進めない。投票の相手を読むときだけ
+            vi.spyOn(t.repo, "getUser").mockImplementation(async (id) => {
+              if (id === b.userId) slow();
+              return getUser(id);
+            }),
+            vi.spyOn(t.repo, "putGameAnswer").mockImplementation(async (...args) => {
+              slow();
+              return save(...args);
+            }),
+          ];
+          const send = async (gameId: string, body: object) => {
+            const res = await a.request("PUT", `/api/game/${gameId}/answer`, body);
+            advance(-drift);
+            drift = 0;
+            return res;
+          };
+          const answers = [
+            await send(q.gameId, { choiceId }),
+            await send(kw.gameId, { text: "花火" }),
+            await send(vote.gameId, { targetUserId: b.userId }),
+          ];
+          for (const spy of spies) spy.mockRestore();
+          expect(answers.map((r) => r.status)).toEqual([200, 200, 200]);
+          expect(answers[1]!.body.correct).toBe(true);
+          advance(5);
+
+          // 締め切りを過ぎてから届いた答えは断る
+          const late = await b.request("PUT", `/api/game/${q.gameId}/answer`, { choiceId });
+          expect(late.status).toBe(409);
+          const ended = await t.repo.getRound(round.roundId);
+          expect(ended?.status).toBe("confirmed");
+          // 答えの時刻は締め切りの前で、受け付けた 3 つとも数える（クイズ 10・合言葉 20・投票した点 2。投票された乙に 30）
+          for (const id of [q.gameId, kw.gameId, vote.gameId]) {
+            const saved = await t.repo.getGameAnswer(a.userId, id);
+            expect(saved!.answeredAt < ended!.confirmedAt!).toBe(true);
+          }
+          expect((await a.request("GET", "/api/me")).body.user.gamePoints).toBe(32);
+          expect((await b.request("GET", "/api/me")).body.user.gamePoints).toBe(30);
+        });
+      });
+
       it("参加者の画面を読むだけでも、時間を過ぎていれば終了する。同時に読んでも 1 回だけ終了する", async () => {
         await withClock(async (advance) => {
           const admin = await t.adminClient();
