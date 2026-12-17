@@ -121,7 +121,8 @@ describe("API", () => {
       );
       expect(quiz).not.toHaveProperty("myResult");
       expect(number).toMatchObject({ correct: "40", myAnswer: "45", myResult: "1 位（予想 45）", answered: true });
-      expect(number.winners.map((w: any) => w.label)).toEqual(["1 位（予想 45）"]);
+      // 数値予想は、順位ごとの人を並べない（自分の順位と全員の答えの分布で見せる。#474）
+      expect(number.winners).toEqual([]);
       expect((await t.gameResults(b.request))[0]).toMatchObject({ myCorrect: true });
 
       // 数値予想は全員の答えた数（小さい順）、多数決は選択肢ごとの人数と自分の選択肢を、名前を付けずに返す（#469）

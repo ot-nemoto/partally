@@ -378,7 +378,7 @@ test.describe("参加者への公開", () => {
       "正解パーティーあなた正解できませんでした",
     );
     await expect(card(lottery.name).locator(".game-result-rows")).toHaveText("あなた参加していません");
-    // 多数決は多数派・少数派と自分の側（誰がどちらかは出ない）。数値予想・投票は、自分の順位と、点数が入った順位の人
+    // 多数決は多数派・少数派と自分の側（誰がどちらかは出ない）。数値予想は自分の順位、投票は自分の順位と、点数が入った順位の人
     await expect(card(majority.name).locator(".game-result-rows")).toHaveText(
       /^結果多数派: 犬派 \/ 少数派: 猫派あなた犬派\s*多数派（犬派）$/,
     );
@@ -403,8 +403,8 @@ test.describe("参加者への公開", () => {
     await expect(dist).toContainText("正解 42");
     await expect(dist).toContainText("あなた 40");
     await expect(card(number.name).locator(".game-result-rows")).toHaveText(/^正解42あなた40\s*1 位（予想 40）$/);
-    await expect(card(number.name).locator(".game-result-awards li")).toHaveCount(1);
-    await expect(card(number.name).locator(".game-result-awards")).toContainText(a.user.name);
+    // 数値予想は、点数が入った順位ごとの人を並べない（#474）
+    await expect(card(number.name).locator(".game-result-awards")).toHaveCount(0);
     const voteRows = card(vote.name).locator(".game-result-rows");
     await expect(voteRows).toContainText(b.user.name);
     await expect(voteRows).toContainText("2 位（1 票）");
