@@ -131,8 +131,8 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
   const eventAnnouncement = async (): Promise<EventAnnouncement> => {
     const end = await repo.getEventEnd();
     if (!end) return {};
-    const { homeRankVisible, homePrizeVisible } = await repo.getSettings();
-    return { endedAt: end.endedAt, homeRankVisible, homePrizeVisible };
+    const { homeRankVisible, homePrizeVisible, homeRaceVisible } = await repo.getSettings();
+    return { endedAt: end.endedAt, homeRankVisible, homePrizeVisible, homeRaceVisible };
   };
 
   // 参加者の画面が数秒ごとに呼ぶので、読み込みは最小限にする（開催中の印・ゲーム・自分の答えだけ。

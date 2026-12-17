@@ -339,12 +339,30 @@ describe("API", () => {
       await set({});
 
       const { endedAt } = (await admin("POST", "/api/admin/event/end")).body;
-      expect((await current()).event).toEqual({ endedAt, homeRankVisible: false, homePrizeVisible: false });
+      expect((await current()).event).toEqual({
+        endedAt,
+        homeRankVisible: false,
+        homePrizeVisible: false,
+        homeRaceVisible: true,
+      });
       // 順位・景品そのものは入らない
       await set({ homeRankVisible: true });
-      expect((await current()).event).toEqual({ endedAt, homeRankVisible: true, homePrizeVisible: false });
+      expect((await current()).event).toEqual({
+        endedAt,
+        homeRankVisible: true,
+        homePrizeVisible: false,
+        homeRaceVisible: true,
+      });
       await set({ homePrizeVisible: true });
-      expect((await current()).event).toEqual({ endedAt, homeRankVisible: false, homePrizeVisible: true });
+      expect((await current()).event).toEqual({
+        endedAt,
+        homeRankVisible: false,
+        homePrizeVisible: true,
+        homeRaceVisible: true,
+      });
+      // 演出だけを切り替えても知らせる（#460）
+      await set({ homePrizeVisible: true, homeRaceVisible: false });
+      expect((await current()).event).toMatchObject({ homeRaceVisible: false });
 
       await admin("POST", "/api/admin/event/reopen");
       expect((await current()).event).toEqual({});

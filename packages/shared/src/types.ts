@@ -577,6 +577,8 @@ export interface EventAnnouncement {
   endedAt?: string;
   homeRankVisible?: boolean;
   homePrizeVisible?: boolean;
+  /** 結果発表の演出（#460）。終了した後に切り替えても、開いたままの画面が気づけるように入れる */
+  homeRaceVisible?: boolean;
 }
 
 export interface CurrentGameResponse {

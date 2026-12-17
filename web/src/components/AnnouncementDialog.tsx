@@ -1,5 +1,5 @@
 import { type AnnouncementRaceResponse, ordinal, type PrizeDto } from "@partally/shared";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLang, useT } from "../i18n";
 import { Confetti } from "./Confetti";
 import { Modal } from "./Modal";
@@ -32,6 +32,11 @@ export function AnnouncementDialog({
   const [phase, setPhase] = useState<"race" | "result">(race && motion ? "race" : "result");
   /** 「もう一度見る」で再生し直す */
   const [round, setRound] = useState(0);
+  // 結果に変わったら「閉じる」にフォーカスを移す（押した「飛ばす」が消えて、フォーカスが外れないように）
+  const closeRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (phase === "result") closeRef.current?.focus();
+  }, [phase]);
 
   return (
     <Modal className="dialog announce-dialog" label={t("結果発表", "Results")} onClose={onClose}>
@@ -91,7 +96,7 @@ export function AnnouncementDialog({
                 {t("もう一度見る", "Watch again")}
               </button>
             )}
-            <button type="button" className="primary" data-autofocus onClick={onClose}>
+            <button ref={closeRef} type="button" className="primary" data-autofocus onClick={onClose}>
               {t("閉じる", "Close")}
             </button>
           </div>

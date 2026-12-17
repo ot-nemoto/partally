@@ -15,17 +15,26 @@ const STANDING_RETRY_MS = [3_000, 6_000, 12_000];
 /** 発表を自動で開いたことを覚えておく localStorage のキー（終了した時刻と参加者ごと。#460） */
 const announcedKey = (endedAt: string, userId: string) => `partally:announced:${endedAt}:${userId}`;
 
-/** この端末で、この発表をまだ自動で開いていなければ、開いたことにして true を返す（覚えられない設定のブラウザでは毎回開く） */
-function firstAnnouncement(endedAt: string, userId: string) {
-  const key = announcedKey(endedAt, userId);
+/** この端末で、この発表をもう見せたか（覚えられない設定のブラウザでは、まだ見せていないことにする） */
+function announced(endedAt: string, userId: string) {
   try {
-    if (localStorage.getItem(key)) return false;
-    localStorage.setItem(key, "1");
+    return localStorage.getItem(announcedKey(endedAt, userId)) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** この発表を見せたことを覚える。推移を読んでいる間に画面を離れたときは、まだ見せていないので覚えない */
+function markAnnounced(endedAt: string, userId: string) {
+  try {
+    localStorage.setItem(announcedKey(endedAt, userId), "1");
   } catch {
     // 覚えられなくても、発表は見せる
   }
-  return true;
 }
+
+/** 推移をこれより長く待たない。通信が止まっても、順位だけは出す */
+const RACE_TIMEOUT_MS = 15_000;
 
 export function Home() {
   const { user, rules, reloadUser } = useParticipant();
@@ -160,9 +169,17 @@ function HomeStanding({ rules, userId }: { rules: Rules; userId: string }) {
   const raceEnabled = rules.homeRankVisible && rules.homeRaceVisible === true;
   const openAnnouncement = useCallback(() => {
     setAnnounce("loading");
+    let settled = false;
+    const settle = (next: { race?: AnnouncementRaceResponse }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      setAnnounce((prev) => prev && next);
+    };
+    const timer = setTimeout(() => settle({}), RACE_TIMEOUT_MS);
     api<AnnouncementRaceResponse>("GET", "/me/standing/race")
-      .then((race) => setAnnounce((prev) => prev && { race }))
-      .catch(() => setAnnounce((prev) => prev && {}));
+      .then((race) => settle({ race }))
+      .catch(() => settle({}));
   }, []);
 
   useEffect(() => {
@@ -190,8 +207,13 @@ function HomeStanding({ rules, userId }: { rules: Rules; userId: string }) {
   const endedAt = rules.eventEndedAt;
   const autoOpen = enabled && raceEnabled && standing?.rank !== undefined && endedAt !== undefined;
   useEffect(() => {
-    if (autoOpen && endedAt && firstAnnouncement(endedAt, userId)) openAnnouncement();
+    if (autoOpen && endedAt && !announced(endedAt, userId)) openAnnouncement();
   }, [autoOpen, endedAt, userId, openAnnouncement]);
+  // 見せた時点で覚える（読み込み直したり、ほかの画面から戻ったりしても、自動では開き直さない）
+  const shown = announce !== undefined && announce !== "loading";
+  useEffect(() => {
+    if (shown && endedAt) markAnnounced(endedAt, userId);
+  }, [shown, endedAt, userId]);
 
   if (!enabled || !standing) return null;
   const { rank, prizes } = standing;

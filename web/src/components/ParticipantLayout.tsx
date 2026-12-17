@@ -27,7 +27,7 @@ const ANNOUNCEMENT_SPREAD_MS = 5_000;
 
 /** 終了と発表の状態を比べるための文字列。終了していなければ空（発表の設定は、終了した後だけ効く） */
 const announcementKey = (e: EventAnnouncement) =>
-  e.endedAt ? [e.endedAt, e.homeRankVisible, e.homePrizeVisible].join("|") : "";
+  e.endedAt ? [e.endedAt, e.homeRankVisible, e.homePrizeVisible, e.homeRaceVisible === true].join("|") : "";
 
 export interface ParticipantContext {
   user: UserDto;

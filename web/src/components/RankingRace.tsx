@@ -117,7 +117,11 @@ export function RankingRace({
     const board = boardRef.current;
     const box = board?.closest<HTMLElement>(".race-scroll");
     if (!board || !box || myIndex === undefined) return;
-    const top = board.offsetTop + myIndex * ROW_HEIGHT - (box.clientHeight - ROW_HEIGHT) / 2;
+    // 枠の中での行の位置。上に貼り付く時刻の帯の下の、残りの高さの真ん中に来るようにする
+    const sticky = box.querySelector<HTMLElement>(".race-sticky")?.offsetHeight ?? 0;
+    const rowTop =
+      board.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop + myIndex * ROW_HEIGHT;
+    const top = rowTop - sticky - (box.clientHeight - sticky - ROW_HEIGHT) / 2;
     box.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
   }, [myIndex]);
 
