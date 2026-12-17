@@ -25,7 +25,7 @@ import { StatusFilter, useShownStatuses } from "../../components/StatusFilter";
 import { SwitchField } from "../../components/SwitchField";
 import { formatRecentTime } from "../../format";
 import { useFreshList } from "../../hooks/useFreshList";
-import { people, pts, tr, useLang, useT } from "../../i18n";
+import { people, pts, tr, useLang, useNames, useT } from "../../i18n";
 import { ChallengePanel } from "./games/ChallengePanel";
 import { backToDraftMessage } from "./games/draftMessage";
 import { FORMAT_ICON } from "./games/formats";
@@ -63,6 +63,7 @@ const WITH_ROUNDS_KEY = "partally.admin.gamesWithRounds";
 export function AdminGames(props: { view?: "games" | "rounds" }) {
   const view = props.view ?? "games";
   const t = useT();
+  const tn = useNames();
   const lang = useLang();
   const statusLabels: Record<GameStatus, string> = {
     draft: t(...STATUS_LABEL.draft),
@@ -504,7 +505,10 @@ export function AdminGames(props: { view?: "games" | "rounds" }) {
                     {s.userIds.length > 0 ? (
                       <p className="small game-slot-members">
                         {s.userIds
-                          .map((id) => byId.get(id)?.displayName ?? t("（不明なユーザ）", "(unknown user)"))
+                          .map((id) => {
+                            const name = byId.get(id)?.displayName;
+                            return name ? tn.name(name) : t("（不明なユーザ）", "(unknown user)");
+                          })
                           .join(t("、", ", "))}
                       </p>
                     ) : (

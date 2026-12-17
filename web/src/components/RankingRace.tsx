@@ -1,6 +1,6 @@
 import type { RankingResponse } from "@partally/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useT } from "../i18n";
+import { useNames, useT } from "../i18n";
 import { formatTime, needsDate, valueAt } from "../rankingHistory";
 
 /** 最初に点が入る少し前から今までを再生する時間 */
@@ -34,6 +34,7 @@ export function RankingRace({
   onDone?: () => void;
 }) {
   const t = useT();
+  const tn = useNames();
   const endTime = Date.parse(data.generatedAt);
   // 時刻は毎フレーム読み直さないよう、先に数にしておく
   const entries = useMemo(
@@ -186,12 +187,12 @@ export function RankingRace({
               }}
             >
               <span className={`race-rank${pos && pos.rank <= 3 && !dimmed ? " podium" : ""}`}>{pos?.rank}</span>
-              <span className="race-name" title={entry.displayName}>
+              <span className="race-name" title={tn.name(entry.displayName)}>
                 {/* 自分の行は、称号の代わりに「あなた」と出す（名前が長くても切れない所に置く） */}
                 {mine ? (
                   <span className="race-epithet race-you">{t("あなた", "You")}</span>
                 ) : (
-                  <span className="race-epithet">〈{entry.epithet}〉</span>
+                  <span className="race-epithet">〈{tn.epithet(entry.epithet)}〉</span>
                 )}
                 <span className="race-person">{entry.name}</span>
               </span>

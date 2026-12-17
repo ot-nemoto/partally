@@ -1,9 +1,11 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { displayNameInEnglish, epithetInEnglish } from "@partally/shared";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
 
 /**
  * 画面の言語（日本語・英語）。文言は呼ぶ所に日本語と英語を並べて書く（`t("日本語", "English")`）。
  * 選んだ言語はブラウザに覚え、選んでいなければブラウザの言語設定で決める（日本語以外は英語）。
- * 幹事や参加者が入れた内容（ゲームの問題・スケジュール・名前など）と二つ名は訳さない
+ * 幹事や参加者が入れた内容（ゲームの問題・スケジュール・名前など）は訳さない。二つ名は、抽選の語の組み合わせなら
+ * English のときに英語で出す（useNames・trName。保存する値は日本語のまま。#465）
  */
 export type Lang = "ja" | "en";
 
@@ -71,6 +73,26 @@ export function tr(ja: string, en: string): string {
 export function useT(): (ja: string, en: string) => string {
   const lang = useLang();
   return useCallback((ja: string, en: string) => (lang === "en" ? en : ja), [lang]);
+}
+
+/** 表示名（〈二つ名〉名前）を今の言語で出す（React の外で使う。English なら二つ名を英語にする。#465） */
+export function trName(displayName: string): string {
+  return getLang() === "en" ? displayNameInEnglish(displayName) : displayName;
+}
+
+/**
+ * 画面の中で使う、二つ名と表示名（〈二つ名〉名前）を言語に合わせる関数。English なら抽選の二つ名を英語にし、
+ * 幹事が書き換えた二つ名と名前はそのまま（#465）
+ */
+export function useNames(): { name: (displayName: string) => string; epithet: (epithet: string) => string } {
+  const lang = useLang();
+  return useMemo(
+    () =>
+      lang === "en"
+        ? { name: displayNameInEnglish, epithet: epithetInEnglish }
+        : { name: (s: string) => s, epithet: (s: string) => s },
+    [lang],
+  );
 }
 
 /** 英語の点数（1 pt / 2 pts） */

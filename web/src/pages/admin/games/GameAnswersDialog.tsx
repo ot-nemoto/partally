@@ -16,7 +16,7 @@ import { useEffect, useState } from "react";
 import { api, errorMessage } from "../../../api";
 import { Modal } from "../../../components/Modal";
 import { formatRecentTime } from "../../../format";
-import { people, pts, useLang, useT } from "../../../i18n";
+import { people, pts, useLang, useNames, useT } from "../../../i18n";
 
 /** 参加者が答える形式（クイズ・ドボン・数値予想・投票・合言葉・抽選）で、だれが何を答えたか */
 export function GameAnswersDialog(props: { game: GameDto; onClose: () => void }) {
@@ -27,9 +27,15 @@ export function GameAnswersDialog(props: { game: GameDto; onClose: () => void })
   const isLate = (a: { answeredAt: string }) => confirmedAt !== undefined && a.answeredAt > confirmedAt;
   // 合言葉の不正解だけの人（言葉の無い答え。不正解の回数を数えるためのもの）は、答えとして並べない
   // 代表チャレンジの参加を取り消した人も並べない
-  const answers = data?.answers.filter(
-    (a) => (data.game.format !== "keyword" || a.text !== undefined) && a.role !== "none",
-  );
+  // 表示名は、ここで今の言語に合わせておく（English なら二つ名を英語にする。#465）
+  const tn = useNames();
+  const answers = data?.answers
+    .filter((a) => (data.game.format !== "keyword" || a.text !== undefined) && a.role !== "none")
+    .map((a) => ({
+      ...a,
+      ...(a.displayName ? { displayName: tn.name(a.displayName) } : {}),
+      ...(a.targetDisplayName ? { targetDisplayName: tn.name(a.targetDisplayName) } : {}),
+    }));
   const counted = answers?.filter((a) => !isLate(a));
   const late = answers?.filter(isLate) ?? [];
   const [error, setError] = useState<string>();

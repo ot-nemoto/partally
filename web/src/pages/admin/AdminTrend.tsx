@@ -3,7 +3,7 @@ import { PageTitle } from "../../components/PageTitle";
 import { MAX_LINES, RankingChart } from "../../components/RankingChart";
 import { RankingFrom, RankingFromNote } from "../../components/RankingFrom";
 import { useRanking, useRankingFrom } from "../../hooks/useRanking";
-import { people, useT } from "../../i18n";
+import { people, useNames, useT } from "../../i18n";
 
 /** 選んだ人を覚えておく sessionStorage のキー（そのタブを閉じるまで。読み込み直しても選び直さずに済む。#437） */
 const SLOTS_KEY = "partally:trend-slots";
@@ -24,6 +24,7 @@ function savedSlots(): Map<string, number> | undefined {
  */
 export function AdminTrend() {
   const t = useT();
+  const tn = useNames();
   // 開始時刻は Ranking と同じ値を使う（#400）
   const rankingFrom = useRankingFrom();
   const { data, error: rankingError } = useRanking(rankingFrom.from, rankingFrom.loaded);
@@ -110,7 +111,7 @@ export function AdminTrend() {
               {series.map(({ entry, slot }) => (
                 <li key={entry.userId} {...hoverProps(entry.userId)}>
                   <span className="swatch" style={{ background: `var(--series-${slot + 1})` }} />
-                  {entry.displayName}
+                  {tn.name(entry.displayName)}
                 </li>
               ))}
             </ul>
@@ -150,7 +151,10 @@ export function AdminTrend() {
                             onChange={() => toggle(r.userId)}
                             onFocus={(e) => e.currentTarget.matches(":focus-visible") && setKeyFocus(r.userId)}
                             onBlur={() => setKeyFocus(undefined)}
-                            aria-label={t(`${r.displayName} をグラフで色付きにする`, `Show ${r.displayName} in color`)}
+                            aria-label={t(
+                              `${r.displayName} をグラフで色付きにする`,
+                              `Show ${tn.name(r.displayName)} in color`,
+                            )}
                           />
                           <span
                             className="swatch"
@@ -160,7 +164,7 @@ export function AdminTrend() {
                       </td>
                       <td className="num">{r.rank}</td>
                       <td className="name-cell">
-                        {r.displayName}
+                        {tn.name(r.displayName)}
                         {r.status === "unbound" && t("（解除済み）", " (unlinked)")}
                         {r.status !== "unbound" && r.excluded && t("（幹事）", " (organizer)")}
                       </td>

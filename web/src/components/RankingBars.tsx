@@ -1,5 +1,5 @@
 import { type PrizeDto, prizePositions, prizesByPosition, type RankingEntryDto } from "@partally/shared";
-import { useT } from "../i18n";
+import { useNames, useT } from "../i18n";
 import { PrizeChips } from "./PrizeChips";
 
 /**
@@ -21,6 +21,7 @@ export function RankingBars({
 }) {
   // 棒の長さは 1 位のポイントを 100% とする
   const t = useT();
+  const tn = useNames();
   const max = Math.max(0, ...ranking.map((r) => r.points));
   const positions = prizePositions(ranking);
   const byPosition = prizesByPosition(prizes ?? []);
@@ -46,7 +47,7 @@ export function RankingBars({
               <tr key={r.userId} className={unbound || excluded ? "dimmed" : undefined}>
                 <td className={`num rank-${r.rank}`}>{r.rank}</td>
                 <td className="name-cell">
-                  {r.displayName}
+                  {tn.name(r.displayName)}
                   {unbound && t("（解除済み）", " (unlinked)")}
                   {excluded && t("（幹事）", " (organizer)")}
                   {rowPrizes && <PrizeChips prizes={rowPrizes} />}

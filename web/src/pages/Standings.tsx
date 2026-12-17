@@ -16,7 +16,7 @@ import { PrizeImage } from "../components/PrizeChips";
 import { RankingBars } from "../components/RankingBars";
 import { MAX_LINES, RankingChart } from "../components/RankingChart";
 import { usePrizes } from "../hooks/usePrizes";
-import { type Lang, useLang, useT } from "../i18n";
+import { type Lang, useLang, useNames, useT } from "../i18n";
 import { ScheduleView } from "./ScheduleView";
 
 type View = "schedule" | "ranking" | "trend" | "prizes" | "games";
@@ -148,6 +148,7 @@ function GameResultsView() {
 /** ラウンドの中の 1 つのゲームの結果 */
 function GameResultCard({ game: g, mine, lang }: { game: GameResultDto; mine?: string; lang: Lang }) {
   const t = useT();
+  const tn = useNames();
   return (
     <li className="card game-result">
       <h4>
@@ -181,7 +182,7 @@ function GameResultCard({ game: g, mine, lang }: { game: GameResultDto; mine?: s
           <>
             <dt>{t("回答者", "Responder")}</dt>
             <dd>
-              <strong>{g.responder.displayName}</strong>
+              <strong>{tn.name(g.responder.displayName)}</strong>
               {g.responder.correct ? t("　◯ 正解", " · ◯ Correct") : t("　× 不正解", " · × Wrong")}
             </dd>
           </>
@@ -198,7 +199,7 @@ function GameResultCard({ game: g, mine, lang }: { game: GameResultDto; mine?: s
           {g.winners.map((w) => (
             <li key={w.label}>
               <strong>{w.label}</strong>
-              <p className="small">{w.names.join(t("、", ", "))}</p>
+              <p className="small">{w.names.map(tn.name).join(t("、", ", "))}</p>
             </li>
           ))}
         </ul>
