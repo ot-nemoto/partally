@@ -47,7 +47,7 @@ export function BlockRoundStatus(props: { round: RoundDto | undefined; games: Ga
 }
 
 /**
- * 紐づけたラウンドの操作（#381）。ラウンドの画面のカードと同じ操作（開始・次の問題へ・終了・ここで終了・下書きに戻す・終了の取り消し）と
+ * 紐づけたラウンドの操作（#381）。ラウンドの画面のカードと同じ操作（開始・次の問題へ・終了・ここで終了・下書きに戻す）と
  * 確認の文言を使う。代表チャレンジの承認・判定もここでできる（#441）。ロック中も操作できる（ロックで止めるのはスケジュールの変更だけ）。ロック中でなければ、項目の編集も開ける
  */
 export function ScheduleRoundDialog(props: {
@@ -110,8 +110,8 @@ export function ScheduleRoundDialog(props: {
             <div className="actions game-actions">
               <RoundStopButtons round={round} view={view} actions={actions} />
               {round.status === "confirmed" && (
-                <button type="button" onClick={() => actions.undo(round, view)} disabled={busy}>
-                  {t("終了を取り消す", "Undo end")}
+                <button type="button" onClick={() => actions.toDraft(round, view)} disabled={busy}>
+                  {t("下書きに戻す", "Back to draft")}
                 </button>
               )}
             </div>

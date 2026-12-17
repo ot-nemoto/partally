@@ -75,7 +75,7 @@ export function RoundsSection(props: {
   const lang = useLang();
   const [editing, setEditing] = useState<RoundDto>();
   const actions = useRoundActions({ onSaved: props.onSaved, onChanged: props.onChanged });
-  const { busy, run, undo } = actions;
+  const { busy, run, toDraft } = actions;
   const remove = async (r: RoundDto) => {
     if (
       !(await confirmDialog(
@@ -205,8 +205,8 @@ export function RoundsSection(props: {
                 ↓
               </button>
               {r.status === "confirmed" && (
-                <button type="button" onClick={() => undo(r, view)} disabled={busy}>
-                  {t("終了を取り消す", "Undo end")}
+                <button type="button" onClick={() => toDraft(r, view)} disabled={busy}>
+                  {t("下書きに戻す", "Back to draft")}
                 </button>
               )}
               <button type="button" onClick={() => setEditing(r)} disabled={busy}>

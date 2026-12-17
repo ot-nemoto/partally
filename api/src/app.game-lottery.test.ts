@@ -82,6 +82,9 @@ describe("API", () => {
       expect(await pts()).toEqual([0, 0, 0, 0, 0]);
       t.randomInts = [3, 2, 1];
       await admin("POST", `/api/admin/games/${game.gameId}/open`);
+      // 前の参加は消えているので、もう一度参加する（#452）
+      expect((await admin("GET", "/api/admin/games")).body.games[0].answerCount).toBe(0);
+      for (const p of people.slice(0, 4)) expect((await enter(p)).status).toBe(200);
       const again = await admin("POST", `/api/admin/games/${game.gameId}/confirm`);
       expect(again.body.game.drawOrder).toEqual([a, b, c, d]);
       expect(await pts()).toEqual([0, 0, 0, 7, 0]);

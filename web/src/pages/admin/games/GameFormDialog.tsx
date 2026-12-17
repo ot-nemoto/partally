@@ -183,8 +183,8 @@ export function GameFormDialog(props: {
   const lockAnswer = ranked && game?.status === "confirmed";
   const rows = quiz ? choices : slots;
   const setRows = quiz ? setChoices : setSlots;
-  // 答えと食い違わないよう、クイズの選択肢を増やす・減らすのは、まだ答えが無い下書きの間だけ
-  const canChangeRows = !quiz || !game || (game.status === "draft" && game.storedAnswerCount === 0);
+  // 答えと食い違わないよう、クイズの選択肢を増やす・減らすのは、下書きの間だけ（下書きに戻すと答えは消える。#452）
+  const canChangeRows = !quiz || !game || game.status === "draft";
   const maxRows = quiz ? GAME_CHOICES_MAX : GAME_SLOTS_MAX;
   // 確定した結果入力は、最後の枠を消せない（入ったポイントが消えないように）
   const lastSlotLocked = format === "result" && game?.status === "confirmed";
@@ -605,8 +605,8 @@ export function GameFormDialog(props: {
                       title={
                         lastSlotLocked && rows.length <= minRows
                           ? t(
-                              "終了済みなので、最後の枠は消せません（先に終了を取り消してください）",
-                              "It’s ended, so the last slot can’t be deleted (undo ending first)",
+                              "終了済みなので、最後の枠は消せません（先に下書きに戻してください）",
+                              "It’s ended, so the last slot can’t be deleted (return it to draft first)",
                             )
                           : undefined
                       }
@@ -656,12 +656,12 @@ export function GameFormDialog(props: {
               <p className="muted small">
                 {majorityGame
                   ? t(
-                      "答えがある・開催した後は、選択肢の追加・削除はできません。文言と、多数派・少数派の点数は直せます（点数を直すと、終了した分も数え直します）。",
-                      "Once it has answers or has been started, choices can’t be added or deleted. You can still edit their text and the majority and minority points (changing points recounts ended games too).",
+                      "開催した後は、選択肢の追加・削除はできません（下書きに戻すとできます。答えは消えます）。文言と、多数派・少数派の点数は直せます（点数を直すと、終了した分も数え直します）。",
+                      "Once it has been started, choices can’t be added or deleted (return it to draft to do that; answers are removed). You can still edit their text and the majority and minority points (changing points recounts ended games too).",
                     )
                   : t(
-                      "答えがある・開催した後は、選択肢の追加・削除はできません。文言と点数は直せます（点数を直すと、終了した分も数え直します）。",
-                      "Once it has answers or has been started, choices can’t be added or deleted. You can still edit their text and points (changing points recounts ended games too).",
+                      "開催した後は、選択肢の追加・削除はできません（下書きに戻すとできます。答えは消えます）。文言と点数は直せます（点数を直すと、終了した分も数え直します）。",
+                      "Once it has been started, choices can’t be added or deleted (return it to draft to do that; answers are removed). You can still edit their text and points (changing points recounts ended games too).",
                     )}
               </p>
             )}
@@ -671,8 +671,8 @@ export function GameFormDialog(props: {
           {text.note}
           {lastSlotLocked &&
             t(
-              "終了済みなので、枠を全部は消せません（消すなら先に終了を取り消してください）。",
-              " It’s ended, so you can’t delete every slot (undo ending first).",
+              "終了済みなので、枠を全部は消せません（消すなら先に下書きに戻してください）。",
+              " It’s ended, so you can’t delete every slot (return it to draft first).",
             )}
           {game?.status === "confirmed" &&
             t(

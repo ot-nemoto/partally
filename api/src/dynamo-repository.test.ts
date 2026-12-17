@@ -1025,7 +1025,7 @@ describe("DynamoRepository", () => {
       });
       expect(items[1]!.Update).toMatchObject({
         Key: { PK: "GAME#G1", SK: "META" },
-        UpdateExpression: "SET #status = :to, updatedAt = :at, openedAt = :at",
+        UpdateExpression: "SET #status = :to, updatedAt = :at, openedAt = :at, answersFrom = :at",
         ConditionExpression: "#status = :from",
         ExpressionAttributeValues: { ":to": "open", ":from": "draft" },
       });
@@ -1306,7 +1306,9 @@ describe("DynamoRepository", () => {
         ExpressionAttributeValues: { ":at": "t3", ":confirmedAt": "t2" },
       });
       // 使わない値を渡すと DynamoDB が断るので、開始するゲームには終了の時刻を渡さない
-      expect(items[3]!.Update!.UpdateExpression).toBe("SET #status = :to, updatedAt = :at, openedAt = :at");
+      expect(items[3]!.Update!.UpdateExpression).toBe(
+        "SET #status = :to, updatedAt = :at, openedAt = :at, answersFrom = :at",
+      );
       expect(items[3]!.Update!.ExpressionAttributeValues).not.toHaveProperty(":confirmedAt");
     });
 
@@ -1371,6 +1373,41 @@ describe("DynamoRepository", () => {
         choiceId: "A",
       });
       expect(ddb.commandCalls(TransactWriteCommand)).toHaveLength(0);
+    });
+
+    it("前に開催したときの答えの消し漏れは、無いものとして上書きできる（#452）", async () => {
+      ddb.on(PutCommand).resolves({});
+      const answer = { gameId: "G1", userId: "u1", choiceId: "A", answeredAt: "t3" };
+      await repo.putGameAnswer(answer, { answeredAt: undefined, staleBefore: "t2" });
+      expect(ddb.commandCalls(PutCommand)[0]!.args[0].input).toMatchObject({
+        ConditionExpression: "attribute_not_exists(PK) OR answeredAt < :staleBefore",
+        ExpressionAttributeValues: { ":staleBefore": "t2" },
+      });
+    });
+
+    it("下書きに戻したゲームの答えは、戻した時刻までのものだけを、時刻を条件に消す。先に付け直されていたら残す（#452）", async () => {
+      const item = (userId: string, answeredAt: string) => ({
+        PK: `USER#${userId}`,
+        SK: "GANSWER#G1",
+        gameId: "G1",
+        userId,
+        answeredAt,
+      });
+      ddb.on(QueryCommand).resolves({ Items: [item("u1", "t1"), item("u2", "t2"), item("u3", "t4")] });
+      ddb
+        .on(DeleteCommand)
+        .resolvesOnce({})
+        .rejectsOnce(new ConditionalCheckFailedException({ message: "", $metadata: {} }));
+      await repo.clearGameAnswers("G1", "t3");
+      const inputs = ddb.commandCalls(DeleteCommand).map((call) => call.args[0].input);
+      expect(inputs.map((i) => i.Key)).toEqual([
+        { PK: "USER#u1", SK: "GANSWER#G1" },
+        { PK: "USER#u2", SK: "GANSWER#G1" },
+      ]);
+      expect(inputs[0]).toMatchObject({
+        ConditionExpression: "answeredAt <= :before",
+        ExpressionAttributeValues: { ":before": "t3" },
+      });
     });
 
     it("ドボンの答えは、選んだ選択肢の一覧のまま保存し、読み戻す", async () => {

@@ -519,6 +519,8 @@ export interface CurrentGameDto {
   imageUrl?: string;
   /** クイズ・ドボン・多数決の選択肢（画像があれば、その URL）。点数は返さない */
   choices: { choiceId: string; text: string; imageUrl?: string }[];
+  /** 開始した時刻。下書きに戻して開始し直したとき、画面が前の入力を残さないために使う（#452） */
+  openedAt?: string;
   /** クイズ・多数決で自分が選んでいる選択肢 */
   myChoiceId?: string;
   /** ドボンで自分が選んでいる選択肢（選択肢の順） */

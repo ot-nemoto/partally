@@ -19,9 +19,10 @@ import { RoundTimer } from "../../../components/RoundTimer";
 import { formatRecentTime } from "../../../format";
 import { type Lang, tr, useLang, useT } from "../../../i18n";
 import { ChallengePanel } from "./ChallengePanel";
+import { backToDraftMessage, erasedByFinish } from "./draftMessage";
 
 /**
- * ラウンドの操作（開始・次の問題へ・終了・ここで終了・下書きに戻す・終了の取り消し）と、その確認の文言・押せるかの決め方。
+ * ラウンドの操作（開始・次の問題へ・終了・ここで終了・下書きに戻す）と、その確認の文言・押せるかの決め方。
  * ラウンドの画面（Rounds.tsx）とスケジュールの画面（#381）で同じものを使う
  */
 
@@ -163,27 +164,12 @@ export function roundProblemTitle(r: RoundDto, view: RoundView): string {
         );
 }
 
-/** 終了した抽選があるラウンドを下書きに戻すと、引き直しになることの注意（無ければ空。#420）。dont は、発表した後にしないでほしいこと。
- * 終了した直後はゲームの一覧が古く、抽選がまだ開催中に見えることがあるので、ラウンドが終了していれば下書きでない抽選をすべて数える */
-function redrawNote(r: RoundDto, view: RoundView, dont: string): string {
-  const drawn = (g: GameDto) => (r.status === "confirmed" ? g.status !== "draft" : g.status === "confirmed");
-  return view.games.some((g) => g.format === "lottery" && drawn(g))
-    ? tr(
-        `抽選の結果も消え、開始し直してもう一度終了すると引き直しになります（発表した後は${dont}）。`,
-        ` The draw results are also removed, and starting and ending it again redraws (${dont}).`,
-      )
-    : "";
-}
-
-/** 代表チャレンジを始めているラウンドを下書きに戻すと、回答者を選び直すことの注意（無ければ空。#441） */
-function challengeNote(view: RoundView): string {
-  return view.games.some((g) => g.format === "challenge" && g.status !== "draft")
-    ? tr(
-        "代表チャレンジの回答者と判定も消え、選び直しになります。",
-        " Challenge responders and verdicts are also cleared, so you’ll choose again.",
-      )
-    : "";
-}
+/** 下書きに戻すと引き直しになる、終了した抽選があるか（#420）。終了した直後はゲームの一覧が古く、抽選がまだ開催中に見えることがあるので、
+ * ラウンドが終了していれば下書きでない抽選をすべて数える */
+const hasDrawnLottery = (r: RoundDto, view: RoundView) =>
+  view.games.some(
+    (g) => g.format === "lottery" && (r.status === "confirmed" ? g.status !== "draft" : g.status === "confirmed"),
+  );
 
 /**
  * ラウンドの操作。どれも確認してから送り、保存したラウンドを onSaved に渡し、最後に onChanged で読み直す。
@@ -259,8 +245,10 @@ export function useRoundActions(props: { onSaved: (round: RoundDto) => void; onC
     );
   };
   /** 途中で終える（「ここで終了」。#450）。そこまでの結果を残す。どの問題にポイントが入るかを確認に出す */
-  const finish = (r: RoundDto, view: RoundView) => {
+  const finish = async (r: RoundDto, view: RoundView) => {
     const { done, ends, drops, skipped } = view.finish;
+    setBusy(true);
+    const erased = await erasedByFinish(drops).finally(() => setBusy(false));
     const names = (games: GameDto[]) => games.map((g) => tr(`「${g.name}」`, `“${g.name}”`)).join(tr("", ", "));
     const lines = [
       done.length > 0 &&
@@ -274,10 +262,15 @@ export function useRoundActions(props: { onSaved: (round: RoundDto) => void; onC
           `• ${names(ends)}: ends with the current answers and awards points`,
         ),
       drops.length > 0 &&
-        tr(
-          `・出している${names(drops)}: 終了できないので、ポイントは入りません`,
-          `• ${names(drops)}: can’t end, so no points`,
-        ),
+        (erased
+          ? tr(
+              `・出している${names(drops)}: 終了できないので、ポイントは入らず、${erased}も消えます（元に戻せません）`,
+              `• ${names(drops)}: can’t end, so no points, and this removes ${erased} (can’t be undone)`,
+            )
+          : tr(
+              `・出している${names(drops)}: 終了できないので、ポイントは入りません`,
+              `• ${names(drops)}: can’t end, so no points`,
+            )),
       skipped.length > 0 &&
         tr(`・まだ出していない ${skipped.length} 問: 出さずに終わります`, `• ${skipped.length} not shown yet: skipped`),
     ].filter(Boolean);
@@ -290,40 +283,44 @@ export function useRoundActions(props: { onSaved: (round: RoundDto) => void; onC
       () => post(r, "finish", { currentGameId: view.progress.current?.gameId ?? null } satisfies FinishRoundRequest),
     );
   };
-  /** ラウンドと全問を下書きに戻す。1 問ずつ出すラウンドで終了した問題があれば、そのポイントも消える（#417） */
-  const toDraft = (r: RoundDto, view: RoundView) => {
+  /**
+   * ラウンドと全問を下書きに戻す（開催中・終了のどちらからも）。答えと参加も消え、最初の状態になる（#452）。
+   * 1 問ずつ出すラウンドで終了した問題があれば、そのポイントも消える（#417）
+   */
+  const toDraft = async (r: RoundDto, view: RoundView) => {
+    const ended = r.status === "confirmed";
     const done = view.sequential ? view.progress.done : 0;
-    const redraw =
-      redrawNote(r, view, tr("下書きに戻さないでください", "don’t do this after announcing")) + challengeNote(view);
-    return confirmed(
-      tr(
-        `「${r.name}」の全問を下書きに戻します。答えは残ります。${done > 0 ? `終了した ${done} 問で入ったポイントは消えます。` : ""}${redraw}よろしいですか？`,
-        `Return “${r.name}” and all its questions to draft? Answers are kept.${done > 0 ? ` The points from the ${done} ended ${done === 1 ? "question" : "questions"} are removed.` : ""}${redraw}`,
-      ),
-      // 見ている問題を送り、ほかの端末で先に進められていたら断ってもらう（知らせていないポイントを消さない。#420）
-      () =>
-        post(
-          r,
-          "stop",
-          view.sequential
-            ? ({ currentGameId: view.progress.current?.gameId ?? null } satisfies StopRoundRequest)
-            : undefined,
-        ),
-    );
-  };
-  const undo = (r: RoundDto, view: RoundView) => {
-    const redraw =
-      redrawNote(r, view, tr("取り消さないでください", "don’t undo after announcing")) + challengeNote(view);
-    return confirmed(
-      tr(
-        `「${r.name}」の終了を取り消して、全問を下書きに戻します。入ったポイントも消えます。${redraw}よろしいですか？`,
-        `Undo ending “${r.name}” and return all questions to draft? The awarded points are removed.${redraw}`,
-      ),
-      () => post(r, "unconfirm"),
+    setBusy(true);
+    const message = await backToDraftMessage({
+      name: r.name,
+      ended,
+      games: view.games,
+      round: true,
+      points: ended
+        ? tr("入ったポイント", "the awarded points")
+        : done > 0
+          ? tr(
+              `終了した ${done} 問で入ったポイント`,
+              `the points from the ${done} ended ${done === 1 ? "question" : "questions"}`,
+            )
+          : undefined,
+      redraw: hasDrawnLottery(r, view),
+    }).finally(() => setBusy(false));
+    return confirmed(message, () =>
+      ended
+        ? post(r, "unconfirm")
+        : // 見ている問題を送り、ほかの端末で先に進められていたら断ってもらう（知らせていないポイントを消さない。#420）
+          post(
+            r,
+            "stop",
+            view.sequential
+              ? ({ currentGameId: view.progress.current?.gameId ?? null } satisfies StopRoundRequest)
+              : undefined,
+          ),
     );
   };
 
-  return { busy, run, start, end, nextQuestion, finish, toDraft, undo };
+  return { busy, run, start, end, nextQuestion, finish, toDraft };
 }
 
 /**
@@ -437,7 +434,7 @@ export function RoundControls(props: {
 }
 
 /**
- * 開始中のラウンドをやめるときの操作。「下書きに戻す」（ポイントも消える）と、「ここで終了」（そこまでの結果を残す。#450）。
+ * 開始中のラウンドをやめるときの操作。「下書きに戻す」（ポイントも答えも消える）と、「ここで終了」（そこまでの結果を残す。#450）。
  * ラウンドのカードとスケジュールの画面のダイアログで同じものを出す
  */
 export function RoundStopButtons(props: {

@@ -186,6 +186,8 @@ export interface GameRecord {
   updatedAt: string;
   /** 最後に開催した時刻 */
   openedAt?: string;
+  /** この時刻からの答えだけを数える（最後に開始した時刻。#452）。記録する前に開始したゲームには無く、すべて数える */
+  answersFrom?: string;
   /** 確定した時刻。確定を取り消すと消える */
   confirmedAt?: string;
 }
@@ -221,7 +223,7 @@ export interface OpenState {
 /**
  * 1 問ずつ出すラウンドを 1 歩進めるときに変えるもの。ラウンド・ゲーム・開催中の印を 1 回でまとめて変える。
  * 印は put（無いことを条件に作る）・set（このラウンドの印で、出しているゲームが expect のときだけ gameIds を変える）・
- * delete（同じ条件で消す）・keep（印に触れない。開始中でないラウンドの、終了の取り消しに使う）のどれか。
+ * delete（同じ条件で消す）・keep（印に触れない。終了したラウンドを下書きに戻すときに使う）のどれか。
  * 問題を出すと、ラウンドの questionOpenedAt も変える
  */
 export interface RoundStep {
@@ -314,6 +316,8 @@ export interface ChallengeJudgement {
 export interface GameAnswerExpectation {
   answeredAt: string | undefined;
   missCount?: number | undefined;
+  /** answeredAt が undefined のとき、この時刻より前の答え（前に開催したときの消し漏れ。#452）は無いものとして上書きする */
+  staleBefore?: string | undefined;
 }
 
 /** 管理者のログインを 1 回試す分を数えるときの値（数え方は api/src/admin-login-limit.ts） */
@@ -697,6 +701,11 @@ export interface Repository {
   ): Promise<GameAnswerRecord | undefined>;
   listGameAnswersByUser(userId: string): Promise<GameAnswerRecord[]>;
   listGameAnswersByGame(gameId: string): Promise<GameAnswerRecord[]>;
+  /**
+   * 下書きに戻したゲームの答えを消す（before までに付いた答えだけ。すぐに開始し直した後の新しい答えは消さない。#452）。
+   * 一覧の遅れで消し漏れることがあるので、数えるかどうかは currentAnswers で決める
+   */
+  clearGameAnswers(gameId: string, before: string): Promise<void>;
 
   // ---- 設定 ----
 

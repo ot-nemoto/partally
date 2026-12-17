@@ -97,7 +97,7 @@ export function Game() {
     return (
       <>
         {timer}
-        <GameItem key={games[0]!.gameId} game={games[0]!} />
+        <GameItem key={itemKey(games[0]!)} game={games[0]!} />
       </>
     );
   }
@@ -122,7 +122,7 @@ export function Game() {
       )}
       <ol className="round-games" ref={listRef}>
         {games.map((game, i) => (
-          <li key={game.gameId} className="round-game" data-game-id={game.gameId}>
+          <li key={itemKey(game)} className="round-game" data-game-id={game.gameId}>
             <GameItem game={game} number={i + 1} onUndecidedChange={changeUndecided} onDecided={setDecided} />
           </li>
         ))}
@@ -130,6 +130,9 @@ export function Game() {
     </>
   );
 }
+
+/** 下書きに戻して開始し直した問題は、前の入力や表示を残さないよう作り直す（#452） */
+const itemKey = (game: CurrentGameDto) => `${game.gameId}:${game.openedAt ?? ""}`;
 
 /** 1 問分。送っている間・誤りは問題ごとに持つ */
 function GameItem(props: {

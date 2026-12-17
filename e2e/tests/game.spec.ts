@@ -162,7 +162,9 @@ test.describe("ゲーム共通", () => {
     await expect(admin.post(`/admin/games/${other.gameId}/open`)).rejects.toThrow(CONFLICT);
   });
 
-  test("P1 下書きに戻しても答えは残り、開始し直しても答え直せない", async ({ browser }) => {
+  test("P1 下書きに戻すと答えが消え、開始し直すと、画面を開いたままの参加者も初めから答え直せる（#452）", async ({
+    browser,
+  }) => {
     const a = await participant(browser, admin, "戻す 一郎");
     const quiz = await createQuiz("下書きに戻す問題");
     await admin.post(`/admin/games/${quiz.gameId}/open`);
@@ -175,37 +177,51 @@ test.describe("ゲーム共通", () => {
     await adm.goto("/admin/games");
     const card = gameCard(adm, quiz.name);
     await card.getByRole("button", { name: "下書きに戻す" }).click();
+    // 消える人数と、元に戻せないことを知らせる
+    const confirm = adm.locator("dialog.confirm-dialog[open]");
+    await expect(confirm).toContainText(`「${quiz.name}」の開催をやめて、下書きに戻します。`);
+    await expect(confirm).toContainText("1 人の答えが消えます。");
+    await expect(confirm).toContainText("元に戻せません。");
     await acceptConfirm(adm);
     await expect(card.locator(".status")).toHaveText("下書き");
-    expect((await getGame(quiz.gameId)).storedAnswerCount).toBe(1);
+    expect((await getGame(quiz.gameId)).storedAnswerCount).toBe(0);
 
-    // 開始し直すと、前の答えのまま（選び直せない）
-    await card.getByRole("button", { name: "開始" }).click();
-    await expect(card.locator(".status")).toHaveText("開催中");
-    await a.page.goto("/game");
-    await expect(a.page.getByRole("button", { name: "北海道", exact: true })).toHaveAttribute("aria-pressed", "true");
-    await expect(a.page.getByRole("button", { name: "沖縄", exact: true })).toBeDisabled();
-    await expect(a.page.locator(".game-done-stamp")).toBeVisible();
-    await expect(a.page.getByRole("button", { name: "決定" })).toHaveCount(0);
-
-    // 幹事の「回答者を見る」に、選択肢ごとの点数・人数と、選んだ人が出る
-    await card.getByRole("button", { name: "回答者を見る" }).click();
-    const answers = adm.locator("dialog.game-dialog[open]");
-    const chosen = answers.locator(".quiz-result", { hasText: "北海道" });
-    await expect(chosen).toContainText("10 点・1 人");
-    await expect(chosen).toContainText(a.user.name);
-    await expect(answers.locator(".quiz-result", { hasText: "沖縄" })).toContainText("0 点・0 人");
-    await answers.getByRole("button", { name: "閉じる" }).click();
-
-    // 答えがある（開催した）クイズは、選択肢を足したり消したりできず、案内が出る
+    // 下書きに戻したクイズは、選択肢を足したり消したりできる
     await card.getByRole("button", { name: "編集" }).click();
     const form = adm.locator("dialog.game-dialog[open]");
-    await expect(form).toContainText("答えがある・開催した後は、選択肢の追加・削除はできません。");
+    await expect(form.getByRole("button", { name: "選択肢を追加" })).toBeVisible();
+    await form.getByRole("button", { name: "キャンセル" }).click();
+
+    // 開始し直すと、前の答えは残っておらず、画面を開いたままでも別の答えを選べる
+    await card.getByRole("button", { name: "開始" }).click();
+    await expect(card.locator(".status")).toHaveText("開催中");
+    const hokkaido = a.page.getByRole("button", { name: "北海道", exact: true });
+    await expect(hokkaido).toHaveAttribute("aria-pressed", "false", { timeout: 15_000 });
+    await expect(a.page.locator(".game-done-stamp")).toHaveCount(0);
+    await a.page.getByRole("button", { name: "沖縄", exact: true }).click();
+    await a.page.getByRole("button", { name: "決定" }).click();
+    await expect(a.page.locator(".game-done-stamp")).toBeVisible();
+
+    // 幹事の「回答者を見る」に、選択肢ごとの点数・人数と、選んだ人が出る（ボタンは、答えが入った後に一覧を読み直すと出る）
+    await adm.reload();
+    await card.getByRole("button", { name: "回答者を見る" }).click();
+    const answers = adm.locator("dialog.game-dialog[open]");
+    const chosen = answers.locator(".quiz-result", { hasText: "沖縄" });
+    await expect(chosen).toContainText("0 点・1 人");
+    await expect(chosen).toContainText(a.user.name);
+    await expect(answers.locator(".quiz-result", { hasText: "北海道" })).toContainText("10 点・0 人");
+    await answers.getByRole("button", { name: "閉じる" }).click();
+
+    // 開催した後のクイズは、選択肢を足したり消したりできず、案内が出る
+    await card.getByRole("button", { name: "編集" }).click();
+    await expect(form).toContainText("開催した後は、選択肢の追加・削除はできません");
     await expect(form.getByRole("button", { name: "選択肢を追加" })).toHaveCount(0);
     await expect(form.getByRole("button", { name: /^選択肢 \d+ を削除$/ })).toHaveCount(0);
   });
 
-  test("P1 終了を取り消すとポイントが消え、もう一度終了すると、その時刻で入り直す", async ({ browser }) => {
+  test("P1 終了したゲームを下書きに戻すと、ポイントも答えも消え、開始し直して答えた分だけが、終了し直した時刻で入る（#452）", async ({
+    browser,
+  }) => {
     const a = await participant(browser, admin, "取消 二郎");
     const quiz = await createQuiz("取り消す問題");
     await admin.post(`/admin/games/${quiz.gameId}/open`);
@@ -218,15 +234,20 @@ test.describe("ゲーム共通", () => {
     const { page: adm } = await adminPage(browser);
     await adm.goto("/admin/games");
     const card = gameCard(adm, quiz.name);
-    await card.getByRole("button", { name: "終了を取り消す" }).click();
+    await card.getByRole("button", { name: "下書きに戻す" }).click();
+    const confirm = adm.locator("dialog.confirm-dialog[open]");
+    await expect(confirm).toContainText(`「${quiz.name}」の結果を消して、下書きに戻します。`);
+    await expect(confirm).toContainText("入ったポイントと、1 人の答えが消えます。");
     await acceptConfirm(adm);
     await expect(card.locator(".status")).toHaveText("下書き");
     expect(await homePoints(a.page)).toBe(0);
     // 点数が入ったものの一覧（.game-awards）からも消える（ほかに無ければ、一覧ごと出ない）
     await expect(a.page.getByText(quiz.name)).toHaveCount(0);
 
-    // もう一度開始して終了すると、答えはそのままで、終了した時刻でポイントが入る
+    // もう一度開始して答え直し、終了すると、その時刻でポイントが入る
     await card.getByRole("button", { name: "開始" }).click();
+    await expect(card.locator(".status")).toHaveText("開催中");
+    await answer(a.page, quiz.gameId, { choiceId: hokkaido.choiceId });
     await card.getByRole("button", { name: "終了" }).click();
     await acceptConfirm(adm);
     await expect(card.locator(".status")).toHaveText("終了");
@@ -304,20 +325,24 @@ test.describe("ラウンド", () => {
     await expect(items.nth(0).locator(".game-done-stamp")).toBeVisible();
     await expect(items.nth(1).getByRole("button", { name: "決定" })).toBeVisible();
 
-    // 画面から下書きに戻すと全問が下書きに戻り、開始し直しても答えは残る
+    // 画面から下書きに戻すと全問が下書きに戻り、答えも消える
     await rCard.getByRole("button", { name: "下書きに戻す" }).click();
+    await expect(adm.locator("dialog.confirm-dialog[open]")).toContainText("のべ 1 人分の答えが消えます。");
     await acceptConfirm(adm);
     await expect(rCard.locator(".status")).toHaveText("下書き");
     expect([(await getGame(q1.gameId)).status, (await getGame(q2.gameId)).status]).toEqual(["draft", "draft"]);
+    expect((await getGame(q1.gameId)).storedAnswerCount).toBe(0);
     await rCard.getByRole("button", { name: "開始" }).click();
     await acceptConfirm(adm);
     await expect(rCard.locator(".status")).toHaveText("開催中");
     await a.page.goto("/");
-    await expect(banner).toContainText(`${round.name}・2 問中 1 問回答済み`, { timeout: 15_000 });
+    await expect(banner).toContainText(`${round.name}・2 問中 0 問回答済み`, { timeout: 15_000 });
     await banner.click();
-    await items.nth(1).getByRole("button", { name: "北海道", exact: true }).click();
-    await items.nth(1).getByRole("button", { name: "決定" }).click();
-    await expect(items.nth(1).locator(".game-done-stamp")).toBeVisible();
+    for (const i of [0, 1]) {
+      await items.nth(i).getByRole("button", { name: "北海道", exact: true }).click();
+      await items.nth(i).getByRole("button", { name: "決定" }).click();
+      await expect(items.nth(i).locator(".game-done-stamp")).toBeVisible();
+    }
 
     // まとめて終了すると、全問が同じ時刻に終わり、両方の点数が入る
     await rCard.getByRole("button", { name: "終了" }).click();
@@ -328,8 +353,8 @@ test.describe("ラウンド", () => {
     expect(g1.confirmedAt).toBe(g2.confirmedAt);
     expect(await homePoints(a.page)).toBe(15);
 
-    // 画面から終了を取り消すと、全問が下書きに戻り、入ったポイントが消える
-    await rCard.getByRole("button", { name: "終了を取り消す" }).click();
+    // 終了したラウンドを画面から下書きに戻すと、全問が下書きに戻り、入ったポイントが消える
+    await rCard.getByRole("button", { name: "下書きに戻す" }).click();
     await acceptConfirm(adm);
     await expect(rCard.locator(".status")).toHaveText("下書き");
     expect([(await getGame(q1.gameId)).status, (await getGame(q2.gameId)).status]).toEqual(["draft", "draft"]);
@@ -580,7 +605,7 @@ test.describe("ラウンド", () => {
     expect(g1.confirmedAt).not.toBe(g2.confirmedAt);
   });
 
-  test("P1 1 問ずつ出すラウンドを問題の途中で下書きに戻すと、ラウンドと全問が下書きに戻ってポイントも消え、開始し直すと 1 問目から出て答えは残る（#417）", async ({
+  test("P1 1 問ずつ出すラウンドを問題の途中で下書きに戻すと、ラウンドと全問が下書きに戻ってポイントも答えも消え、開始し直すと 1 問目から出る（#417・#452）", async ({
     browser,
   }) => {
     const a = await participant(browser, admin, "順番 六郎");
@@ -606,16 +631,22 @@ test.describe("ラウンド", () => {
     // 1 問目の途中で下書きに戻す: 終了した問題が無いので、ポイントのことは出ない
     await expect(header).toContainText("2 問中 1 問目を出しています");
     await pause.click();
-    await expect(confirm).toContainText(`「${round.name}」の全問を下書きに戻します。答えは残ります。`);
+    await expect(confirm).toContainText(`「${round.name}」の開催をやめて、全問を下書きに戻します。`);
+    await expect(confirm).toContainText("のべ 1 人分の答えが消えます。");
     await expect(confirm).not.toContainText("ポイント");
     await acceptConfirm(adm);
     await expect(header.locator(".status")).toHaveText("下書き");
     expect((await getGame(q1.gameId)).status).toBe("draft");
 
-    // 開始し直すと 1 問目から出て、答えは残っている
+    // 開始し直すと 1 問目から出る。前の答えは消えているので、答え直す
     await rCard.getByRole("button", { name: "開始" }).click();
     await acceptConfirm(adm);
     await expect(header).toContainText("2 問中 1 問目を出しています");
+    expect((await getGame(q1.gameId)).storedAnswerCount).toBe(0);
+    await a.page.goto("/game");
+    await a.page.getByRole("button", { name: "北海道", exact: true }).click();
+    await a.page.getByRole("button", { name: "決定" }).click();
+    await expect(a.page.locator(".game-done-stamp")).toBeVisible();
     await rCard.getByRole("button", { name: "次の問題へ" }).click();
     await acceptConfirm(adm);
     await expect(header).toContainText("2 問中 2 問目を出しています");
@@ -623,7 +654,7 @@ test.describe("ラウンド", () => {
 
     // 2 問目の途中で下書きに戻す: 1 回でラウンドと全問が下書きに戻り、終了した 1 問目のポイントも消える（確認で知らせる）
     await pause.click();
-    await expect(confirm).toContainText("終了した 1 問で入ったポイントは消えます。");
+    await expect(confirm).toContainText("終了した 1 問で入ったポイントと、のべ 1 人分の答えが消えます。");
     await expect(confirm).not.toContainText("引き直し");
     await acceptConfirm(adm);
     await expect(header.locator(".status")).toHaveText("下書き");
@@ -632,7 +663,7 @@ test.describe("ラウンド", () => {
     expect(await homePoints(a.page)).toBe(0);
   });
 
-  test("P1 ラウンドを途中で「ここで終了」すると、そこまでのポイントが残り、出していない問題は参加者にもゲームの結果にも出ない。終了の取り消しで全問が下書きに戻る（#450）", async ({
+  test("P1 ラウンドを途中で「ここで終了」すると、そこまでのポイントが残り、出していない問題は参加者にもゲームの結果にも出ない。下書きに戻すと全問が下書きに戻る（#450）", async ({
     browser,
   }) => {
     const a = await participant(browser, admin, "切り上げ 一郎");
@@ -707,14 +738,41 @@ test.describe("ラウンド", () => {
       await admin.put("/admin/settings", settings);
     }
 
-    await rCard.getByRole("button", { name: "終了を取り消す" }).click();
+    await rCard.getByRole("button", { name: "下書きに戻す" }).click();
     await acceptConfirm(adm);
     await expect(header.locator(".status")).toHaveText("下書き");
     expect([(await getGame(q1.gameId)).status, (await getGame(q2.gameId)).status]).toEqual(["draft", "draft"]);
     expect(await homePoints(a.page)).toBe(0);
   });
 
-  test("P2 古い画面からラウンドを下書きに戻そうとすると断って読み直し、終了した抽選があれば、下書きに戻すときと終了の取り消しの確認に引き直しになることが出る（#420）", async ({
+  test("P2 終了できない問題があるラウンドを「ここで終了」すると、その問題の答えが消えることと、元に戻せないことが確認に出る（#452）", async ({
+    browser,
+  }) => {
+    const a = await participant(browser, admin, "切り上げ 二郎");
+    const quiz = await createQuiz("終われる問題", 10);
+    const number = await createGame({ format: "number", name: "正解の数が無い問題" });
+    const { round } = await admin.post("/admin/rounds", {
+      name: unique("まとめて切り上げ"),
+      gameIds: [quiz.gameId, number.gameId],
+    });
+    await admin.post(`/admin/rounds/${round.roundId}/open`);
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/games/rounds");
+    const rCard = roundCard(adm, round.name);
+    await expect(rCard.locator("header .status")).toHaveText("開催中");
+    // 管理画面を開いた後に届いた答えも、確認の数に入る
+    await answer(a.page, number.gameId, { value: 50 });
+    await waitForAnswers(admin, number.gameId, (answers) => answers.length === 1);
+    await rCard.getByRole("button", { name: "ここで終了" }).click();
+    await expect(adm.locator("dialog.confirm-dialog[open]")).toContainText(
+      `出している「${number.name}」: 終了できないので、ポイントは入らず、1 人の答えも消えます（元に戻せません）`,
+    );
+    await acceptConfirm(adm);
+    await expect(rCard.locator("header .status")).toHaveText("終了");
+    expect(await getGame(number.gameId)).toMatchObject({ status: "draft", storedAnswerCount: 0 });
+  });
+
+  test("P2 古い画面からラウンドを下書きに戻そうとすると断って読み直し、終了した抽選があれば、確認に引き直しになることが出る（#420）", async ({
     browser,
   }) => {
     const lottery = await createGame({ format: "lottery", name: "戻す抽選", ranks: [{ from: 1, to: 1, points: 30 }] });
@@ -752,12 +810,12 @@ test.describe("ラウンド", () => {
 
     // もう一度押すと、ポイントが消えることと引き直しになることが出る
     await pause.click();
-    await expect(confirm).toContainText("終了した 1 問で入ったポイントは消えます。");
+    await expect(confirm).toContainText("終了した 1 問で入ったポイントが消えます。");
     await expect(confirm).toContainText("引き直しになります（発表した後は下書きに戻さないでください）");
     await acceptConfirm(adm);
     await expect(header.locator(".status")).toHaveText("下書き");
 
-    // 最後まで終えたラウンドの終了の取り消しでも、引き直しになることが出る
+    // 最後まで終えたラウンドを下書きに戻すときも、引き直しになることが出る
     await admin.post(`/admin/rounds/${round.roundId}/open`);
     await admin.post(`/admin/rounds/${round.roundId}/next`, { currentGameId: lottery.gameId });
     await admin.post(`/admin/rounds/${round.roundId}/confirm`);
@@ -770,8 +828,8 @@ test.describe("ラウンド", () => {
     });
     await adm.reload();
     await expect(header.locator(".status")).toHaveText("終了");
-    await rCard.getByRole("button", { name: "終了を取り消す" }).click();
-    await expect(confirm).toContainText("引き直しになります（発表した後は取り消さないでください）");
+    await rCard.getByRole("button", { name: "下書きに戻す" }).click();
+    await expect(confirm).toContainText("引き直しになります（発表した後は下書きに戻さないでください）");
     // 差し替えの途中でテストが終わって失敗しないよう、終わるのを待ってやめる
     await adm.unrouteAll({ behavior: "wait" });
     await acceptConfirm(adm);
@@ -875,7 +933,7 @@ test.describe("ラウンド", () => {
     await expect(rCard.locator("header .status")).toHaveText("開催中");
   });
 
-  test("P1 1 問ずつ出すラウンドの制限時間は 1 問ごとで、時間になると参加者と管理画面が次の問題に自動で切り替わり、最後の問題で終わる。終了の取り消しで全部戻る。30 秒から決められる（#421・#444）", async ({
+  test("P1 1 問ずつ出すラウンドの制限時間は 1 問ごとで、時間になると参加者と管理画面が次の問題に自動で切り替わり、最後の問題で終わる。下書きに戻すと全部戻る。30 秒から決められる（#421・#444）", async ({
     browser,
   }) => {
     // 1 問ごとに 30 秒、2 問分待つ
@@ -976,8 +1034,8 @@ test.describe("ラウンド", () => {
     await admin.post(`/admin/games/${other.gameId}/open`);
     await admin.post(`/admin/games/${other.gameId}/stop`);
 
-    // 終了の取り消しで、ラウンドと全問が下書きに戻る
-    await rCard.getByRole("button", { name: "終了を取り消す" }).click();
+    // 終了したラウンドを下書きに戻すと、全問が下書きに戻る
+    await rCard.getByRole("button", { name: "下書きに戻す" }).click();
     await acceptConfirm(adm);
     await expect(rCard.locator("header .status")).toHaveText("下書き");
     expect([(await getGame(q1.gameId)).status, (await getGame(q2.gameId)).status]).toEqual(["draft", "draft"]);
@@ -1584,7 +1642,7 @@ test.describe("形式別", () => {
     await admin.post(`/admin/games/${game.gameId}/confirm`);
   });
 
-  test("P1 抽選：参加は 1 回だけで、終了で当選が決まり、幹事には順番と抽選に入らなかった人が出て、取り消すと引き直しになる", async ({
+  test("P1 抽選：参加は 1 回だけで、終了で当選が決まり、幹事には順番と抽選に入らなかった人が出て、下書きに戻すと引き直しになる", async ({
     browser,
   }) => {
     const a = await participant(browser, admin, unique("抽選 一郎"));
@@ -1642,12 +1700,14 @@ test.describe("形式別", () => {
     await expect(awardOf(first.page, game.name)).toContainText("1 等に当選");
     await expect(awardOf(first.page, game.name)).toContainText("+30");
 
-    // 終了を取り消すときは、引き直しになることを知らせる。取り消すと順番も消える
-    await card.getByRole("button", { name: "終了を取り消す" }).click();
+    // 下書きに戻すときは、引き直しになることを知らせる。戻すと順番も参加も消える
+    await card.getByRole("button", { name: "下書きに戻す" }).click();
     await expect(adm.locator("dialog.confirm-dialog[open]")).toContainText("引き直しになります");
     await acceptConfirm(adm);
     await expect(card.locator(".status")).toHaveText("下書き");
-    expect((await mustGetGame(game.gameId)).drawOrder).toBeFalsy();
+    const reset = await mustGetGame(game.gameId);
+    expect(reset.drawOrder).toBeFalsy();
+    expect(reset.storedAnswerCount).toBe(0);
   });
 
   test("P1 ドボン：選択肢をいくつでも選んで決定し、当たりだけなら点数の合計、外れを 1 つでも選ぶと 0 点（ドボン）になる", async ({
@@ -2083,13 +2143,13 @@ test.describe("形式別", () => {
       await expect(rows(g2.name)).toHaveText(new RegExp(`^回答者.*一郎.*◯ 正解あなた${own2}$`));
     }
 
-    // 終了の取り消しの確認に、回答者の選び直しになることが出る
-    await rCard.getByRole("button", { name: "終了を取り消す" }).click();
-    await expect(confirm).toContainText("代表チャレンジの回答者と判定も消え、選び直しになります。");
+    // 下書きに戻す確認に、回答者と判定も消えることが出る
+    await rCard.getByRole("button", { name: "下書きに戻す" }).click();
+    await expect(confirm).toContainText("代表チャレンジの回答者と判定も消えます。");
     await confirm.getByRole("button", { name: "キャンセル" }).click();
   });
 
-  test("P1 代表チャレンジの「回答者を見る」には、承認の前は希望者が押した順に、承認した後は回答者と観客が出て、下書きに戻すと参加は残って選び直しになる（#433）", async ({
+  test("P1 代表チャレンジの「回答者を見る」には、承認の前は希望者が押した順に、承認した後は回答者と観客が出て、終了して下書きに戻すと、参加も消えて初めから募集する（#433・#452）", async ({
     browser,
   }) => {
     const a = await participant(browser, admin, unique("代表を見る 一郎"));
@@ -2128,19 +2188,32 @@ test.describe("形式別", () => {
     await expect(section("回答者の希望者（押した順）")).toHaveCount(0);
     await dialog.getByRole("button", { name: "閉じる" }).click();
 
-    // 下書きに戻すと、参加は残り、回答者は選び直しになる（ほかの形式と違う）
+    // 正解で終了してから下書きに戻すと、回答者・判定・参加がすべて消える
     const card = gameCard(adm, game.name);
+    await admin.post(`/admin/games/${game.gameId}/judge`, {
+      verdict: "correct",
+      responderId: a.user.userId,
+      currentVerdict: null,
+    });
+    await adm.reload();
+    await expect(card.locator(".status")).toHaveText("終了");
+    await b.page.goto("/game");
     await card.getByRole("button", { name: "下書きに戻す" }).click();
-    await expect(adm.locator("dialog.confirm-dialog[open]")).toContainText(
-      "参加は残りますが、回答者は選び直しになります。",
-    );
+    const confirm = adm.locator("dialog.confirm-dialog[open]");
+    await expect(confirm).toContainText("入ったポイントと、3 人の参加が消えます。");
+    await expect(confirm).toContainText("代表チャレンジの回答者と判定も消えます。");
     await acceptConfirm(adm);
     await expect(card.locator(".status")).toHaveText("下書き");
+
+    // 開始し直すと、前の希望者は残っておらず、参加者の画面も参加する前に戻る
     await card.getByRole("button", { name: "開始" }).click();
-    const candidates = card.locator(".game-challenge-candidates li");
-    await expect(candidates).toHaveCount(2);
-    await expect(candidates.nth(0)).toContainText(b.user.name);
-    await expect(candidates.nth(1)).toContainText(a.user.name);
+    await expect(card.locator(".status")).toHaveText("開催中");
+    await expect(card.locator(".game-challenge-candidates li")).toHaveCount(0);
+    const volunteer = b.page.getByRole("button", { name: /回答者として参加/ });
+    await expect(volunteer).toHaveAttribute("aria-pressed", "false", { timeout: 15_000 });
+    await volunteer.click();
+    await expect(card.locator(".game-challenge-candidates li")).toHaveCount(1, { timeout: 15_000 });
+    await expect(card.locator(".game-challenge-candidates li")).toContainText(b.user.name);
   });
 
   test("P2 「回答者を見る」は、終了の前でも見られる：数値予想は正解の数が無ければ答えの小さい順、抽選は参加した人、合言葉は直した後に合わなくなった人数が出る（#433）", async ({

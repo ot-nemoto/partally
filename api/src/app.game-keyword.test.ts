@@ -238,10 +238,10 @@ describe("API", () => {
         baseUpdatedAt: latest.updatedAt,
       });
       expect((await a.request("GET", "/api/game/current")).body.game.myKeywordAttemptsLeft).toBe(1);
-      // 下書きに戻しても、不正解の回数は残る
+      // 下書きに戻すと、不正解の回数も消える（#452）
       expect((await admin("POST", `/api/admin/games/${game.gameId}/stop`)).status).toBe(200);
       expect((await admin("POST", `/api/admin/games/${game.gameId}/open`)).status).toBe(200);
-      expect((await a.request("GET", "/api/game/current")).body.game.myKeywordAttemptsLeft).toBe(1);
+      expect((await a.request("GET", "/api/game/current")).body.game.myKeywordAttemptsLeft).toBe(3);
     });
 
     it("合言葉を直した後に不正解を送っても、直す前の正解は残り、合言葉を戻すとまた数える", async () => {
@@ -336,7 +336,7 @@ describe("API", () => {
       // 1 回目の保存の直前に、別の送信の正解が先に保存された
       const put = t.repo.putGameAnswer.bind(t.repo);
       const spy = vi.spyOn(t.repo, "putGameAnswer").mockImplementationOnce(async (answer, expected) => {
-        await put({ ...answer, answeredAt: "2000-01-01T00:00:00.000Z" });
+        await put({ ...answer, answeredAt: "2099-01-01T00:00:00.000Z" });
         return put(answer, expected);
       });
       try {
@@ -347,7 +347,7 @@ describe("API", () => {
         spy.mockRestore();
       }
       // 先に保存された正解の時刻のまま
-      expect((await t.repo.getGameAnswer(a.userId, game.gameId))?.answeredAt).toBe("2000-01-01T00:00:00.000Z");
+      expect((await t.repo.getGameAnswer(a.userId, game.gameId))?.answeredAt).toBe("2099-01-01T00:00:00.000Z");
     });
 
     it("入力の検証と、範囲が無いと確定できないこと", async () => {
