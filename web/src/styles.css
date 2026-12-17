@@ -1778,6 +1778,12 @@ textarea {
   color: var(--accent-text);
 }
 
+/* 判定した、出題中の代表チャレンジ（#468）。出題中・終了と見分けられる緑 */
+.status-answered {
+  background: var(--schedule-green);
+  color: var(--surface);
+}
+
 .quiz-admin-choices {
   display: flex;
   flex-direction: column;

@@ -19,7 +19,14 @@ import { Modal } from "../../../components/Modal";
 import { NumberField } from "../../../components/NumberField";
 import { tr, useLang, useT } from "../../../i18n";
 import { FORMAT_ICON } from "./formats";
-import { RoundChallenge, RoundControls, RoundStopButtons, roundView, useRoundActions } from "./roundActions";
+import {
+  RoundChallenge,
+  RoundControls,
+  RoundGameMark,
+  RoundStopButtons,
+  roundView,
+  useRoundActions,
+} from "./roundActions";
 
 /**
  * 制限時間の「秒」の欄に入れられる数。90 と入れたら 1 分 30 秒とみなす。範囲は分と合わせて確かめ、外れたら理由を出す。
@@ -150,11 +157,7 @@ export function RoundsSection(props: {
                           {t(`（${gameFormatLabel(g.format, lang)}）`, ` (${gameFormatLabel(g.format, lang)})`)}
                         </span>
                         {/* 1 問ずつ出すときと途中で終えたときは、どの問題を出している・終了したかを並びに出す */}
-                        {view.markOf(g) && (
-                          <span className={`status status-${g.status} small`}>
-                            {g.status === "open" ? t("出題中", "Live") : t("終了", "Ended")}
-                          </span>
-                        )}
+                        <RoundGameMark mark={view.markOf(g)} />
                       </span>
                       <span className="round-game-actions">
                         <button
