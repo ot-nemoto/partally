@@ -75,10 +75,11 @@ export function AdminResults() {
   /**
    * Ranking・Trend と同じ開始時刻（設定の rankingFromTime。#400）からのランキングを読み、イベントを終了した時刻で切って、
    * 推移の再生から始める（#475。いつ押しても、終了した時刻で止まる）。景品は全期間の順位で渡すので、
-   * 開始時刻を指定している間は添えない（Ranking と同じ）。景品は読めなくても発表する
+   * 開始時刻を指定している間は添えない（Ranking と同じ）。景品は読めなくても発表する。
+   * 設定は、終了するときに読んだもの（saved）があれば使い回す（読み直しの失敗で、終了の直後の発表が止まらないように）
    */
-  async function play(end: string) {
-    const { settings } = await api<SettingsResponse>("GET", "/admin/settings");
+  async function play(end: string, saved?: SettingsResponse["settings"]) {
+    const settings = saved ?? (await api<SettingsResponse>("GET", "/admin/settings")).settings;
     const from = rankingFromOf(settings.rankingFromTime, settings.scheduleDate);
     const [ranking, prizes] = await Promise.all([
       api<RankingResponse>("GET", from ? `/admin/ranking?from=${encodeURIComponent(from)}` : "/admin/ranking"),
@@ -125,7 +126,7 @@ export function AdminResults() {
       if (!(await confirmDialog(question))) return;
       const res = await api<EventStateResponse>("POST", "/admin/event/end");
       setEndedAt(res.endedAt ?? null);
-      if (res.endedAt) await play(res.endedAt);
+      if (res.endedAt) await play(res.endedAt, saved);
     });
   }
 
