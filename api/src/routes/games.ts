@@ -668,8 +668,10 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       minorityPoints: body.data.minorityPoints ?? 0,
       responderPoints: body.data.responderPoints ?? 0,
       audiencePoints: body.data.audiencePoints ?? 0,
-      // 全員を観客にしないときだけ持つ（無ければオン。#457）
-      audienceAll: body.data.audienceAll === false ? (false as const) : undefined,
+      // 全員を観客にしないときだけ持つ（無ければオン。#457）。開始した後は変えられないので、保存済みのまま
+      // （この機能より前に判定したゲームは画面にオフと返すので、送られた値で設定を書き換えない）
+      audienceAll:
+        game.status !== "draft" ? game.audienceAll : body.data.audienceAll === false ? (false as const) : undefined,
       keyword: body.data.keyword,
       keywordAliases: body.data.keywordAliases ?? [],
       keywordMaxAttempts: body.data.keywordMaxAttempts,
@@ -825,9 +827,12 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
   const audienceNow = async (responderId: string) =>
     (await repo.listUsers()).filter((u) => u.status === "active" && u.userId !== responderId).map((u) => u.userId);
 
-  /** 判定するときに保存する観客の一覧。全員を観客にしないゲームと、もう一覧があるゲームでは無し（#457） */
+  /**
+   * 判定するときに保存する観客の一覧。全員を観客にしないゲーム、もう一覧があるゲームと、この機能より前に判定したゲーム
+   * （判定を直しても、押した人だけを観客のまま数える）では無し（#457）
+   */
   const audienceToSave = async (game: GameRecord, responderId: string) =>
-    game.audienceAll === false || game.audienceIds !== undefined ? undefined : audienceNow(responderId);
+    isAudienceAll(game) && game.audienceIds === undefined ? audienceNow(responderId) : undefined;
   const CHALLENGE_CHANGED_MESSAGE = "ゲームの状態が変わりました。画面を読み直してください";
 
   // 希望者の中から回答者を承認する。参加を締め切り、参加者に回答者の名前と問題を見せる

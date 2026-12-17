@@ -685,7 +685,12 @@ describe("API", () => {
           responderId: a.userId,
         });
         expect(await Promise.all([a, b, c, d].map(gamePoints))).toEqual([0, 3, 3, 0]);
-        // 画面にも、押した人だけが観客のゲームとして返す。そのまま保存し直せる
+        // 判定を直しても、一覧は作らず、押した人だけを観客のまま数える
+        await judge(admin, gameId, "correct");
+        await judge(admin, gameId, "wrong");
+        expect((await t.repo.getGame(gameId))?.audienceIds).toBeUndefined();
+        expect(await Promise.all([a, b, c, d].map(gamePoints))).toEqual([0, 3, 3, 0]);
+        // 画面にも、押した人だけが観客のゲームとして返す。そのまま保存し直せ、保存済みの設定は書き換えない
         const { game, audienceCount } = await answersOf(admin, gameId);
         expect(game.audienceAll).toBe(false);
         expect(audienceCount).toBe(2);
@@ -697,10 +702,7 @@ describe("API", () => {
           audienceAll: game.audienceAll,
         });
         expect(edited.status).toBe(200);
-        // 判定を直しても、一覧は作らない
-        await judge(admin, gameId, "correct");
-        await judge(admin, gameId, "wrong");
-        expect(await Promise.all([a, b, c, d].map(gamePoints))).toEqual([0, 3, 3, 0]);
+        expect((await t.repo.getGame(gameId))?.audienceAll).toBeUndefined();
       });
     });
   });
