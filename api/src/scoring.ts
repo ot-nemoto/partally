@@ -201,7 +201,8 @@ export const GAME_SCORING: Record<GameFormat, GameScoring> = {
         return range ? [{ userId, slotName: `${formatRankRange(range, "等")}に当選`, points: range.points }] : [];
       }),
   },
-  // 正解なら回答者に、不正解なら観客の全員に点数。選ばれなかった回答者の希望者も観客に数える（取り消した人は数えない。#427）
+  // 正解なら回答者に、不正解なら観客の全員に点数。選ばれなかった回答者の希望者も観客に数える（取り消した人は数えない。#427）。
+  // 全員を観客にするゲームは、判定したときに保存した登録者が観客（#457）
   challenge: {
     readsAllAnswers: "never",
     countsOf: () => (answer) => answer.role === "responder" || answer.role === "audience",
@@ -210,9 +211,11 @@ export const GAME_SCORING: Record<GameFormat, GameScoring> = {
       if (game.verdict === "correct") {
         return [{ userId: game.responderId, slotName: "回答者（正解）", points: game.responderPoints }];
       }
-      return answers
-        .filter((a) => a.userId !== game.responderId)
-        .map((a) => ({ userId: a.userId, slotName: "観客（回答者が不正解）", points: game.audiencePoints }));
+      return challengeAudience(game, answers).map((userId) => ({
+        userId,
+        slotName: "観客（回答者が不正解）",
+        points: game.audiencePoints,
+      }));
     },
   },
 };
@@ -498,6 +501,26 @@ export function isKeywordCorrect(
   text: string | undefined,
 ): boolean {
   return matchesKeyword(game, text);
+}
+
+/**
+ * 代表チャレンジで、全員を観客にするか（#457）。設定がオンでも、この機能より前に判定したゲーム（判定したのに観客の一覧が無い）は、
+ * 押した人だけが観客なのでオフとして扱う（点数の数え方 challengeAudience と画面の表示をそろえる）
+ */
+export function isAudienceAll(game: Pick<GameRecord, "audienceAll" | "audienceIds" | "verdict">): boolean {
+  return game.audienceAll !== false && (game.verdict === undefined || game.audienceIds !== undefined);
+}
+
+/**
+ * 代表チャレンジの観客（回答者を除く userId）。全員を観客にするゲームで、判定したときに保存した一覧があればそれ。
+ * 無ければ（全員を観客にしないゲームと、この機能より前に判定したゲーム）参加した人。answers は数える答え（#457）
+ */
+export function challengeAudience(
+  game: Pick<GameRecord, "responderId" | "audienceAll" | "audienceIds">,
+  answers: Pick<GameAnswerRecord, "userId">[],
+): string[] {
+  const ids = game.audienceAll !== false && game.audienceIds ? game.audienceIds : answers.map((a) => a.userId);
+  return ids.filter((id) => id !== game.responderId);
 }
 
 /**

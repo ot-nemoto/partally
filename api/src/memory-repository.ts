@@ -419,6 +419,7 @@ export class MemoryRepository implements Repository {
     if (from === "open") this.openState = undefined;
     applyGameStatus(game, from, to, at, drawOrder);
     if (judgement) game.verdict = judgement.verdict;
+    if (judgement?.audienceIds && game.audienceIds === undefined) game.audienceIds = [...judgement.audienceIds];
     return clone(game);
   }
 
@@ -438,12 +439,14 @@ export class MemoryRepository implements Repository {
     from: Pick<ChallengeJudgement, "responderId"> & { verdict: ChallengeVerdict | undefined },
     verdict: ChallengeVerdict,
     at: string,
+    audienceIds?: string[],
   ) {
     const game = this.games.get(gameId);
     if (!game) throw new NotFoundError();
     const same = game.responderId === from.responderId && game.verdict === from.verdict;
     if (game.status === "draft" || !same) throw new InvalidStateError();
     Object.assign(game, { verdict, updatedAt: at });
+    if (audienceIds && game.audienceIds === undefined) game.audienceIds = [...audienceIds];
     return clone(game);
   }
 
@@ -664,6 +667,7 @@ function applyStatus(
     drawOrder?: string[];
     responderId?: string;
     verdict?: ChallengeVerdict;
+    audienceIds?: string[];
   },
   from: GameStatus,
   to: GameStatus,
@@ -680,10 +684,11 @@ function applyStatus(
     delete target.confirmedAt;
     delete target.drawOrder;
   }
-  // 下書きに戻したら、代表チャレンジの回答者は選び直す（判定も消す）
+  // 下書きに戻したら、代表チャレンジの回答者は選び直す（判定と観客の一覧も消す）
   if (to === "draft") {
     delete target.responderId;
     delete target.verdict;
+    delete target.audienceIds;
   }
   target.status = to;
   target.updatedAt = at;

@@ -489,6 +489,11 @@ export interface GameDto {
   responderPoints: number;
   /** 代表チャレンジで、不正解のとき観客の全員に入る点数（0 なら入らない） */
   audiencePoints: number;
+  /**
+   * 代表チャレンジで、何もしなくても全員を観客にするか（#457）。オンなら、判定したときに登録済みの全員（回答者を除く）を観客にする。
+   * オフなら「観客として参加」を押した人だけ。ほかの形式では true
+   */
+  audienceAll: boolean;
   /** 代表チャレンジで、幹事が承認した回答者。承認するまで無い（下書きに戻すと消える） */
   responderId?: string;
   /** 代表チャレンジの判定。終了するまで無い */
@@ -551,9 +556,12 @@ export interface CurrentGameDto {
   myEntry?: boolean;
   /**
    * 代表チャレンジで、自分の参加のしかた。参加していなければ無い。
-   * 回答者が決まった後は、選ばれなかった希望者も観客（audience）になる
+   * 回答者が決まった後は、選ばれなかった希望者も観客（audience）になる。
+   * 何もしなくても全員を観客にするゲーム（audienceAll）では、回答者が決まった後は回答者以外の全員が観客になる
    */
   myRole?: Exclude<ChallengeRole, "none">;
+  /** 代表チャレンジで、何もしなくても全員を観客にするか（#457）。オンなら「観客として参加」を出さない */
+  audienceAll?: boolean;
   /** 代表チャレンジで、承認された回答者。決まるまでは無く、その間は問題文と画像も返さない（#427） */
   responder?: { displayName: string; me: boolean };
 }
@@ -661,6 +669,11 @@ export interface GameAnswerDto {
 export interface GameAnswersResponse {
   game: GameDto;
   answers: GameAnswerDto[];
+  /**
+   * 代表チャレンジで、回答者が決まった後の観客の人数（回答者を除く。ほかの形式と、回答者が決まる前は無い）。
+   * 全員を観客にするゲームでは、判定した後は保存した一覧の人数、判定する前は今の登録者の人数（#457）
+   */
+  audienceCount?: number;
 }
 
 /** 参加者に見せる、自分に点数が入ったゲーム（結果入力なら入った枠、クイズなら選んだ答え） */

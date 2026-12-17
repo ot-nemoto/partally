@@ -50,7 +50,14 @@ import {
   type RoundStep,
 } from "../repository.js";
 import { createRoundExpiry } from "../round-expiry.js";
-import { type GameWithAnswers, gameResults, isKeywordCorrect } from "../scoring.js";
+import {
+  challengeAudience,
+  countedAnswers,
+  type GameWithAnswers,
+  gameResults,
+  isAudienceAll,
+  isKeywordCorrect,
+} from "../scoring.js";
 import type { AppContext } from "./context.js";
 
 const GAME_CONFLICT_MESSAGE = "ほかの画面でこのゲームが変更されました。開き直してから直してください";
@@ -326,6 +333,8 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     const games: GameResultDto[] = gameResults(shownEntries, end?.endedAt).map(
       ({ game, uncounted, answers, awards }) => {
         const mine = answers.find((a) => a.userId === me);
+        // 全員を観客にした代表チャレンジは、押していなくても観客として参加したことにする（#457）
+        const inAudience = game.format === "challenge" && challengeAudience(game, answers).includes(me);
         const myAward = awards.find((a) => a.userId === me && a.slotName !== "投票");
         // 結果: 結果入力は枠ごと（枠の順）、ほかは点数が入った順位ごと（点数の高い順）。投票した人の点数は除く
         const groups = new Map<string, { label: string; names: string[]; points: number }>();
@@ -392,7 +401,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
           format: game.format,
           confirmedAt: game.confirmedAt,
           ...(uncounted ? { uncounted } : {}),
-          answered: mine !== undefined,
+          answered: mine !== undefined || inAudience,
           ...(correct !== undefined ? { correct } : {}),
           ...(myAnswer !== undefined ? { myAnswer } : {}),
           ...(game.format === "quiz" && mine && correctChoices.length > 0
@@ -401,7 +410,9 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
           ...(game.format === "challenge" && game.responderId !== undefined
             ? {
                 responder: { displayName: nameOf(game.responderId), correct: game.verdict === "correct" },
-                ...(mine ? { myRole: me === game.responderId ? ("responder" as const) : ("audience" as const) } : {}),
+                ...(mine || inAudience
+                  ? { myRole: me === game.responderId ? ("responder" as const) : ("audience" as const) }
+                  : {}),
               }
             : {}),
           ...(myAward && game.format !== "quiz" && game.format !== "challenge" ? { myResult: myAward.slotName } : {}),
@@ -456,6 +467,14 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     if (!game) return fail(c, 404, "not_found");
     const answers = currentAnswers(game, await repo.listGameAnswersByGame(game.gameId));
     const ids = new Set(answers.flatMap((a) => (a.targetUserId ? [a.userId, a.targetUserId] : [a.userId])));
+    // 代表チャレンジの観客の人数（判定の確認に出す）。全員を観客にするゲームで、まだ一覧が無ければ今の登録者で数える（#457）
+    const { responderId } = game;
+    const audienceCount =
+      game.format !== "challenge" || responderId === undefined
+        ? undefined
+        : isAudienceAll(game) && game.audienceIds === undefined
+          ? (await audienceNow(responderId)).length
+          : challengeAudience(game, countedAnswers(game, answers)).length;
     const users = new Map((await repo.getUsers([...ids])).map((u) => [u.userId, u]));
     const nameOf = (userId: string | undefined) => {
       const user = userId === undefined ? undefined : users.get(userId);
@@ -480,6 +499,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
             answeredAt: a.answeredAt,
           };
         }),
+      ...(audienceCount !== undefined ? { audienceCount } : {}),
     });
   });
 
@@ -550,6 +570,8 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       minorityPoints: body.data.minorityPoints ?? 0,
       responderPoints: body.data.responderPoints ?? 0,
       audiencePoints: body.data.audiencePoints ?? 0,
+      // 全員を観客にしないときだけ持つ（無ければオン。#457）
+      audienceAll: body.data.audienceAll === false ? (false as const) : undefined,
       keyword: body.data.keyword,
       // 別の正解が無ければ項目を持たない（直したときに空なら消すのとそろえる）
       keywordAliases: body.data.keywordAliases?.length ? body.data.keywordAliases : undefined,
@@ -595,6 +617,15 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
         "開催した後のゲームは、選択肢を増やしたり減らしたりできません。先に下書きに戻してください",
       );
     }
+    // 全員を観客にするかは、開始した後は変えない（参加者の画面のボタンと、入る点数が途中で変わらないように。#457）
+    if (game.status !== "draft" && (body.data.audienceAll !== false) !== isAudienceAll(game)) {
+      return fail(
+        c,
+        409,
+        "invalid_state",
+        "開催中・終了したゲームでは、全員を観客にするかを変えられません。先に下書きに戻してください",
+      );
+    }
     // 開始した後のゲームから合言葉を外すと、誰も正解できなくなる（終了後なら入ったポイントが黙って消える）ので受け付けない。
     // 合言葉を変えるのはよい（今の合言葉で数え直す）
     if (game.status !== "draft" && game.keyword !== undefined && body.data.keyword === undefined) {
@@ -637,6 +668,8 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       minorityPoints: body.data.minorityPoints ?? 0,
       responderPoints: body.data.responderPoints ?? 0,
       audiencePoints: body.data.audiencePoints ?? 0,
+      // 全員を観客にしないときだけ持つ（無ければオン。#457）
+      audienceAll: body.data.audienceAll === false ? (false as const) : undefined,
       keyword: body.data.keyword,
       keywordAliases: body.data.keywordAliases ?? [],
       keywordMaxAttempts: body.data.keywordMaxAttempts,
@@ -787,6 +820,14 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     }
   };
   const NOT_CHALLENGE_MESSAGE = "代表チャレンジのゲームではありません";
+
+  /** 今の登録者（紐づけを解除した人を除く）のうち、回答者でない人 */
+  const audienceNow = async (responderId: string) =>
+    (await repo.listUsers()).filter((u) => u.status === "active" && u.userId !== responderId).map((u) => u.userId);
+
+  /** 判定するときに保存する観客の一覧。全員を観客にしないゲームと、もう一覧があるゲームでは無し（#457） */
+  const audienceToSave = async (game: GameRecord, responderId: string) =>
+    game.audienceAll === false || game.audienceIds !== undefined ? undefined : audienceNow(responderId);
   const CHALLENGE_CHANGED_MESSAGE = "ゲームの状態が変わりました。画面を読み直してください";
 
   // 希望者の中から回答者を承認する。参加を締め切り、参加者に回答者の名前と問題を見せる
@@ -844,15 +885,18 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     if (game.responderId !== responderId || (game.verdict ?? null) !== currentVerdict) {
       return fail(c, 409, "invalid_state", CHALLENGE_CHANGED_MESSAGE);
     }
+    // 全員を観客にするゲームは、最初に判定したときの登録者（回答者を除く）を観客として保存する（#457）
+    const audienceIds = await audienceToSave(game, responderId);
     if (currentVerdict !== null || (await roundIdOf(game.gameId))) {
       const from = { responderId, verdict: currentVerdict ?? undefined };
       return challengeResponse(c, CHALLENGE_CHANGED_MESSAGE, () =>
-        repo.setVerdict(game.gameId, from, verdict, now().toISOString()),
+        repo.setVerdict(game.gameId, from, verdict, now().toISOString(), audienceIds),
       );
     }
     return changeGameStatus(c, game, "confirmed", CHALLENGE_CHANGED_MESSAGE, {
       verdict,
       responderId,
+      ...(audienceIds ? { audienceIds } : {}),
     });
   });
 

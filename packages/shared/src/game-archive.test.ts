@@ -61,6 +61,15 @@ const games: GameArchiveItem[] = [
     minorityPoints: 5,
   },
   { ...base, format: "challenge", name: "代表チャレンジ", responderPoints: 10, audiencePoints: 3 },
+  // 押した人だけを観客にする（#457）。全員を観客にするとき（既定）は項目を持たない
+  {
+    ...base,
+    format: "challenge",
+    name: "押した人だけ観客",
+    responderPoints: 10,
+    audiencePoints: 3,
+    audienceAll: false,
+  },
 ];
 const manifest = (list: unknown[], extra: Record<string, unknown> = {}) =>
   strToU8(

@@ -25,7 +25,14 @@ import type {
   TokenRecord,
   UserRecord,
 } from "./repository.js";
-import { calculatePoints, countedAnswers, countsAtEnd, type GameStats, isKeywordCorrect } from "./scoring.js";
+import {
+  calculatePoints,
+  countedAnswers,
+  countsAtEnd,
+  type GameStats,
+  isAudienceAll,
+  isKeywordCorrect,
+} from "./scoring.js";
 
 /** 参加者・管理画面に出す写真（削除済みの記録は出さない） */
 export type VisiblePhoto = PhotoRecord & { status: PhotoStatus };
@@ -142,6 +149,7 @@ export function toGameDto(
     minorityPoints: game.minorityPoints,
     responderPoints: game.responderPoints,
     audiencePoints: game.audiencePoints,
+    audienceAll: isAudienceAll(game),
     responderId: game.responderId,
     verdict: game.verdict,
     keyword: game.keyword,
@@ -173,6 +181,8 @@ export function toCurrentGameDto(
   // 代表チャレンジは、回答者が決まるまで問題文と画像を返さない（答えを知っている人だけが立候補しないように。#427）
   const hidden = game.format === "challenge" && responder === undefined;
   const role = answer?.role === "none" ? undefined : answer?.role;
+  // 全員を観客にするゲームでは、回答者が決まったら回答者以外の全員が観客になる（#457）
+  const audienceAll = isAudienceAll(game);
   return {
     gameId: game.gameId,
     format: game.format,
@@ -193,7 +203,11 @@ export function toCurrentGameDto(
     myEntry: game.format === "lottery" ? answer?.entry === true : undefined,
     // 回答者が決まったら、選ばれなかった希望者は観客になる
     ...(game.format === "challenge"
-      ? { myRole: responder ? (responder.me ? "responder" : role && "audience") : role, responder }
+      ? {
+          myRole: responder ? (responder.me ? "responder" : audienceAll || role ? "audience" : undefined) : role,
+          audienceAll,
+          responder,
+        }
       : {}),
   };
 }

@@ -170,6 +170,13 @@ export interface GameRecord {
   /** 代表チャレンジで、正解のとき回答者・不正解のとき観客に入る点数（ほかの形式では 0） */
   responderPoints: number;
   audiencePoints: number;
+  /** 代表チャレンジで、全員を観客にしないとき false（#457）。無ければオン */
+  audienceAll?: false;
+  /**
+   * 代表チャレンジで、全員を観客にするゲームを最初に判定したときの登録者（回答者を除く）。不正解ならこの人たちに点数が入る。
+   * 判定を直しても変えず、下書きに戻すと消える。無ければ（この機能より前に判定したゲーム・全員を観客にしないゲーム）押した人が観客
+   */
+  audienceIds?: string[];
   /** 代表チャレンジで、幹事が承認した回答者。下書きに戻すと消える */
   responderId?: string;
   /** 代表チャレンジの判定（終了するときに付ける）。確定を取り消すと消える */
@@ -259,6 +266,7 @@ export type GameChanges = Pick<
   | "minorityPoints"
   | "responderPoints"
   | "audiencePoints"
+  | "audienceAll"
   | "keyword"
   | "keywordAliases"
   | "keywordMaxAttempts"
@@ -310,6 +318,8 @@ export interface GameAnswerRecord {
 export interface ChallengeJudgement {
   verdict: ChallengeVerdict;
   responderId: string;
+  /** 全員を観客にするゲームで、観客にする人（まだ一覧が無いときだけ保存する。#457） */
+  audienceIds?: string[];
 }
 
 /** 答えを保存するとき、保存済みの答えが読んだときのままかを確かめる値（putGameAnswer） */
@@ -639,6 +649,8 @@ export interface Repository {
     from: Pick<ChallengeJudgement, "responderId"> & { verdict: ChallengeVerdict | undefined },
     verdict: ChallengeVerdict,
     at: string,
+    /** 全員を観客にするゲームで、観客にする人（まだ一覧が無いときだけ保存する。#457） */
+    audienceIds?: string[],
   ): Promise<GameRecord>;
   /** 開催中のゲームの ID */
   /** 開催中のもの。無ければ undefined */
