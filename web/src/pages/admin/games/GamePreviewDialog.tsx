@@ -26,6 +26,7 @@ function toPreviewGame(game: GameDto): CurrentGameDto {
     myKeywordCorrect: game.format === "keyword" ? false : undefined,
     myKeywordAttemptsLeft: game.format === "keyword" ? keywordAttemptsLeft(game.keywordMaxAttempts, 0) : undefined,
     myEntry: game.format === "lottery" ? false : undefined,
+    ...(game.format === "challenge" ? { audienceAll: game.audienceAll } : {}),
   };
 }
 
@@ -117,6 +118,8 @@ export function GamePreviewDialog(props: { game: GameDto; members: UserDto[]; on
               onClick={() =>
                 setCurrent((prev) => ({
                   ...prev,
+                  // 全員を観客にするゲームでは、押していなくても観客（#457）
+                  myRole: prev.myRole ?? (game.audienceAll ? "audience" : undefined),
                   description: game.description,
                   imageUrl: game.imageUrl,
                   responder: {

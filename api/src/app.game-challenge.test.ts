@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { type Client, jpegBytes, useApiTest } from "./test-support.js";
 
 describe("API", () => {
@@ -6,12 +6,17 @@ describe("API", () => {
 
   describe("ゲーム（代表チャレンジ。#427）", () => {
     let participantSeq = 0;
+    // 二つ名の抽選に使う値。テストごとに保存先が新しくなるので、最初から使い直す（使い切ると二つ名が重なる）
+    beforeEach(() => {
+      participantSeq = 0;
+    });
     const participant = (name: string) => t.register(name, [3, participantSeq++]);
     type Participant = Awaited<ReturnType<typeof participant>>;
     const gamePoints = async (who: Participant) => (await who.request("GET", "/api/me")).body.user.gamePoints ?? 0;
     const awards = async (who: Participant) => (await who.request("GET", "/api/me")).body.user.gameAwards ?? [];
     const current = async (who: Participant) => (await who.request("GET", "/api/game/current")).body.game;
 
+    /** 代表チャレンジを作る。押した人だけを観客にする（全員を観客にするのは extra で audienceAll: true。#457） */
     async function createChallenge(admin: Client, extra: Record<string, unknown> = {}) {
       const res = await admin("POST", "/api/admin/games", {
         format: "challenge",
@@ -19,6 +24,7 @@ describe("API", () => {
         description: "この曲のタイトルは？",
         responderPoints: 10,
         audiencePoints: 3,
+        audienceAll: false,
         ...extra,
       });
       expect(res.status).toBe(201);
@@ -66,7 +72,7 @@ describe("API", () => {
       const admin = await t.adminClient();
       const game = await createChallenge(admin);
       expect(game).toMatchObject({ format: "challenge", status: "draft", responderPoints: 10, audiencePoints: 3 });
-      for (const points of [{ responderPoints: 1 }, { audiencePoints: 1 }]) {
+      for (const points of [{ responderPoints: 1 }, { audiencePoints: 1 }, { audienceAll: false }]) {
         const quiz = await admin("POST", "/api/admin/games", { format: "quiz", name: "クイズ", ...points });
         expect(quiz.status).toBe(400);
       }
@@ -101,6 +107,7 @@ describe("API", () => {
         name: "第 1 問",
         responderPoints: 10,
         audiencePoints: 5,
+        audienceAll: false,
       });
       expect(edited.status).toBe(200);
       expect(await gamePoints(c)).toBe(5);
@@ -551,6 +558,152 @@ describe("API", () => {
       const canceled = await result(b);
       expect(canceled).toMatchObject({ answered: false, responder: { correct: true } });
       expect(canceled.myRole).toBeUndefined();
+    });
+
+    describe("何もしなくても全員を観客にする（#457）", () => {
+      const answersOf = async (admin: Client, gameId: string) =>
+        (await admin("GET", `/api/admin/games/${gameId}/answers`)).body;
+      const sorted = (ids: string[] | undefined) => [...(ids ?? [])].sort();
+
+      it("既定はオンで、不正解なら押していない人も含めて、判定したときの登録者（回答者を除く）の全員に入る", async () => {
+        const admin = await t.adminClient();
+        const [a, b, c, d] = [
+          await participant("一郎"),
+          await participant("二郎"),
+          await participant("三郎"),
+          await participant("四郎"),
+        ];
+        const created = await createChallenge(admin, { audienceAll: undefined });
+        expect(created).toMatchObject({ audienceAll: true });
+        const { gameId } = created;
+        await admin("POST", `/api/admin/games/${gameId}/open`);
+        await join(a, gameId, "responder");
+        await join(b, gameId, "responder");
+        // 押していない人は、回答者が決まるまでは参加していない扱い。画面には全員が観客になることを返す
+        expect(await current(c)).toMatchObject({ audienceAll: true });
+        expect((await current(c)).myRole).toBeUndefined();
+        await approve(admin, gameId, a.userId);
+        expect(await current(c)).toMatchObject({ myRole: "audience", audienceAll: true });
+        expect(await current(a)).toMatchObject({ myRole: "responder" });
+        // 判定の確認に出す観客の人数は、押していない人も数える
+        expect((await answersOf(admin, gameId)).audienceCount).toBe(3);
+
+        await judge(admin, gameId, "wrong");
+        expect(await Promise.all([a, b, c, d].map(gamePoints))).toEqual([0, 3, 3, 3]);
+        expect(await awards(d)).toEqual([{ gameName: "第 1 問", slotName: "観客（回答者が不正解）", points: 3 }]);
+        expect(sorted((await t.repo.getGame(gameId))?.audienceIds)).toEqual(sorted([b, c, d].map((p) => p.userId)));
+        const ranking = (await admin("GET", "/api/admin/ranking")).body.ranking;
+        const total = (who: Participant) => ranking.find((e: { userId: string }) => e.userId === who.userId).points;
+        expect([a, b, c, d].map(total)).toEqual([0, 3, 3, 3]);
+
+        // 判定した後に登録した人は観客にならない。判定を直しても一覧は変えない
+        const e = await participant("五郎");
+        expect(await gamePoints(e)).toBe(0);
+        await judge(admin, gameId, "correct");
+        expect(await Promise.all([a, b, c, d, e].map(gamePoints))).toEqual([10, 0, 0, 0, 0]);
+        await judge(admin, gameId, "wrong");
+        expect(await Promise.all([a, b, c, d, e].map(gamePoints))).toEqual([0, 3, 3, 3, 0]);
+        expect((await answersOf(admin, gameId)).audienceCount).toBe(3);
+
+        // 開始した後は、全員を観客にするかを変えられない（点数などは直せる）
+        const edit = (extra: Record<string, unknown>) =>
+          admin("PUT", `/api/admin/games/${gameId}`, {
+            format: "challenge",
+            name: "第 1 問",
+            responderPoints: 10,
+            audiencePoints: 5,
+            ...extra,
+          });
+        expect((await edit({ audienceAll: false })).status).toBe(409);
+        expect((await edit({ audienceAll: true })).status).toBe(200);
+        expect(await gamePoints(d)).toBe(5);
+
+        // 下書きに戻すと一覧も消え、判定し直すと、そのときの登録者で取り直す
+        expect((await admin("POST", `/api/admin/games/${gameId}/unconfirm`)).status).toBe(200);
+        expect((await t.repo.getGame(gameId))?.audienceIds).toBeUndefined();
+        await admin("POST", `/api/admin/games/${gameId}/open`);
+        await join(a, gameId, "responder");
+        await approve(admin, gameId, a.userId);
+        await judge(admin, gameId, "wrong");
+        expect(await Promise.all([a, b, c, d, e].map(gamePoints))).toEqual([0, 5, 5, 5, 5]);
+      });
+
+      it("オフなら、これまでどおり押した人だけが観客で、画面には全員が観客になると返さない", async () => {
+        const { admin, gameId, a, b, c, d } = await recruiting({ audienceAll: false });
+        expect(await current(d)).toMatchObject({ audienceAll: false });
+        await approve(admin, gameId, a.userId);
+        expect((await current(d)).myRole).toBeUndefined();
+        expect((await answersOf(admin, gameId)).audienceCount).toBe(2);
+        await judge(admin, gameId, "wrong");
+        expect(await Promise.all([a, b, c, d].map(gamePoints))).toEqual([0, 3, 3, 0]);
+        expect((await t.repo.getGame(gameId))?.audienceIds).toBeUndefined();
+      });
+
+      it("ラウンドの中では判定したときの登録者を観客にし、次へ進んだとき・「ここで終了」で点数が入る。結果では押していない人も観客", async () => {
+        const admin = await t.adminClient();
+        const { settings } = (await admin("GET", "/api/admin/settings")).body;
+        await admin("PUT", "/api/admin/settings", { ...settings, gameResultsVisible: true });
+        const [a, b] = [await participant("一郎"), await participant("二郎")];
+        const first = (await createChallenge(admin, { audienceAll: true })).gameId;
+        const second = (await createChallenge(admin, { name: "第 2 問", audienceAll: true })).gameId;
+        const { roundId } = (
+          await admin("POST", "/api/admin/rounds", { name: "第 1 部", gameIds: [first, second], mode: "sequential" })
+        ).body.round;
+        const rounds = (path: string, body?: unknown) =>
+          admin("POST", `/api/admin/rounds/${roundId}/${path}`, body as never);
+        await rounds("open");
+        await join(a, first, "responder");
+        await approve(admin, first, a.userId);
+        await judge(admin, first, "wrong");
+        // 判定した後、次へ進む前に登録した人は、この問題の観客にならない
+        const c = await participant("三郎");
+        expect(await gamePoints(b)).toBe(0);
+        expect((await rounds("next", { currentGameId: first })).status).toBe(200);
+        expect(await Promise.all([a, b, c].map(gamePoints))).toEqual([0, 3, 0]);
+
+        await join(a, second, "responder");
+        await approve(admin, second, a.userId);
+        await judge(admin, second, "wrong");
+        expect((await rounds("finish", { currentGameId: second })).body.round.status).toBe("confirmed");
+        expect(await Promise.all([a, b, c].map(gamePoints))).toEqual([0, 6, 3]);
+
+        const results = (await b.request("GET", "/api/game-results")).body.rounds[0].games;
+        expect(results.map((g: { answered: boolean; myRole?: string }) => [g.answered, g.myRole])).toEqual([
+          [true, "audience"],
+          [true, "audience"],
+        ]);
+        const late = (await c.request("GET", "/api/game-results")).body.rounds[0].games;
+        expect(late.map((g: { myRole?: string }) => g.myRole)).toEqual([undefined, "audience"]);
+      });
+
+      it("この変更より前に判定したゲーム（観客の一覧が無い）は、押した人だけを観客として数え、点数が変わらない", async () => {
+        const { admin, gameId, a, b, c, d } = await recruiting({ audienceAll: undefined });
+        await approve(admin, gameId, a.userId);
+        // 前の版の判定（観客の一覧を保存しない）
+        await t.repo.changeGameStatus(gameId, "open", "confirmed", new Date().toISOString(), undefined, {
+          verdict: "wrong",
+          responderId: a.userId,
+        });
+        expect(await Promise.all([a, b, c, d].map(gamePoints))).toEqual([0, 3, 3, 0]);
+        // 判定を直しても、一覧は作らず、押した人だけを観客のまま数える
+        await judge(admin, gameId, "correct");
+        await judge(admin, gameId, "wrong");
+        expect((await t.repo.getGame(gameId))?.audienceIds).toBeUndefined();
+        expect(await Promise.all([a, b, c, d].map(gamePoints))).toEqual([0, 3, 3, 0]);
+        // 画面にも、押した人だけが観客のゲームとして返す。そのまま保存し直せ、保存済みの設定は書き換えない
+        const { game, audienceCount } = await answersOf(admin, gameId);
+        expect(game.audienceAll).toBe(false);
+        expect(audienceCount).toBe(2);
+        const edited = await admin("PUT", `/api/admin/games/${gameId}`, {
+          format: "challenge",
+          name: "第 1 問（直した）",
+          responderPoints: 10,
+          audiencePoints: 3,
+          audienceAll: game.audienceAll,
+        });
+        expect(edited.status).toBe(200);
+        expect((await t.repo.getGame(gameId))?.audienceAll).toBeUndefined();
+      });
     });
   });
 });

@@ -63,7 +63,9 @@ export function GameAnswersDialog(props: { game: GameDto; onClose: () => void })
         {data?.game.format === "vote" && counted && <VoteAnswers game={data.game} answers={counted} />}
         {data?.game.format === "keyword" && counted && <KeywordAnswers game={data.game} answers={counted} />}
         {data?.game.format === "lottery" && counted && <LotteryAnswers game={data.game} answers={counted} />}
-        {data?.game.format === "challenge" && counted && <ChallengeAnswers game={data.game} answers={counted} />}
+        {data?.game.format === "challenge" && counted && (
+          <ChallengeAnswers game={data.game} answers={counted} audienceCount={data.audienceCount} />
+        )}
         {data?.game.format === "dobon" && counted && <DobonAnswers game={data.game} answers={counted} />}
         {data?.game.choices.map((ch, i, all) => {
           const names = (counted ?? []).filter((a) => a.choiceId === ch.choiceId || a.choiceIds?.includes(ch.choiceId));
@@ -312,7 +314,7 @@ function LotteryAnswers(props: { game: GameDto; answers: GameAnswersResponse["an
 }
 
 /** 代表チャレンジで、回答者（決まるまでは希望者を押した順に）と観客 */
-function ChallengeAnswers(props: { game: GameDto; answers: GameAnswersResponse["answers"] }) {
+function ChallengeAnswers(props: { game: GameDto; answers: GameAnswersResponse["answers"]; audienceCount?: number }) {
   const t = useT();
   const { responderId } = props.game;
   const isResponder = (a: { userId: string; role?: string }) =>
@@ -331,7 +333,17 @@ function ChallengeAnswers(props: { game: GameDto; answers: GameAnswersResponse["
       </section>
       <section className="quiz-result">
         <h3>{t("観客", "Audience")}</h3>
-        <p className="small">{names(props.answers.filter((a) => !isResponder(a)))}</p>
+        <p className="small">
+          {props.game.audienceAll
+            ? // 全員を観客にするゲームは、押していない人も観客なので名前を並べない（#457）
+              props.audienceCount === undefined
+              ? t("回答者以外の全員", "Everyone but the responder")
+              : t(
+                  `回答者以外の全員（${props.audienceCount} 人）`,
+                  `Everyone but the responder (${props.audienceCount})`,
+                )
+            : names(props.answers.filter((a) => !isResponder(a)))}
+        </p>
       </section>
     </>
   );

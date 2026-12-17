@@ -503,6 +503,8 @@ export const gameRequestSchema = z
     responderPoints: points.optional(),
     /** 代表チャレンジで、不正解のとき観客の全員に入る点数。省くと 0（入らない） */
     audiencePoints: points.optional(),
+    /** 代表チャレンジで、何もしなくても全員を観客にするか。省くとオン（#457） */
+    audienceAll: z.boolean().optional(),
     /** 合言葉（参加者には見せない）。合言葉の形式だけ。省くとまだ決めていない（開始できない） */
     keyword: keywordText.optional(),
     /** 合言葉の別の正解（表記の揺れでは吸収できない言い方。例: 花火・fireworks）。合言葉の形式だけ。省くと無し */
@@ -582,6 +584,10 @@ export const gameRequestSchema = z
   .refine((v) => v.format === "challenge" || (!v.responderPoints && !v.audiencePoints), {
     message: "回答者・観客の点数を付けられるのは代表チャレンジだけです",
     path: ["responderPoints"],
+  })
+  .refine((v) => v.format === "challenge" || v.audienceAll === undefined, {
+    message: "全員を観客にするかを決められるのは代表チャレンジだけです",
+    path: ["audienceAll"],
   })
   .refine((v) => (v.ranks ?? []).every((r) => r.from <= r.to), {
     message: "点数の範囲は、始まりの順位を終わりの順位以下にしてください",

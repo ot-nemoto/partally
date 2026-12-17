@@ -52,6 +52,8 @@ export interface GameArchiveItem {
   /** 代表チャレンジの回答者・観客の点数（前の版のファイルには無い。無ければ 0） */
   responderPoints: number;
   audiencePoints: number;
+  /** 代表チャレンジで、全員を観客にしないとき false（前の版のファイルには無い。無ければオン。#457） */
+  audienceAll?: false;
   keyword?: string;
   /** 合言葉の別の正解（前の版のファイルには無い。無ければ無し） */
   keywordAliases?: string[];
@@ -166,6 +168,7 @@ export function parseGames(list: unknown[], file: (path: string) => Uint8Array |
       minorityPoints: raw.minorityPoints ?? undefined,
       responderPoints: raw.responderPoints ?? undefined,
       audiencePoints: raw.audiencePoints ?? undefined,
+      audienceAll: raw.audienceAll ?? undefined,
       keyword: raw.keyword ?? undefined,
       keywordAliases: raw.keywordAliases ?? undefined,
       keywordMaxAttempts: raw.keywordMaxAttempts ?? undefined,
@@ -203,6 +206,7 @@ export function parseGames(list: unknown[], file: (path: string) => Uint8Array |
       minorityPoints: parsed.data.minorityPoints ?? 0,
       responderPoints: parsed.data.responderPoints ?? 0,
       audiencePoints: parsed.data.audiencePoints ?? 0,
+      ...(parsed.data.audienceAll === false ? { audienceAll: false as const } : {}),
       ...(parsed.data.keyword !== undefined ? { keyword: parsed.data.keyword } : {}),
       ...(parsed.data.keywordAliases?.length ? { keywordAliases: parsed.data.keywordAliases } : {}),
       ...(parsed.data.keywordMaxAttempts !== undefined ? { keywordMaxAttempts: parsed.data.keywordMaxAttempts } : {}),

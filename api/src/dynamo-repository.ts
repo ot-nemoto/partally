@@ -1001,6 +1001,8 @@ export class DynamoRepository implements Repository {
     else remove.push("correctNumber");
     if (changes.overIsOut) set.push("overIsOut = :overIsOut");
     else remove.push("overIsOut");
+    if (changes.audienceAll === false) set.push("audienceAll = :audienceAll");
+    else remove.push("audienceAll");
     if (changes.keyword !== undefined) set.push("keyword = :keyword");
     else remove.push("keyword");
     if (changes.keywordAliases?.length) set.push("keywordAliases = :keywordAliases");
@@ -1030,6 +1032,7 @@ export class DynamoRepository implements Repository {
             ...(changes.imageId ? { ":imageId": changes.imageId } : {}),
             ...(changes.correctNumber !== undefined ? { ":correctNumber": changes.correctNumber } : {}),
             ...(changes.overIsOut ? { ":overIsOut": true } : {}),
+            ...(changes.audienceAll === false ? { ":audienceAll": false } : {}),
             ...(changes.keyword !== undefined ? { ":keyword": changes.keyword } : {}),
             ...(changes.keywordAliases?.length ? { ":keywordAliases": changes.keywordAliases } : {}),
             ...(changes.keywordMaxAttempts !== undefined ? { ":keywordMaxAttempts": changes.keywordMaxAttempts } : {}),
@@ -1058,10 +1061,10 @@ export class DynamoRepository implements Repository {
     judgement?: ChallengeJudgement,
   ) {
     const set = ["#status = :to", "updatedAt = :at"];
-    // 確定から戻すときは、確定した時刻・抽選の順番を消す。下書きに戻したら、代表チャレンジの回答者は選び直す（判定も消す）
+    // 確定から戻すときは、確定した時刻・抽選の順番を消す。下書きに戻したら、代表チャレンジの回答者は選び直す（判定と観客の一覧も消す）
     const remove = [
       ...(from === "confirmed" ? ["confirmedAt", "drawOrder"] : []),
-      ...(to === "draft" ? ["responderId", "verdict"] : []),
+      ...(to === "draft" ? ["responderId", "verdict", "audienceIds"] : []),
     ];
     if (to === "open") set.push("openedAt = :at");
     const ownTime = to === "confirmed" && confirmedAt !== at;
@@ -1069,6 +1072,9 @@ export class DynamoRepository implements Repository {
     const withDraw = to === "confirmed" && drawOrder !== undefined;
     if (withDraw) set.push("drawOrder = :drawOrder");
     if (judgement) set.push("verdict = :verdict");
+    // 観客の一覧は最初に判定したときだけ保存する（#457）
+    const withAudience = judgement?.audienceIds !== undefined;
+    if (withAudience) set.push("audienceIds = if_not_exists(audienceIds, :audienceIds)");
     return {
       TableName: this.tableName,
       Key: key,
@@ -1082,6 +1088,7 @@ export class DynamoRepository implements Repository {
         ...(ownTime ? { ":confirmedAt": confirmedAt } : {}),
         ...(withDraw ? { ":drawOrder": drawOrder } : {}),
         ...(judgement ? { ":verdict": judgement.verdict, ":responderId": judgement.responderId } : {}),
+        ...(withAudience ? { ":audienceIds": judgement?.audienceIds } : {}),
       },
     };
   }
@@ -1112,9 +1119,11 @@ export class DynamoRepository implements Repository {
     from: Pick<ChallengeJudgement, "responderId"> & { verdict: ChallengeVerdict | undefined },
     verdict: ChallengeVerdict,
     at: string,
+    audienceIds?: string[],
   ) {
     return this.updateChallenge(gameId, {
-      UpdateExpression: "SET updatedAt = :at, verdict = :verdict",
+      // 観客の一覧は最初に判定したときだけ保存する（#457）
+      UpdateExpression: `SET updatedAt = :at, verdict = :verdict${audienceIds ? ", audienceIds = if_not_exists(audienceIds, :audienceIds)" : ""}`,
       ConditionExpression: `#status <> :draft AND responderId = :responderId AND ${from.verdict === undefined ? "attribute_not_exists(verdict)" : "verdict = :from"}`,
       ExpressionAttributeValues: {
         ":at": at,
@@ -1122,6 +1131,7 @@ export class DynamoRepository implements Repository {
         ":draft": "draft",
         ":responderId": from.responderId,
         ...(from.verdict === undefined ? {} : { ":from": from.verdict }),
+        ...(audienceIds ? { ":audienceIds": audienceIds } : {}),
       },
     });
   }
@@ -1825,6 +1835,8 @@ function toGameRecord(item: Record<string, unknown>): GameRecord {
     minorityPoints: Number(item.minorityPoints ?? 0),
     responderPoints: Number(item.responderPoints ?? 0),
     audiencePoints: Number(item.audiencePoints ?? 0),
+    audienceAll: item.audienceAll === false ? false : undefined,
+    audienceIds: Array.isArray(item.audienceIds) ? (item.audienceIds as unknown[]).map(String) : undefined,
     responderId: item.responderId as string | undefined,
     verdict: CHALLENGE_VERDICTS.find((v) => v === item.verdict),
     keyword: item.keyword as string | undefined,
