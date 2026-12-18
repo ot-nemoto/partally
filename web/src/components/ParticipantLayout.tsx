@@ -19,6 +19,8 @@ import { UserSwitch } from "./UserSwitch";
 
 /** 開催・確定にすぐ気づけるよう、表示中はこの間隔で開催中のゲームを確認する（文字だけの小さな通信） */
 const GAME_REFRESH_MS = 5_000;
+/** 参加者のログインを止めている間に、止めるのをやめたかを確かめる間隔（#490） */
+const CLOSED_RECHECK_MS = 30_000;
 /**
  * イベントの終了・発表に気づいてから取り直すまでの、ばらつきの幅。全員の画面が同時に気づくので、
  * 取り直し（自分の情報と、重い順位の計算）が一斉に重ならないようにする（#435）
@@ -59,6 +61,8 @@ type State =
   | { kind: "loading" }
   | { kind: "guest" }
   | { kind: "user"; user: UserDto; rules: Rules }
+  /** 幹事が参加者のログインを止めている（#490） */
+  | { kind: "closed" }
   | { kind: "error"; message: string };
 
 /** 参加者向け画面の共通レイアウト。/api/me で写真用 Cookie も更新される */
@@ -91,6 +95,11 @@ export function ParticipantLayout() {
         .catch((e) => {
           if (e instanceof ApiError && e.status === 401) {
             setState({ kind: "guest" });
+            return;
+          }
+          // 幹事が参加者のログインを止めている間は、案内だけを出す（#490。表示していた情報も隠す）
+          if (e instanceof ApiError && e.code === "login_closed") {
+            setState({ kind: "closed" });
             return;
           }
           if (!loggedIn.current) {
@@ -162,12 +171,20 @@ export function ParticipantLayout() {
         // ログインが切れたら、自分の情報を読み直す（この端末で覚えているほかの参加者がいれば、その人に切り替わる。
         // いなければ案内の画面になり、確認も止まる）。通信エラーは次の確認に任せる
         if (e instanceof ApiError && e.status === 401) reloadUser();
+        // 幹事が参加者のログインを止めたら、開いたままの画面も案内に変える（#490）
+        if (e instanceof ApiError && e.code === "login_closed") setState({ kind: "closed" });
       });
   }, [reloadUser, checkAnnouncement]);
   useEffect(() => {
     if (state.kind === "user") void refreshGame();
   }, [state.kind, refreshGame]);
   useAutoRefresh(refreshGame, GAME_REFRESH_MS);
+  // 止めている間も、ときどき確かめ、止めるのをやめたら元の画面に戻す（#490）
+  useEffect(() => {
+    if (state.kind !== "closed") return;
+    const timer = setInterval(reloadUser, CLOSED_RECHECK_MS);
+    return () => clearInterval(timer);
+  }, [state.kind, reloadUser]);
 
   // ゲームと、イベントの終了・発表（#435）以外は自動では取り直さない。最新にするときは、ブラウザで画面を下に引っ張って読み込み直す（#294）
   const location = useLocation();
@@ -179,6 +196,23 @@ export function ParticipantLayout() {
     return (
       <main className="page">
         <p className="error">{state.message}</p>
+      </main>
+    );
+  }
+  if (state.kind === "closed") {
+    return (
+      <main className="page">
+        <div className="lang-row">
+          <LanguageSwitch />
+        </div>
+        <section className="card guest-card login-closed">
+          <h1 className="guest-title gradient-title" lang="en">
+            partally
+          </h1>
+          <p>
+            {t("受付を終了しました。ご参加ありがとうございました。", "This event is closed. Thank you for joining!")}
+          </p>
+        </section>
       </main>
     );
   }

@@ -111,6 +111,16 @@ export function SettingsPreview(props: { settings: SettingsArchive; qrImage: Dat
         `Ranking ${show(s.rankingVisible)} · trend ${show(s.trendVisible)} · prizes ${show(s.prizesVisible)} · schedule ${show(s.scheduleVisible)} · game results ${show(s.gameResultsVisible)} · home rank ${show(s.homeRankVisible)} · home prize ${show(s.homePrizeVisible)} · announcement replay ${show(s.homeRaceVisible)}`,
       ),
     ],
+    [
+      // 取り込むと、参加者がログインできなくなることがあるので、目立つように出す（#490）
+      t("参加者のログイン", "Participant login"),
+      s.participantLoginClosed
+        ? t(
+            "止める（取り込むと、参加者はログインできなくなります）",
+            "Closed (participants can’t log in after importing)",
+          )
+        : t("受け付ける", "Open"),
+    ],
   ];
   return (
     <table className="import-table">

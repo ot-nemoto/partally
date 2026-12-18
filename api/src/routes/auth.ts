@@ -50,10 +50,14 @@ export function registerAuthRoutes(app: Hono<Env>, ctx: AppContext) {
     deviceAccountsOf,
     setDeviceAccounts,
     deviceUser,
+    loginClosed,
   } = ctx;
+  /** 幹事が参加者のログインを止めている間の答え（#490） */
+  const closed = (c: Context<Env>) => fail(c, 403, "login_closed");
 
   app.post("/auth/qr", async (c) => {
     if (await isMalformedToken(c)) return fail(c, 404, "invalid_token");
+    if (await loginClosed()) return closed(c);
     const body = await parseBody(c, qrLoginRequestSchema);
     if (!body.ok) return body.response;
 
@@ -101,6 +105,7 @@ export function registerAuthRoutes(app: Hono<Env>, ctx: AppContext) {
 
   app.post("/auth/register", async (c) => {
     if (await isMalformedToken(c)) return fail(c, 404, "invalid_token");
+    if (await loginClosed()) return closed(c);
     const body = await parseBody(c, registerRequestSchema);
     if (!body.ok) return body.response;
     const { token, name, pin } = body.data;
@@ -158,6 +163,7 @@ export function registerAuthRoutes(app: Hono<Env>, ctx: AppContext) {
 
   // この端末で覚えている参加者の一覧。紐づけを解除された人などは外して覚え直す
   app.get("/accounts", async (c) => {
+    if (await loginClosed()) return closed(c);
     const saved = deviceAccountsOf(c);
     const users = await Promise.all(saved.map((a) => deviceUser(c, a.uid)));
     const valid = users.filter((u) => u !== undefined);
@@ -175,6 +181,7 @@ export function registerAuthRoutes(app: Hono<Env>, ctx: AppContext) {
 
   // この端末で覚えている参加者に切り替える（暗証番号は聞かない）
   app.post("/accounts/switch", async (c) => {
+    if (await loginClosed()) return closed(c);
     const body = await parseBody(c, switchAccountRequestSchema);
     if (!body.ok) return body.response;
     const user = await deviceUser(c, body.data.userId);
@@ -185,7 +192,10 @@ export function registerAuthRoutes(app: Hono<Env>, ctx: AppContext) {
 
   app.get("/me", async (c) => {
     const session = userSessionOf(c);
-    let user = session && (await repo.getUser(session.uid));
+    // 設定は参加者と同時に読み、止めている間は断る（#490。Cookie は消さない）
+    const [found, settings] = await Promise.all([session && repo.getUser(session.uid), repo.getSettings()]);
+    if (settings.participantLoginClosed) return closed(c);
+    let user = found;
     if (!session || user?.status !== "active" || user.token !== session.tok) {
       // 今の参加者が使えなくなった（紐づけ解除など）ときは、この端末で覚えているほかの参加者に切り替える。
       // 画面が自分の情報を読み直すこの API だけで行う（ほかの操作を、別の参加者として行ってしまわないように）
@@ -206,7 +216,7 @@ export function registerAuthRoutes(app: Hono<Env>, ctx: AppContext) {
     }
     // 写真用の署名付き Cookie は有効期間が短いので、アプリを開くたびに更新する
     setPhotoCookies(c);
-    const [settings, end] = await Promise.all([repo.getSettings(), repo.getEventEnd()]);
+    const end = await repo.getEventEnd();
     return c.json({ user: await participantUser(user, settings), rules: toRules(settings, end) });
   });
 

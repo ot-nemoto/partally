@@ -215,6 +215,7 @@ SSM Parameter Store の標準パラメータは無料。Lambda のコールド�
 | `homePrizeVisible` | boolean | イベントを終了した後、参加者のホームに自分の順位の景品（画像・名前）を見せるか（既定 オン。#459）。終了していない間は `/api/me/standing` が返さない |
 | `homeRaceVisible` | boolean | イベントを終了したとき、参加者のホームで、順位の推移の再生とクラッカーの演出で順位を発表するか（既定 オン。#460）。`homeRankVisible` がオンのときだけ効く。名前・ポイントは `trendHideNames`・`trendHidePoints` に従う |
 | `gameResultsVisible` | boolean | 参加者に終了したラウンドの中のゲームの結果（正解・自分の答えと結果・入った人。点数は見せない）を見せるか（既定 オフ）。オフの間は `/api/game-results` が空を返す |
+| `participantLoginClosed` | boolean | 参加者のログインを止める（既定は false。#490）。true の間は、`requireUser` を通る参加者の API と `/api/auth/qr`・`/api/auth/register`・`/api/accounts`・`/api/accounts/switch`・`/api/me` を 403 `login_closed` で断る（Cookie は消さない）。`requireUser` は、参加者の画面が数秒ごとに呼ぶ API でも読み込みを増やさないよう、この値を Lambda の中で 10 秒覚える（`PUT /api/admin/settings` で保存すると、その Lambda では捨てる）。参加者の `rules` には返さない |
 | `tieBreakOrder` | list | 合計が同じ人の順位の決め方。`upload`（写真のアップロード）・`favoriteGiven`（お気に入りを選んだ）・`favoriteReceived`（お気に入りに選ばれた）・`game`（ゲーム）・`registered`（登録順）を 1 回ずつ並べ、先頭から比べる。ポイントの項目は多い人を、`registered` は先に登録した人を上にする（既定はこの順）。読み込むときに、知らない項目（以前あった `quiz` など）と重複を除き、足りない項目を補う。足りないポイントの項目は `registered` の前に入れる（後ろに入れると比べられることがない） |
 
 保存されていない項目は既定値で補う（項目を追加しても既存の設定レコードをそのまま使える）。

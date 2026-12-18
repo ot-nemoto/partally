@@ -384,6 +384,8 @@ export const DEFAULT_SETTINGS: Settings = {
   homePrizeVisible: true,
   // 順位の発表を、推移の再生とクラッカーで盛り上げる（#460）
   homeRaceVisible: true,
+  // 参加者のログインは、幹事が止めるまで受け付ける（#490）
+  participantLoginClosed: false,
   scheduleDate: "",
   // 管理画面の Ranking・Trend は、幹事が開始時刻を入れるまで全期間で出す（#403）
   rankingFromTime: "",

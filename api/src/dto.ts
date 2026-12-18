@@ -217,8 +217,13 @@ export function toCurrentGameDto(
 }
 
 export function toRules(settings: Settings, end?: EventEndRecord): Rules {
-  // 写真の公開方法と、管理画面のランキングの開始時刻は参加者に返さない
-  const { moderation: _moderation, rankingFromTime: _rankingFromTime, ...rules } = settings;
+  // 写真の公開方法と、管理画面のランキングの開始時刻、参加者のログインを止めるか（止めている間は参加者に何も返さない。#490）は返さない
+  const {
+    moderation: _moderation,
+    rankingFromTime: _rankingFromTime,
+    participantLoginClosed: _participantLoginClosed,
+    ...rules
+  } = settings;
   return { ...rules, ...(end ? { eventEndedAt: end.endedAt } : {}) };
 }
 

@@ -361,6 +361,21 @@ export function AdminSettings() {
             </p>
           </div>
 
+          <div className="card settings">
+            <h2>{t("参加者のログイン", "Participant login")}</h2>
+            <fieldset className="publish-option">
+              <SwitchField
+                label={t("参加者のログインを止める", "Close participant login")}
+                description={t(
+                  "オンにして保存すると、QR コードからの登録・ログインも、ログインしたままの参加者の画面も使えなくなり、参加者の画面には「受付を終了しました」とだけ出ます。写真・ランキング・ゲームの結果などのデータは消えず、管理画面はそのまま使えます。オフに戻すと、ログインし直さずに元どおり使えます。",
+                  "When on and saved, participants can’t register or log in from QR codes, and logged-in participants can’t use their screens either; they only see “Closed”. Data such as photos, rankings and game results is kept, and the admin screens still work. Turn it off to let participants back in without logging in again.",
+                )}
+                checked={settings.participantLoginClosed}
+                onChange={(v) => update("participantLoginClosed", v)}
+              />
+            </fieldset>
+          </div>
+
           {qrImage && (
             <div className="card settings">
               <h2>{t("QR コードのカード", "QR code cards")}</h2>
