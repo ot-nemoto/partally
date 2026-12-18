@@ -1893,3 +1893,48 @@ test("P1 管理画面の Ranking に開始時刻（時刻だけ。日付はイ�
   await expect(pointsOf(later.user.name)).toHaveText("100");
   expect((await admin.get("/admin/settings")).settings.rankingFromTime).toBe("");
 });
+
+test("P1 設定で参加者のログインを止めると、開いたままの参加者の画面が「受付を終了しました」に変わり、QR からも入れず、管理画面は使える。やめると、ログインし直さずに元どおり使える（#490）", async ({
+  browser,
+}) => {
+  const a = await participant(browser, admin, "締め 一郎");
+  await a.page.goto("/");
+  await expect(a.page.getByRole("link", { name: "ホーム" })).toBeVisible();
+  const token = await issueToken(admin);
+
+  // 管理画面で止めて保存する
+  const { page: adm } = await adminPage(browser);
+  await adm.goto("/admin/settings");
+  const closeSwitch = adm.getByRole("switch", { name: /^参加者のログインを止める/ });
+  await expect(closeSwitch).not.toBeChecked();
+  await closeSwitch.check();
+  await adm.getByRole("button", { name: "保存" }).click();
+  await expect(adm.getByRole("button", { name: "保存" })).toBeDisabled();
+  expect((await admin.get("/admin/settings")).settings.participantLoginClosed).toBe(true);
+
+  // 開いたままの参加者の画面は、数秒ごとの確認で案内に変わる（表示していた情報は隠れる）
+  const closed = "受付を終了しました。ご参加ありがとうございました。";
+  await expect(a.page.getByText(closed)).toBeVisible({ timeout: 20_000 });
+  await expect(a.page.getByRole("link", { name: "ホーム" })).toHaveCount(0);
+  // 読み込み直しても、ほかのページを開いても同じ
+  await a.page.goto("/gallery");
+  await expect(a.page.getByText(closed)).toBeVisible();
+  // 新しい QR を読み込んでも登録できない
+  const guest = await browser.newContext({ locale: "ja-JP" });
+  const other = await guest.newPage();
+  await other.goto(`/q/${token}`);
+  await expect(other.getByText("受付を終了しました。")).toBeVisible();
+  await expect(other.getByRole("button", { name: "登録する" })).toHaveCount(0);
+  // 管理画面は使える
+  await adm.goto("/admin/users");
+  await expect(adm.locator("table tbody tr", { hasText: a.user.name })).toBeVisible();
+
+  // やめると、ログインし直さずに元どおり使える
+  await updateSettings(admin, { participantLoginClosed: false });
+  // 止めているかは、API の Lambda ごとに 10 秒覚える。develop のように Lambda が複数あると、
+  // 保存を受けなかった Lambda は止めたままの値を覚えているので、消えるまで待つ（次のテストが断られないように）
+  await a.page.waitForTimeout(11_000);
+  await a.page.reload();
+  await expect(a.page.getByRole("link", { name: "ホーム" })).toBeVisible();
+  await expect(a.page.getByText(closed)).toHaveCount(0);
+});

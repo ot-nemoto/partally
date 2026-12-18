@@ -105,6 +105,8 @@ const SIGNED_URL_TTL_MS = 60 * 60 * 1000;
 const RANKING_PHOTO_PAGE_SIZE = 100;
 /** ランキングで写真ごとのお気に入りを同時に読む数 */
 const RANKING_FAVORITE_CONCURRENCY = 10;
+/** 参加者のログインを止めているかを覚えておく間（#490）。止めてから、ほかの Lambda に効くまで最大この間かかる */
+const LOGIN_CLOSED_CACHE_MS = 10_000;
 /** ホームの発表の順位を使い回す時間（#435） */
 const STANDING_CACHE_MS = 10_000;
 
@@ -343,9 +345,30 @@ export function createContext(deps: AppDeps) {
   const userSessionOf = (c: Context) =>
     verify<UserSession>(getCookie(c, USER_COOKIE), sessionSecret, USER_SESSION_MAX_AGE, nowSeconds());
 
+  /** 止めているかを読んだ結果と、読んだ時刻（ミリ秒） */
+  let loginClosedCache: { value: boolean; at: number } | undefined;
+  /**
+   * 幹事が参加者のログインを止めているか（#490）。止めている間は、参加者の操作とログインを 403 login_closed で断る
+   * （Cookie は消さないので、止めるのをやめると元どおり使える）。参加者の画面が数秒ごとに呼ぶ API でも確かめるので、
+   * 読み込みを増やさないよう、読んだ結果を少しの間だけ覚えておく（ほかの Lambda に効くまで、その分だけかかる）
+   */
+  const loginClosed = async () => {
+    const at = now().getTime();
+    if (loginClosedCache && at - loginClosedCache.at < LOGIN_CLOSED_CACHE_MS) return loginClosedCache.value;
+    const value = (await repo.getSettings()).participantLoginClosed;
+    loginClosedCache = { value, at };
+    return value;
+  };
+  /** 設定を保存したら、覚えている結果を捨てる（この Lambda ではすぐに効かせる） */
+  const forgetLoginClosed = () => {
+    loginClosedCache = undefined;
+  };
+
   const requireUser = async (c: Context<Env>, next: () => Promise<void>) => {
     const session = userSessionOf(c);
-    const user = session && (await repo.getUser(session.uid));
+    // 設定は参加者と同時に読む（待ち時間を増やさないため。#490）
+    const [user, closed] = await Promise.all([session && repo.getUser(session.uid), loginClosed()]);
+    if (closed) return fail(c, 403, "login_closed");
     if (!session || user?.status !== "active" || user.token !== session.tok) {
       deleteCookie(c, USER_COOKIE, { path: "/", secure: secureCookies });
       return fail(c, 401, "unauthorized");
@@ -493,6 +516,8 @@ export function createContext(deps: AppDeps) {
     loadStandings,
     dropStandingsOnChange,
     requireUser,
+    loginClosed,
+    forgetLoginClosed,
     userSessionOf,
     requireAdmin,
     removeImage,
