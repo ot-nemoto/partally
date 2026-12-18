@@ -66,6 +66,8 @@ export interface RoundDeadlineSource {
   /** 1 問ずつ出すラウンドで、今の問題を出した時刻（#421） */
   questionOpenedAt?: string;
   timeLimitSeconds?: number;
+  /** 1 問ずつ出すラウンドで、時間になった後に答えを出す時間（#482） */
+  revealSeconds?: number;
 }
 
 /**
@@ -78,6 +80,17 @@ export function roundEndsAt(round: RoundDeadlineSource): string | undefined {
   const from = (round.mode === "sequential" ? round.questionOpenedAt : undefined) ?? round.openedAt;
   if (round.status !== "open" || !from || !round.timeLimitSeconds) return undefined;
   return new Date(Date.parse(from) + round.timeLimitSeconds * 1000).toISOString();
+}
+
+/**
+ * 1 問ずつ出すラウンドで、時間になった後に答えを出し終える（次の問題を出す）時刻（#482）。今の問題の制限時間になる時刻から数える。
+ * 答えを出す時間が無いか、1 問ずつ出す開始中のラウンドでなければ undefined。答えを出すのは次の問題があるときだけ（最後の問題はすぐ終了する）で、
+ * それは中のゲームを読まないと分からないので、ここでは時刻だけを決める
+ */
+export function roundRevealEndsAt(round: RoundDeadlineSource): string | undefined {
+  const endsAt = roundEndsAt(round);
+  if (!endsAt || round.mode !== "sequential" || !round.revealSeconds) return undefined;
+  return new Date(Date.parse(endsAt) + round.revealSeconds * 1000).toISOString();
 }
 
 /** 制限時間（秒）の表示。「30 秒」「1 分 30 秒」「3 分」（#444） */

@@ -1384,6 +1384,24 @@ describe("DynamoRepository", () => {
       expect((await repo.getRound("R1"))?.timeLimitSeconds).toBe(180);
     });
 
+    it("答えを出す時間は SET で入れ、null なら REMOVE で消す。読むときは 1 以上の数のときだけ持つ（#482）", async () => {
+      const item = { PK: "ROUND#R1", SK: "META", roundId: "R1", name: "R", gameIds: [], status: "open", position: 0 };
+      ddb.on(UpdateCommand).resolves({ Attributes: { ...item, revealSeconds: 10 } });
+      expect((await repo.updateRound("R1", { revealSeconds: 10 }, "t1")).revealSeconds).toBe(10);
+      const set = ddb.commandCalls(UpdateCommand)[0]!.args[0].input;
+      expect(set.UpdateExpression).toBe("SET updatedAt = :at, revealSeconds = :reveal");
+      expect(set.ExpressionAttributeValues).toMatchObject({ ":reveal": 10 });
+      ddb.on(UpdateCommand).resolves({ Attributes: item });
+      expect(await repo.updateRound("R1", { timeLimitSeconds: 60, revealSeconds: null }, "t2")).not.toHaveProperty(
+        "revealSeconds",
+      );
+      expect(ddb.commandCalls(UpdateCommand)[1]!.args[0].input.UpdateExpression).toBe(
+        "SET updatedAt = :at, timeLimitSeconds = :limit REMOVE timeLimitMinutes, revealSeconds",
+      );
+      ddb.on(GetCommand).resolves({ Item: { ...item, revealSeconds: 0 } });
+      expect(await repo.getRound("R1")).not.toHaveProperty("revealSeconds");
+    });
+
     it("終了した 1 問ずつのラウンドの取り消しは、開催中の印に触れない（#380）", async () => {
       const round = {
         roundId: "R1",

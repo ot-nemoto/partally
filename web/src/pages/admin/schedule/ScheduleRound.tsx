@@ -21,21 +21,28 @@ export function BlockRoundStatus(props: { round: RoundDto | undefined; games: Ga
   const { round } = props;
   const t = useT();
   const lang = useLang();
-  const remaining = useRemainingMs(round?.status === "open" ? round.endsAt : undefined);
+  const view = round ? roundView(round, props.games, lang) : undefined;
+  // 答えを出している間（#482）は、次の問題までの残り時間
+  const remaining = useRemainingMs(
+    round?.status === "open" ? (view?.revealing ? round.revealEndsAt : round.endsAt) : undefined,
+  );
   const timeUp = remaining === 0;
-  if (!round) {
+  if (!round || !view) {
     return <span className="schedule-block-round missing">{t("ラウンドが見つかりません", "Round not found")}</span>;
   }
-  const view = roundView(round, props.games, lang);
   const parts = [
     t(...ROUND_STATUS_LABEL[round.status]),
     ...(round.status === "open" && view.sequential ? [view.progressText] : []),
     ...(remaining === undefined
       ? []
       : [
-          timeUp
-            ? t("時間になりました", "Time’s up")
-            : t(`残り ${formatRemaining(remaining)}`, `${formatRemaining(remaining)} left`),
+          view.revealing
+            ? timeUp
+              ? t("まもなく次の問題", "Next question coming up")
+              : t(`次の問題まで ${formatRemaining(remaining)}`, `Next question in ${formatRemaining(remaining)}`)
+            : timeUp
+              ? t("時間になりました", "Time’s up")
+              : t(`残り ${formatRemaining(remaining)}`, `${formatRemaining(remaining)} left`),
         ]),
   ];
   return (

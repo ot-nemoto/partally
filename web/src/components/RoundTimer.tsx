@@ -90,6 +90,8 @@ export function RoundTimer(props: {
   className?: string;
   /** 時間になると、終了ではなく次の問題に切り替わる（幹事の画面で出す。#421） */
   toNext?: boolean;
+  /** 答えを出している間の、次の問題までの残り時間（#482） */
+  reveal?: boolean;
 }) {
   const t = useT();
   const remaining = useTimeUpRetry(props.endsAt, props.onTimeUp) ?? 0;
@@ -98,7 +100,17 @@ export function RoundTimer(props: {
   return (
     <p className={`round-timer${timeUp ? " round-timer-up" : ""} ${props.className ?? ""}`} role="timer">
       {timeUp ? (
-        t("時間になりました", "Time’s up")
+        props.reveal ? (
+          t("まもなく次の問題です", "Next question coming up")
+        ) : (
+          t("時間になりました", "Time’s up")
+        )
+      ) : props.reveal ? (
+        <>
+          {t("次の問題まで ", "Next question in ")}
+          <strong className="round-timer-left">{formatRemaining(remaining)}</strong>
+          {t(`（${end} に出ます）`, ` (at ${end})`)}
+        </>
       ) : (
         <>
           {t("残り ", "")}

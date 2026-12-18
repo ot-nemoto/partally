@@ -1,4 +1,4 @@
-import { roundEndsAt } from "@partally/shared";
+import { roundEndsAt, roundRevealEndsAt } from "@partally/shared";
 import type { Repository, RoundRecord } from "./repository.js";
 import type { createRoundExpiry } from "./round-expiry.js";
 
@@ -42,18 +42,32 @@ export async function checkRoundTimer(
   { roundId, openedAt, timeLimitSeconds }: RoundTimerInput,
 ): Promise<RoundTimerResult> {
   const input = { roundId, openedAt, timeLimitSeconds };
-  /** 見張っているラウンドのままなら、今の問題（まとめて出すならラウンド）が終わる時刻 */
-  const endsAtOf = (round: RoundRecord | undefined) =>
-    round?.openedAt === openedAt && round.timeLimitSeconds === timeLimitSeconds ? roundEndsAt(round) : undefined;
+  /**
+   * 見張っているラウンドのままなら、次に確かめる時刻。ふつうは今の問題（まとめて出すならラウンド）が終わる時刻で、
+   * 時間になった後に答えを出している間（#482）は、答えを出し終えて次の問題を出す時刻
+   */
+  const deadlineOf = (round: RoundRecord | undefined, at: number) => {
+    if (round?.openedAt !== openedAt || round.timeLimitSeconds !== timeLimitSeconds) return undefined;
+    const endsAt = roundEndsAt(round);
+    const revealEndsAt = roundRevealEndsAt(round);
+    if (endsAt && revealEndsAt && Date.parse(endsAt) <= at && at < Date.parse(revealEndsAt)) return revealEndsAt;
+    return endsAt;
+  };
 
   const round = await deps.repo.getRound(roundId);
-  if (!endsAtOf(round)) return { ...input, done: true };
+  if (!deadlineOf(round, deps.now().getTime())) return { ...input, done: true };
   const checkedAt = deps.now().getTime();
-  await deps.expireRound(round);
-  // 進めた後（画面からの確認が先に進めたときも）の、次の終了の時刻
-  const endsAt = endsAtOf(await deps.repo.getRound(roundId));
-  if (!endsAt) return { ...input, done: true };
+  const result = await deps.expireRound(round);
+  // 答えを出し始めた時点で答えを出す時間も過ぎていたら（確かめるのが遅れた・答えを出す時間が短い）、待たずに次の問題を出す
+  if (result === "revealing") {
+    const revealing = await deps.repo.getRound(roundId);
+    const until = revealing && roundRevealEndsAt(revealing);
+    if (until && deps.now().toISOString() >= until) await deps.expireRound(revealing);
+  }
+  // 進めた後（画面からの確認が先に進めたときも）の、次に確かめる時刻
   const now = deps.now().getTime();
+  const endsAt = deadlineOf(await deps.repo.getRound(roundId), now);
+  if (!endsAt) return { ...input, done: true };
   const remaining = Date.parse(endsAt) - now;
   if (remaining <= -BLOCKED_GIVE_UP_MS) {
     console.warn(`ラウンド ${roundId} は終了できない問題があって進められないため、見張りをやめました`);

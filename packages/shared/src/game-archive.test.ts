@@ -199,6 +199,34 @@ describe("ゲームの ZIP", () => {
     expect(unknown.ok && unknown.games.map((g) => g.round)).toEqual([{ name: "R", position: 0, index: 0 }]);
   });
 
+  it("ラウンドの答えを出す時間も書き出して読む。決まりに合わない値は、無しとして読む（#482）", () => {
+    const round = { name: "答え", position: 0, index: 0, mode: "sequential" as const, timeLimitSeconds: 60 };
+    const read = readGameArchive(
+      buildGameArchive([{ ...games[0]!, round: { ...round, revealSeconds: 10 } }], "2026-01-01T00:00:00.000Z"),
+    );
+    expect(read.ok && read.games.map((g) => g.round)).toEqual([{ ...round, revealSeconds: 10 }]);
+    const bad = readGameArchive(
+      zipSync({
+        "games.json": manifest(
+          [0, -1, 301, 1.5, "10"].map((revealSeconds, i) => ({
+            ...base,
+            format: "result",
+            name: `A${i}`,
+            slots: [],
+            round: { ...round, index: i, revealSeconds },
+          })),
+        ),
+      }),
+    );
+    expect(bad.ok && bad.games.map((g) => g.round?.revealSeconds)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+
   it("ラウンドの制限時間も書き出して読む。作成の決まりに合わない制限時間は、無しとして読む（#380）", () => {
     const withLimit: GameArchiveItem[] = [
       { ...games[0]!, round: { name: "時間", position: 0, index: 0, timeLimitSeconds: 900 } },

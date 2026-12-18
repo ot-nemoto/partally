@@ -56,8 +56,10 @@ export interface RoundView {
   sequential: boolean;
   /** 1 問ずつ出すときの位置（出している問題・次に出す問題・終了した数） */
   progress: ReturnType<typeof roundProgress<GameDto>>;
-  /** 1 問ずつ出すラウンドの、問題と問題の間（前の版で問題だけを下書きに戻した状態。#417） */
+  /** 1 問ずつ出すラウンドの、問題と問題の間（時間になって答えを出している間（#482）か、前の版で問題だけを下書きに戻した状態。#417） */
   between: boolean;
+  /** 時間になって答えを出している間（#482）。次の問題を出す時刻（revealEndsAt）までの残り時間を出す */
+  revealing: boolean;
   /** 開始・終了できないゲームと理由（次の操作で開始・終了するゲームだけ） */
   problems: { gameId: string; text: string }[];
   /** 「開始」を出す */
@@ -102,6 +104,7 @@ export function roundView(r: RoundDto, allGames: GameDto[], lang: Lang): RoundVi
   const sequential = r.mode === "sequential";
   const progress = roundProgress(games);
   const between = sequential && r.status === "open" && !progress.current;
+  const revealing = between && r.revealEndsAt !== undefined && progress.done > 0 && progress.next !== undefined;
   // 開始・終了できないゲームと理由（下書きは開始、開始中は終了）。
   // 1 問ずつ出すときは、次の操作で終了する問題（今の問題）と開始する問題（次の問題）だけを見る
   const checks: [GameDto, Check][] = !sequential
@@ -132,6 +135,7 @@ export function roundView(r: RoundDto, allGames: GameDto[], lang: Lang): RoundVi
     sequential,
     progress,
     between,
+    revealing,
     problems,
     showStart: r.status === "draft",
     showNext: sequential && r.status === "open" && progress.next !== undefined,
@@ -149,11 +153,15 @@ export function roundView(r: RoundDto, allGames: GameDto[], lang: Lang): RoundVi
       ? ja
         ? `${games.length} 問中 ${games.length - unplayed} 問で終了`
         : `Ended after ${games.length - unplayed} of ${games.length} questions`
-      : sequential
-        ? roundProgressText(r.status, progress, games, lang)
-        : ja
-          ? `${r.gameIds.length} 問`
-          : `${r.gameIds.length} questions`,
+      : revealing
+        ? ja
+          ? `${games.length} 問中 ${progress.done} 問目の答えを出しています`
+          : `Showing the answer to ${progress.done} of ${games.length}`
+        : sequential
+          ? roundProgressText(r.status, progress, games, lang)
+          : ja
+            ? `${r.gameIds.length} 問`
+            : `${r.gameIds.length} questions`,
   };
 }
 
@@ -390,8 +398,8 @@ export function RoundControls(props: {
           <span className="muted small round-time-limit">
             {view.sequential
               ? t(
-                  `1 問ごとの制限時間 ${limitText(r.timeLimitSeconds)}`,
-                  `${limitText(r.timeLimitSeconds)} limit per question`,
+                  `1 問ごとの制限時間 ${limitText(r.timeLimitSeconds)}${r.revealSeconds ? `・答えを ${r.revealSeconds} 秒` : ""}`,
+                  `${limitText(r.timeLimitSeconds)} limit per question${r.revealSeconds ? ` · answer for ${r.revealSeconds} sec` : ""}`,
                 )
               : t(`制限時間 ${limitText(r.timeLimitSeconds)}`, `${limitText(r.timeLimitSeconds)} limit`)}
           </span>
@@ -431,9 +439,14 @@ export function RoundControls(props: {
           </button>
         )}
       </header>
-      {r.status === "open" && r.endsAt && (
-        <RoundTimer endsAt={r.endsAt} onTimeUp={props.onTimeUp} className="small" toNext={view.showNext} />
-      )}
+      {r.status === "open" &&
+        (view.revealing && r.revealEndsAt ? (
+          <RoundTimer endsAt={r.revealEndsAt} onTimeUp={props.onTimeUp} className="small" reveal />
+        ) : (
+          r.endsAt && (
+            <RoundTimer endsAt={r.endsAt} onTimeUp={props.onTimeUp} className="small" toNext={view.showNext} />
+          )
+        ))}
       {problems.length > 0 && (
         <div id={problemId} className="game-problem small">
           <p>

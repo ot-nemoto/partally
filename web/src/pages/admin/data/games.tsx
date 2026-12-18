@@ -40,6 +40,7 @@ export async function exportGames(): Promise<GameArchiveItem[]> {
               index,
               ...(r.mode === "sequential" ? { mode: r.mode } : {}),
               ...(r.timeLimitSeconds ? { timeLimitSeconds: r.timeLimitSeconds } : {}),
+              ...(r.revealSeconds ? { revealSeconds: r.revealSeconds } : {}),
             },
           ] as const,
       ),
@@ -162,6 +163,7 @@ export async function importRounds(items: GameArchiveItem[], ids: string[]): Pro
       gameIds: r.games.slice(0, ROUND_GAMES_MAX).map((i) => ids[i]!),
       ...(r.mode ? { mode: r.mode } : {}),
       ...(r.timeLimitSeconds ? { timeLimitSeconds: r.timeLimitSeconds } : {}),
+      ...(r.revealSeconds ? { revealSeconds: r.revealSeconds } : {}),
     });
     created.push({ name: r.name, position: r.position, roundId: round.roundId });
   }

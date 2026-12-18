@@ -1025,6 +1025,82 @@ test.describe("ラウンド", () => {
     await expect(rCard.locator("header .status")).toHaveText("開催中");
   });
 
+  test("P1 答えを出す時間：1 問ずつ出すラウンドで時間になると、決めた秒数だけ答えと次の問題までの残り時間が出てから次の問題に切り替わり、最後の問題はすぐ終わって答えが出る（#482）", async ({
+    browser,
+  }) => {
+    // 1 問ごとに 30 秒 + 答え 10 秒、2 問分待つ
+    test.setTimeout(180_000);
+    const a = await participant(browser, admin, "答え 二郎");
+    const make = async (name: string, answerText: string) => {
+      const { game } = await admin.post("/admin/games", {
+        format: "quiz",
+        name: unique(name),
+        answerText,
+        choices: [
+          { text: "北海道", points: 10 },
+          { text: "沖縄", points: 0 },
+        ],
+      });
+      return game as Game;
+    };
+    const [q1, q2] = [await make("答え順 1", "1 問目の答えは北海道"), await make("答え順 2", "2 問目の答えも北海道")];
+    const name = unique("答えを出すラウンド");
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/games/rounds");
+
+    // 答えを出す時間は、1 問ずつ出すラウンドで制限時間があるときだけ入れられる
+    await adm.getByRole("button", { name: "ラウンドを作る" }).click();
+    const dialog = adm.locator("dialog[open]");
+    await dialog.getByLabel("名前").fill(name);
+    await dialog.getByRole("radio", { name: /1 問ずつ出す/ }).check();
+    await expect(dialog.getByLabel("答えを出す時間（秒）")).toHaveCount(0);
+    await dialog.getByLabel(/^（秒）/).fill("30");
+    // 上限（300 秒）より大きい数は、上限になる
+    await dialog.getByLabel("答えを出す時間（秒）").fill("301");
+    await expect(dialog.getByLabel("答えを出す時間（秒）")).toHaveValue("300");
+    await dialog.getByLabel("答えを出す時間（秒）").fill("10");
+    for (const g of [q1, q2]) {
+      await dialog.locator("li", { hasText: g.name }).getByRole("button", { name: "追加" }).click();
+    }
+    await dialog.getByRole("button", { name: "保存" }).click();
+    await expect(dialog).toHaveCount(0);
+    const rCard = roundCard(adm, name);
+    await expect(rCard.locator("header")).toContainText("1 問ごとの制限時間 30 秒・答えを 10 秒");
+
+    await rCard.getByRole("button", { name: "開始" }).click();
+    await acceptConfirm(adm);
+    await a.page.goto("/game");
+    await expect(a.page.getByRole("heading", { name: q1.name })).toBeVisible();
+    await expect(a.page.locator(".game-reveals")).toHaveCount(0);
+
+    // 時間になると、1 問目の答えと、次の問題までの残り時間が出る（管理画面のカードも同じ）
+    const timer = a.page.getByRole("timer");
+    await expect(timer).toContainText(/次の問題まで 0:\d\d（\d+:\d\d(:\d\d)? に出ます）/, { timeout: 45_000 });
+    await expect(a.page.locator("main")).toContainText(
+      "時間になりました。次の問題が出るまで、答えを確かめてください。",
+    );
+    const reveals = a.page.locator(".game-reveals");
+    await expect(reveals.locator("h2")).toHaveText(`答え: ${q1.name}`);
+    await expect(reveals).toContainText("1 問目の答えは北海道");
+    await expect(rCard.locator("header")).toContainText("2 問中 1 問目の答えを出しています");
+    await expect(rCard.getByRole("timer")).toContainText("次の問題まで");
+    const round = (await admin.get("/admin/rounds")).rounds.find((r: { name: string }) => r.name === name);
+    expect(Date.parse(round.revealEndsAt) - Date.parse(round.endsAt)).toBe(10_000);
+    expect((await getGame(q1.gameId)).status).toBe("confirmed");
+    expect((await getGame(q2.gameId)).status).toBe("draft");
+
+    // 10 秒たつと、参加者の画面も管理画面も、開いたまま 2 問目に切り替わる
+    await expect(a.page.getByRole("heading", { name: q2.name })).toBeVisible({ timeout: 20_000 });
+    await expect(reveals).toHaveCount(0);
+    await expect(rCard.locator("header")).toContainText("2 問中 2 問目を出しています", { timeout: 20_000 });
+
+    // 最後の問題は、時間になったら待たずにラウンドが終わり、全問の答えが出る
+    await expect(a.page.getByText("時間になったので終わりました")).toBeVisible({ timeout: 45_000 });
+    await expect(reveals.locator("h2")).toHaveText(`答え: ${name}`);
+    await expect(reveals.locator("h3")).toHaveText([q1.name, q2.name]);
+    await expect(rCard.locator("header .status")).toHaveText("終了", { timeout: 30_000 });
+  });
+
   test("P1 1 問ずつ出すラウンドの制限時間は 1 問ごとで、時間になると参加者と管理画面が次の問題に自動で切り替わり、最後の問題で終わる。下書きに戻すと全部戻る。30 秒から決められる（#421・#444）", async ({
     browser,
   }) => {
@@ -1046,14 +1122,14 @@ test.describe("ラウンド", () => {
     await expect(dialog.getByLabel("1 問ごとの制限時間（分）")).toHaveCount(0);
     await dialog.getByRole("radio", { name: /1 問ずつ出す/ }).check();
     // 短すぎる時間は、理由が出て保存できない
-    await dialog.getByLabel("（秒）").fill("29");
+    await dialog.getByLabel(/^（秒）/).fill("29");
     await expect(dialog.locator(".error")).toContainText("30 秒〜180 分にしてください");
     await expect(dialog.getByRole("button", { name: "保存" })).toBeDisabled();
     // 大きすぎる秒は、黙って小さくせずに理由を出す（#448）
-    await dialog.getByLabel("（秒）").fill("10801");
+    await dialog.getByLabel(/^（秒）/).fill("10801");
     await expect(dialog.locator(".error")).toContainText("30 秒〜180 分にしてください");
     // 60 以上の秒は、分に直して保存する（#448）
-    await dialog.getByLabel("（秒）").fill("90");
+    await dialog.getByLabel(/^（秒）/).fill("90");
     await expect(dialog.locator(".error")).toHaveCount(0);
     await dialog.getByRole("button", { name: "保存" }).click();
     await expect(dialog).toHaveCount(0);
@@ -1062,7 +1138,7 @@ test.describe("ラウンド", () => {
     await rCard.getByRole("button", { name: "編集", exact: true }).click();
     await expect(dialog.getByLabel("1 問ごとの制限時間（分）")).toHaveValue("1");
     await dialog.getByLabel("1 問ごとの制限時間（分）").fill("");
-    await dialog.getByLabel("（秒）").fill("30");
+    await dialog.getByLabel(/^（秒）/).fill("30");
     await expect(dialog.locator(".error")).toHaveCount(0);
     for (const g of [q1, q2]) {
       await dialog.locator("li", { hasText: g.name }).getByRole("button", { name: "追加" }).click();
@@ -1073,7 +1149,7 @@ test.describe("ラウンド", () => {
     // 編集で開き直しても、同じ時間が入っている
     await rCard.getByRole("button", { name: "編集", exact: true }).click();
     await expect(dialog.getByLabel("1 問ごとの制限時間（分）")).toHaveValue("");
-    await expect(dialog.getByLabel("（秒）")).toHaveValue("30");
+    await expect(dialog.getByLabel(/^（秒）/)).toHaveValue("30");
     await dialog.getByRole("button", { name: "キャンセル" }).click();
 
     await rCard.getByRole("button", { name: "開始" }).click();

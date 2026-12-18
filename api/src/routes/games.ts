@@ -32,6 +32,7 @@ import {
   roundOrderRequestSchema,
   roundProgress,
   roundRequestSchema,
+  roundRevealEndsAt,
   stopRoundRequestSchema,
   tallyMajority,
 } from "@partally/shared";
@@ -68,6 +69,7 @@ const GAME_CONFLICT_MESSAGE = "ほかの画面でこのゲームが変更され�
 const ROUND_TIME_UP_MESSAGE = {
   ended: "制限時間になったため、ラウンドは終了しました",
   advanced: "制限時間になったため、次の問題に切り替わりました",
+  revealing: "制限時間になったため、今の問題を終了して答えを出しています",
 };
 
 /** 数値予想の点数の範囲を、順位の小さい順に */
@@ -162,20 +164,29 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
         Promise.all((state?.gameIds ?? []).map((id) => repo.getGame(id))),
       ]);
       // 印・ラウンド・ゲームを読む間に次の問題へ進むと、前の問題（終了済み）と次の問題の時刻が混ざる。混ざっていたら一度だけ読み直す
-      // （時間になると、参加者の確認が切り替えの瞬間に重なるため。#421）
+      // （時間になると、参加者の確認が切り替えの瞬間に重なるため。#421）。答えを出している間（#482）は出している問題が無いのが正しいので、
+      // 問題が無いのに今の問題の時間がまだ残っているときだけ混ざったとみなす（答えを出している間に毎回読み直さないため）
       const torn =
         round?.mode === "sequential" &&
         round.questionOpenedAt !== undefined &&
-        !games.some((g) => g?.status === "open" && g.openedAt === round.questionOpenedAt);
+        (games.length > 0
+          ? !games.some((g) => g?.status === "open" && g.openedAt === round.questionOpenedAt)
+          : (roundEndsAt(round) ?? "") > now().toISOString());
       if (torn && retry) return readOpen(false);
       return { round, games, endsAt: round ? roundEndsAt(round) : undefined };
     };
     const isTimeUp = (endsAt?: string) => endsAt !== undefined && now().toISOString() >= endsAt;
     let { round, games, endsAt } = await readOpen();
+    /** 1 問ずつ出すラウンドで、時間になって答えを出している間（出している問題が無く、答えを出し終える前。#482） */
+    const revealingUntil = () => {
+      const until = round?.mode === "sequential" && games.length === 0 ? roundRevealEndsAt(round) : undefined;
+      return until && !isTimeUp(until) ? until : undefined;
+    };
     // 制限時間を過ぎたラウンドは、ここで終了する（幹事が画面を開いていなくても終わるように）。
     // 1 問ずつ出すラウンドは次の問題に切り替わるので、読み直してその問題を返す（ほかの人が先に切り替えたときも同じ。#421）。
-    // ほかの人が先に終了した・終了できない問題があって終わらないときも、答えは受け付けないので、終わったとして返す
-    if (isTimeUp(endsAt)) {
+    // ほかの人が先に終了した・終了できない問題があって終わらないときも、答えは受け付けないので、終わったとして返す。
+    // 答えを出している間は、出し終えるまで進めることが無いので、中のゲームを読まない（数秒ごとに呼ばれるため）
+    if (isTimeUp(endsAt) && !revealingUntil()) {
       await expireRound(round);
       if (round?.mode === "sequential") ({ round, games, endsAt } = await readOpen());
       else games = [];
@@ -202,6 +213,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
         ? { round: { roundId: round.roundId, name: round.name } }
         : {}),
       ...(endsAt && dtos.length > 0 ? { endsAt } : {}),
+      ...(revealingUntil() ? { revealEndsAt: revealingUntil() } : {}),
       ...(event ? { event } : {}),
     } satisfies CurrentGameResponse);
   });
@@ -470,6 +482,14 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
    * 終わっていなければ（1 問ずつ出すラウンドの途中）そのゲームだけを見る。ゲームは強い整合性で読み、終わったものだけ返す
    * （終わった直後は一覧（GSI）にまだ出ないことがあるため）。ids が無ければ、一覧からいちばん最近終わったものを探す
    */
+  /** 答えを出している（開催中の印に問題が無く、1 問ずつ出すラウンドが開始中の）ラウンド */
+  const revealingRound = async () => {
+    const state = await repo.getOpenState();
+    if (!state?.roundId || state.gameIds.length > 0) return undefined;
+    const round = await repo.getRound(state.roundId);
+    return round?.status === "open" && round.mode === "sequential" ? round : undefined;
+  };
+
   app.get("/game/reveals", requireUser, async (c) => {
     const ids = [
       ...new Set(
@@ -481,7 +501,15 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     ];
     const rounds = await repo.listRounds();
     let target: { round?: RoundRecord; gameIds: string[] } | undefined;
-    if (ids.length > 0) {
+    // 1 問ずつ出すラウンドで答えを出している間（#482）は、画面が覚えているゲームに関係なく、そのラウンドでいちばん最近終わった問題を出す
+    // （答えを出している間に画面を開いた人に、前の問題やほかのゲームの答えを出さないため）
+    const revealing = await revealingRound();
+    if (revealing) {
+      const ended = (await Promise.all(revealing.gameIds.map((id) => repo.getGame(id))))
+        .filter((g): g is GameRecord => g?.status === "confirmed" && g.confirmedAt !== undefined)
+        .sort((a, b) => b.confirmedAt!.localeCompare(a.confirmedAt!))[0];
+      target = { gameIds: ended ? [ended.gameId] : [] };
+    } else if (ids.length > 0) {
       const listed = rounds.find((r) => ids.some((id) => r.gameIds.includes(id)));
       const round = listed && (await repo.getRound(listed.roundId));
       target = round?.status === "confirmed" ? { round, gameIds: round.gameIds } : { gameIds: ids };
@@ -1093,6 +1121,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       updatedAt: at,
       ...(body.data.mode === "sequential" ? { mode: "sequential" as const } : {}),
       ...(body.data.timeLimitSeconds ? { timeLimitSeconds: body.data.timeLimitSeconds } : {}),
+      ...(body.data.revealSeconds ? { revealSeconds: body.data.revealSeconds } : {}),
     };
     await repo.createRound(round);
     return c.json({ round: toRoundDto(round) } satisfies RoundResponse, 201);
@@ -1132,6 +1161,9 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     // 制限時間は、省くか今と同じなら変えない。開始中に直すときは、開始（1 問ずつ出すなら今の問題を出した）時刻から数えてまだ過ぎていない時間だけ
     const limit = body.data.timeLimitSeconds;
     const timeLimitSeconds = limit !== undefined && limit !== (round.timeLimitSeconds ?? null) ? limit : undefined;
+    // 答えを出す時間（#482）は、省くか今と同じなら変えない。0 は無し（null）として保存する。開始中でも直せ、答えを出している最中なら今の待ち時間もすぐ変わる
+    const reveal = body.data.revealSeconds === 0 ? null : body.data.revealSeconds;
+    const revealSeconds = reveal !== undefined && reveal !== (round.revealSeconds ?? null) ? reveal : undefined;
     if (timeLimitSeconds && round.status === "open") {
       const expired = await expireRound(round);
       if (expired) return fail(c, 409, "invalid_state", ROUND_TIME_UP_MESSAGE[expired]);
@@ -1167,6 +1199,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
           ...(sameGames ? {} : { gameIds: body.data.gameIds }),
           ...(mode !== undefined ? { mode } : {}),
           ...(timeLimitSeconds !== undefined ? { timeLimitSeconds } : {}),
+          ...(revealSeconds !== undefined ? { revealSeconds } : {}),
         },
         now().toISOString(),
       );
