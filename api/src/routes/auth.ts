@@ -192,9 +192,14 @@ export function registerAuthRoutes(app: Hono<Env>, ctx: AppContext) {
 
   app.get("/me", async (c) => {
     const session = userSessionOf(c);
-    // 設定は参加者と同時に読み、止めている間は断る（#490。Cookie は消さない）
-    const [found, settings] = await Promise.all([session && repo.getUser(session.uid), repo.getSettings()]);
-    if (settings.participantLoginClosed) return closed(c);
+    // 止めている間は断る（#490。Cookie は消さない）。ほかの参加者の API と同じ、覚えた値で決める
+    // （ここだけ設定の今の値で決めると、やめた直後に、ここは通りほかの API は断られて、画面が行き来する）
+    const [found, settings, isClosed] = await Promise.all([
+      session && repo.getUser(session.uid),
+      repo.getSettings(),
+      loginClosed(),
+    ]);
+    if (isClosed) return closed(c);
     let user = found;
     if (!session || user?.status !== "active" || user.token !== session.tok) {
       // 今の参加者が使えなくなった（紐づけ解除など）ときは、この端末で覚えているほかの参加者に切り替える。

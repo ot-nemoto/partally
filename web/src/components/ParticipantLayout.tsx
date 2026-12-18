@@ -103,7 +103,8 @@ export function ParticipantLayout() {
             return;
           }
           if (!loggedIn.current) {
-            setState({ kind: "error", message: errorMessage(e) });
+            // 止めている間の確かめ直しが通信エラーになっても、案内のままにして確かめ続ける（#490）
+            setState((prev) => (prev.kind === "closed" ? prev : { kind: "error", message: errorMessage(e) }));
             return;
           }
           // 表示を保つために捨てたエラーも、不具合に気づけるようコンソールには残す

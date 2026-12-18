@@ -1931,6 +1931,9 @@ test("P1 設定で参加者のログインを止めると、開いたままの�
 
   // やめると、ログインし直さずに元どおり使える
   await updateSettings(admin, { participantLoginClosed: false });
+  // 止めているかは、API の Lambda ごとに 10 秒覚える。develop のように Lambda が複数あると、
+  // 保存を受けなかった Lambda は止めたままの値を覚えているので、消えるまで待つ（次のテストが断られないように）
+  await a.page.waitForTimeout(11_000);
   await a.page.reload();
   await expect(a.page.getByRole("link", { name: "ホーム" })).toBeVisible();
   await expect(a.page.getByText(closed)).toHaveCount(0);
