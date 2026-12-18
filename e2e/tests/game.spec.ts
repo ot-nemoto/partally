@@ -2645,7 +2645,7 @@ test.describe("形式別", () => {
     expect(game.choices.map((c: { imageId?: string }) => Boolean(c.imageId))).toEqual([true, true, false]);
   });
 
-  test("P2 結果入力の人選びで、絞り込み・全員の選択と解除・複数選択ができ、ほかの枠の人を選ぶと枠が移る", async ({
+  test("P2 結果入力の人選びで、絞り込み・全員の選択と解除・複数選択ができ、ほかの枠の人を選ぶと枠が移る（答えは残る。#481）", async ({
     browser,
   }) => {
     const tag = unique("人選び");
@@ -2658,6 +2658,7 @@ test.describe("形式別", () => {
         { name: "優勝", points: 30, userIds: [] },
         { name: "準優勝", points: 20, userIds: [] },
       ],
+      answerText: "優勝は会場で発表します",
     });
     const { page: adm } = await adminPage(browser);
     await adm.goto("/admin/games");
@@ -2703,5 +2704,7 @@ test.describe("形式別", () => {
     await expect(slot("優勝").locator(".game-slot-members")).toHaveText("まだ選んでいません");
     await expect(slot("準優勝").locator(".game-slot-members")).toContainText(a.user.name);
     await expect(slot("準優勝").locator(".game-slot-members")).toContainText(b.user.name);
+    // 人を選んで保存しても、ゲームに入れた答えは消えない（#481）
+    expect((await mustGetGame(game.gameId)).answerText).toBe("優勝は会場で発表します");
   });
 });
