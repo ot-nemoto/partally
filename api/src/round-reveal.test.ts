@@ -108,6 +108,33 @@ describe("1 問ずつ出すラウンドの、答えを出す時間（#482）", (
     expect(await t.repo.getRound(roundId)).toMatchObject({ status: "confirmed" });
   });
 
+  it("見張りが答えを出し終える時刻を過ぎてから起きたら、今の問題を終了して、待たずに次の問題を出す", async () => {
+    const { games } = await open();
+    advance(3 * MIN + 15 * SEC);
+    const result = await check(started[0]!);
+    expect(await statusesOf(games)).toEqual(["confirmed", "open", "draft"]);
+    expect(result).toMatchObject({ done: false, waitUntil: iso(3 * MIN) });
+  });
+
+  it("答えを出している間は、画面が覚えているゲームに関係なく、そのラウンドでいちばん最近終わった問題の答えを返す", async () => {
+    const { games } = await open();
+    const a = await t.register("田中", [0, 0]);
+    // 1 問目の答えの時間を過ぎて 2 問目を出し、2 問目の時間にする
+    advance(3 * MIN);
+    await a.request("GET", "/api/game/current");
+    advance(10 * SEC);
+    await a.request("GET", "/api/game/current");
+    advance(3 * MIN);
+    expect((await a.request("GET", "/api/game/current")).body).toMatchObject({
+      games: [],
+      revealEndsAt: iso(10 * SEC),
+    });
+    const q2 = { reveals: [{ gameId: games[1].gameId, name: "Q2", answerText: "Q2 の答え" }] };
+    // 前の問題を覚えていても、何も覚えていなくても、2 問目の答え
+    expect((await a.request("GET", `/api/game/reveals?ids=${games[0].gameId}`)).body).toEqual(q2);
+    expect((await a.request("GET", "/api/game/reveals")).body).toEqual(q2);
+  });
+
   it("参加者には、答えを出している間は問題を返さず、次の問題を出す時刻と終わった問題の答えを返す。その間の答えは断る", async () => {
     const { admin, games } = await open();
     const a = await t.register("田中", [0, 0]);

@@ -482,6 +482,14 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
    * 終わっていなければ（1 問ずつ出すラウンドの途中）そのゲームだけを見る。ゲームは強い整合性で読み、終わったものだけ返す
    * （終わった直後は一覧（GSI）にまだ出ないことがあるため）。ids が無ければ、一覧からいちばん最近終わったものを探す
    */
+  /** 答えを出している（開催中の印に問題が無く、1 問ずつ出すラウンドが開始中の）ラウンド */
+  const revealingRound = async () => {
+    const state = await repo.getOpenState();
+    if (!state?.roundId || state.gameIds.length > 0) return undefined;
+    const round = await repo.getRound(state.roundId);
+    return round?.status === "open" && round.mode === "sequential" ? round : undefined;
+  };
+
   app.get("/game/reveals", requireUser, async (c) => {
     const ids = [
       ...new Set(
@@ -493,7 +501,15 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     ];
     const rounds = await repo.listRounds();
     let target: { round?: RoundRecord; gameIds: string[] } | undefined;
-    if (ids.length > 0) {
+    // 1 問ずつ出すラウンドで答えを出している間（#482）は、画面が覚えているゲームに関係なく、そのラウンドでいちばん最近終わった問題を出す
+    // （答えを出している間に画面を開いた人に、前の問題やほかのゲームの答えを出さないため）
+    const revealing = await revealingRound();
+    if (revealing) {
+      const ended = (await Promise.all(revealing.gameIds.map((id) => repo.getGame(id))))
+        .filter((g): g is GameRecord => g?.status === "confirmed" && g.confirmedAt !== undefined)
+        .sort((a, b) => b.confirmedAt!.localeCompare(a.confirmedAt!))[0];
+      target = { gameIds: ended ? [ended.gameId] : [] };
+    } else if (ids.length > 0) {
       const listed = rounds.find((r) => ids.some((id) => r.gameIds.includes(id)));
       const round = listed && (await repo.getRound(listed.roundId));
       target = round?.status === "confirmed" ? { round, gameIds: round.gameIds } : { gameIds: ids };
@@ -1145,7 +1161,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     // 制限時間は、省くか今と同じなら変えない。開始中に直すときは、開始（1 問ずつ出すなら今の問題を出した）時刻から数えてまだ過ぎていない時間だけ
     const limit = body.data.timeLimitSeconds;
     const timeLimitSeconds = limit !== undefined && limit !== (round.timeLimitSeconds ?? null) ? limit : undefined;
-    // 答えを出す時間（#482）は、省くか今と同じなら変えない。0 は無し（null）として保存する。開始中でも直せる（次の切り替えから使う）
+    // 答えを出す時間（#482）は、省くか今と同じなら変えない。0 は無し（null）として保存する。開始中でも直せ、答えを出している最中なら今の待ち時間もすぐ変わる
     const reveal = body.data.revealSeconds === 0 ? null : body.data.revealSeconds;
     const revealSeconds = reveal !== undefined && reveal !== (round.revealSeconds ?? null) ? reveal : undefined;
     if (timeLimitSeconds && round.status === "open") {

@@ -57,7 +57,13 @@ export async function checkRoundTimer(
   const round = await deps.repo.getRound(roundId);
   if (!deadlineOf(round, deps.now().getTime())) return { ...input, done: true };
   const checkedAt = deps.now().getTime();
-  await deps.expireRound(round);
+  const result = await deps.expireRound(round);
+  // 答えを出し始めた時点で答えを出す時間も過ぎていたら（確かめるのが遅れた・答えを出す時間が短い）、待たずに次の問題を出す
+  if (result === "revealing") {
+    const revealing = await deps.repo.getRound(roundId);
+    const until = revealing && roundRevealEndsAt(revealing);
+    if (until && deps.now().toISOString() >= until) await deps.expireRound(revealing);
+  }
   // 進めた後（画面からの確認が先に進めたときも）の、次に確かめる時刻
   const now = deps.now().getTime();
   const endsAt = deadlineOf(await deps.repo.getRound(roundId), now);
