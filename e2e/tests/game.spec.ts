@@ -54,6 +54,9 @@ type Game = {
   drawOrder?: string[];
   /** 合言葉の別の正解 */
   keywordAliases?: string[];
+  /** 答えの文章と画像（#481） */
+  answerText?: string;
+  answerImageId?: string;
 };
 
 /** クイズを下書きで作る（選択肢は「北海道」10 点・「沖縄」0 点）。名前は保存された名前（NFKC でそろう）を返す */
@@ -903,6 +906,78 @@ test.describe("ラウンド", () => {
     expect((await getGame(q1.gameId)).storedAnswerCount).toBe(1);
     expect((await getGame(q2.gameId)).storedAnswerCount).toBe(0);
     expect(await homePoints(a.page)).toBe(10);
+  });
+
+  test("P1 ゲームの答え：編集画面で答えの文章と画像を入れると、終わるまでは出ず、制限時間で終わった後に参加者のゲームの画面とゲームの結果に出る（#481）", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const a = await participant(browser, admin, "答え 一郎");
+    const q1 = await createQuiz("答えのある問題");
+    const q2 = await createQuiz("答えの無い問題");
+    const { page: adm } = await adminPage(browser);
+
+    // 編集画面で、答えの文章と画像を入れる
+    await adm.goto("/admin/games");
+    await gameCard(adm, q1.name).getByRole("button", { name: "編集" }).click();
+    const form = adm.locator("dialog.game-dialog[open]");
+    await form.getByRole("textbox", { name: "答え（任意）" }).fill("正解は北海道です");
+    await form
+      .locator(".field", { hasText: "答えの画像" })
+      .locator("input[type=file]")
+      .setInputFiles({ name: "answer.jpg", mimeType: "image/jpeg", buffer: await jpeg(adm, "#2980b9") });
+    const save = form.getByRole("button", { name: "保存" });
+    await expect(save).toBeEnabled({ timeout: 20_000 });
+    await save.click();
+    await expect(form).toHaveCount(0, { timeout: 20_000 });
+    const saved = await mustGetGame(q1.gameId);
+    expect(saved.answerText).toBe("正解は北海道です");
+    expect(saved.answerImageId).toBeTruthy();
+
+    // プレビューで、終わった後の答えの見え方を確かめられる
+    await gameCard(adm, q1.name).getByRole("button", { name: "プレビュー" }).click();
+    const preview = adm.locator("dialog.game-preview-dialog[open]");
+    await preview.getByRole("button", { name: "終わった後の答えを見る" }).click();
+    await expect(preview.locator(".game-reveals")).toContainText(`答え: ${q1.name}正解は北海道です`);
+    await preview.getByRole("button", { name: "閉じる" }).click();
+
+    const roundName = unique("答えのラウンド");
+    const { round } = await admin.post("/admin/rounds", {
+      name: roundName,
+      gameIds: [q1.gameId, q2.gameId],
+      timeLimitSeconds: 30,
+    });
+    await admin.post(`/admin/rounds/${round.roundId}/open`);
+    await a.page.goto("/game");
+    await expect(a.page.getByRole("timer")).toBeVisible();
+    // 開催中は答えを出さない
+    await expect(a.page.locator(".game-reveals")).toHaveCount(0);
+
+    // 時間になると、開いたままの画面に、答えを入れた問題の答えだけが出る
+    await expect(a.page.getByText("時間になったので終わりました")).toBeVisible({ timeout: 90_000 });
+    const reveals = a.page.locator(".game-reveals");
+    const checkReveals = async () => {
+      await expect(reveals.locator("h2")).toHaveText(`答え: ${roundName}`);
+      await expect(reveals.locator("h3")).toHaveText([q1.name]);
+      await expect(reveals).toContainText("正解は北海道です");
+      const img = reveals.getByRole("img", { name: "答えの画像" });
+      await expect(img).toBeVisible();
+      await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+    };
+    await checkReveals();
+    // 読み込み直しても、次のゲームが始まるまでは出したまま
+    await a.page.reload();
+    await checkReveals();
+
+    // ゲームの結果にも、答えの文章と画像が出る
+    await updateSettings(admin, { gameResultsVisible: true });
+    await a.page.goto("/standings");
+    const card = a.page.locator(".round-result", { hasText: roundName }).locator(".game-result", { hasText: q1.name });
+    await expect(card.locator(".game-result-answer")).toContainText("正解は北海道です");
+    await expect(card.getByRole("img", { name: "答えの画像" })).toBeVisible();
+    await expect(
+      a.page.locator(".round-result", { hasText: roundName }).locator(".game-result", { hasText: q2.name }),
+    ).not.toContainText("正解は北海道です");
   });
 
   test("P2 開始中のラウンドの制限時間を編集すると、管理画面と、開いたままの参加者の画面の残り時間が変わり、外すと消える（#431）", async ({

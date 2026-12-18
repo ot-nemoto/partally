@@ -1,4 +1,5 @@
 import {
+  GAME_ANSWER_TEXT_MAX_LENGTH,
   GAME_CHOICE_TEXT_MAX_LENGTH,
   GAME_CHOICES_MAX,
   GAME_CHOICES_MIN,
@@ -153,6 +154,12 @@ export function GameFormDialog(props: {
   // 空欄（NaN）なら何度でも
   const [keywordMaxAttempts, setKeywordMaxAttempts] = useState(game?.keywordMaxAttempts ?? Number.NaN);
   const [image, setImage] = useState<ImageDraft>({ imageId: game?.imageId, url: game?.imageUrl });
+  // 答え（ゲームが終わった後に参加者に出す。#481）
+  const [answerText, setAnswerText] = useState(game?.answerText ?? "");
+  const [answerImage, setAnswerImage] = useState<ImageDraft>({
+    imageId: game?.answerImageId,
+    url: game?.answerImageUrl,
+  });
   // 新しく選んだ画像の表示用 URL は、閉じるときにまとめて解放する
   const created = useRef<string[]>([]);
   const track = (url: string) => created.current.push(url);
@@ -222,6 +229,8 @@ export function GameFormDialog(props: {
       name,
       description,
       imageId: await imageIdOf(image),
+      answerText,
+      answerImageId: await imageIdOf(answerImage),
       slots:
         format !== "result"
           ? []
@@ -686,6 +695,30 @@ export function GameFormDialog(props: {
             )}
           </fieldset>
         )}
+        <label className="field">
+          <span>{t("答え（任意）", "Answer (optional)")}</span>
+          <textarea
+            value={answerText}
+            onChange={(e) => setAnswerText(e.target.value)}
+            maxLength={GAME_ANSWER_TEXT_MAX_LENGTH}
+            rows={2}
+            placeholder={t("例: 正解は B。実は…", "e.g. The answer is B. In fact…")}
+          />
+          <span className="muted small">
+            {t(
+              "ゲームが終わったら（制限時間になったときも）、参加者のゲームの画面とゲームの結果に出ます。終わるまでは参加者に送りません。",
+              "Shown on the participants’ game screen and in the game results once the game ends (including when time runs out). It isn’t sent to participants before that.",
+            )}
+          </span>
+        </label>
+        <ImageField
+          label={t("答えの画像（任意）", "Answer image (optional)")}
+          image={answerImage}
+          onChange={setAnswerImage}
+          onPicked={track}
+          onProcessing={onProcessing}
+          disabled={saving}
+        />
         <p className="muted small">
           {text.note}
           {lastSlotLocked &&

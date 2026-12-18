@@ -12,11 +12,14 @@ import {
   type GameRequest,
   type GameResultDto,
   type GameResultsResponse,
+  type GameRevealDto,
+  type GameRevealsResponse,
   gameAnswerRequestSchema,
   gameConfirmProblem,
   gameRequestSchema,
   gameStartProblem,
   hasGameAnswers,
+  idSchema,
   judgeChallengeRequestSchema,
   keywordAttemptsLeft,
   majorityResultText,
@@ -436,6 +439,7 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
                 })),
               }
             : {}),
+          ...answerOf(game),
         };
       },
     );
@@ -449,6 +453,62 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       }))
       .filter((r) => r.games.length > 0);
     return c.json({ rounds } satisfies GameResultsResponse);
+  });
+
+  /** 幹事が入れた答え（#481）。入れていなければ空 */
+  const answerOf = (game: GameRecord): Pick<GameRevealDto, "answerText" | "answerImageUrl"> => {
+    const answerImageUrl = imageUrlOf(game.answerImageId);
+    return {
+      ...(game.answerText ? { answerText: game.answerText } : {}),
+      ...(answerImageUrl ? { answerImageUrl } : {}),
+    };
+  };
+
+  /**
+   * 終わったゲームの答え（#481）。参加者のゲームの画面が、ゲームが終わったとき（と開いたとき）に 1 回だけ読む。
+   * ids（画面が最後に出していたゲーム）があれば、それが入っているラウンドが終わっていればラウンドの全問、
+   * 終わっていなければ（1 問ずつ出すラウンドの途中）そのゲームだけを見る。ゲームは強い整合性で読み、終わったものだけ返す
+   * （終わった直後は一覧（GSI）にまだ出ないことがあるため）。ids が無ければ、一覧からいちばん最近終わったものを探す
+   */
+  app.get("/game/reveals", requireUser, async (c) => {
+    const ids = [
+      ...new Set(
+        (c.req.query("ids") ?? "")
+          .split(",")
+          .filter((id) => idSchema.safeParse(id).success)
+          .slice(0, 50),
+      ),
+    ];
+    const rounds = await repo.listRounds();
+    let target: { round?: RoundRecord; gameIds: string[] } | undefined;
+    if (ids.length > 0) {
+      const listed = rounds.find((r) => ids.some((id) => r.gameIds.includes(id)));
+      const round = listed && (await repo.getRound(listed.roundId));
+      target = round?.status === "confirmed" ? { round, gameIds: round.gameIds } : { gameIds: ids };
+    } else {
+      const inRound = new Set(rounds.flatMap((r) => r.gameIds));
+      const latestRound = rounds
+        .filter((r) => r.status === "confirmed" && r.confirmedAt)
+        .sort((a, b) => b.confirmedAt!.localeCompare(a.confirmedAt!))[0];
+      const latestGame = (await repo.listGames())
+        .filter((g) => g.status === "confirmed" && g.confirmedAt && !inRound.has(g.gameId))
+        .sort((a, b) => b.confirmedAt!.localeCompare(a.confirmedAt!))[0];
+      if (latestGame && (!latestRound || latestGame.confirmedAt! > latestRound.confirmedAt!)) {
+        target = { gameIds: [latestGame.gameId] };
+      } else if (latestRound) target = { round: latestRound, gameIds: latestRound.gameIds };
+    }
+    const games = await Promise.all((target?.gameIds ?? []).map((id) => repo.getGame(id)));
+    const reveals = games.flatMap((game): GameRevealDto[] => {
+      if (game?.status !== "confirmed") return [];
+      const answer = answerOf(game);
+      return answer.answerText || answer.answerImageUrl ? [{ gameId: game.gameId, name: game.name, ...answer }] : [];
+    });
+    return c.json({
+      ...(target?.round && reveals.length > 0
+        ? { round: { roundId: target.round.roundId, name: target.round.name } }
+        : {}),
+      reveals,
+    } satisfies GameRevealsResponse);
   });
 
   // 投票で選べる人（自分と、紐づけを解除した人を除く）。ゲームの画面を開いたときに 1 回だけ読む
@@ -465,9 +525,11 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
     return c.json({ candidates });
   });
 
-  /** ゲームが使っている画像（問題と選択肢） */
-  const gameImageIds = (game: Pick<GameRecord, "imageId" | "choices">) =>
-    [game.imageId, ...game.choices.map((ch) => ch.imageId)].filter((id): id is string => id !== undefined);
+  /** ゲームが使っている画像（問題・答え・選択肢） */
+  const gameImageIds = (game: Pick<GameRecord, "imageId" | "answerImageId" | "choices">) =>
+    [game.imageId, game.answerImageId, ...game.choices.map((ch) => ch.imageId)].filter(
+      (id): id is string => id !== undefined,
+    );
 
   app.post("/admin/games/image-upload", createImageUpload);
 
@@ -577,6 +639,9 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       name: body.data.name,
       description: body.data.description ?? "",
       imageId: body.data.imageId,
+      // 答えは、書いたときだけ持つ（#481）
+      answerText: body.data.answerText || undefined,
+      answerImageId: body.data.answerImageId,
       status: "draft",
       slots,
       choices,
@@ -676,6 +741,8 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
       name: body.data.name,
       description: body.data.description ?? "",
       imageId: body.data.imageId,
+      answerText: body.data.answerText || undefined,
+      answerImageId: body.data.answerImageId,
       slots,
       choices,
       ranks: sortRanks(body.data.ranks ?? []),

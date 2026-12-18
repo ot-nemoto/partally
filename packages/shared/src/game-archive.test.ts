@@ -26,6 +26,9 @@ const games: GameArchiveItem[] = [
     name: "この人は誰?",
     description: "写真の人を当ててください",
     image: jpeg(1),
+    // 答えの文章と画像（#481）
+    answerText: "正解は A さん",
+    answerImage: jpeg(4),
     choices: [
       { text: "A さん", points: 10, image: jpeg(2) },
       { text: "B さん", points: 0 },
@@ -87,13 +90,14 @@ const errorOf = (files: Record<string, Uint8Array>) => {
 };
 
 describe("ゲームの ZIP", () => {
-  it("8 つの形式を書き出して読むと、同じゲームに戻る（画像は問題・選択肢の順に通し番号で入る）", () => {
+  it("8 つの形式を書き出して読むと、同じゲームに戻る（画像は問題・答え・選択肢の順に通し番号で入る）", () => {
     const zip = buildGameArchive(games, "2026-01-01T00:00:00.000Z");
     expect(Object.keys(unzipSync(zip)).sort()).toEqual([
       "games.json",
       "images/01.jpg",
       "images/02.jpg",
       "images/03.jpg",
+      "images/04.jpg",
     ]);
     expect(readGameArchive(zip)).toEqual({ ok: true, games });
   });
@@ -288,6 +292,9 @@ describe("ゲームの ZIP", () => {
     expect(errorOf({ "games.json": manifest([{ format: "result", name: "R", image: "images/x.jpg" }]) })).toContain(
       "問題の画像 images/x.jpg が ZIP の中にありません",
     );
+    expect(
+      errorOf({ "games.json": manifest([{ format: "result", name: "R", answerImage: "images/y.jpg" }]) }),
+    ).toContain("答えの画像 images/y.jpg が ZIP の中にありません");
     expect(
       errorOf({
         "games.json": manifest([
