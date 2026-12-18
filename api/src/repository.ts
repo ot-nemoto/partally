@@ -151,6 +151,10 @@ export interface GameRecord {
   description: string;
   /** 問題（ゲーム本体）の画像（景品と同じ置き場の `prizes/<imageId>.jpg`）。無ければ画像なし */
   imageId?: string;
+  /** 答え（ゲームが終わった後に参加者に出す文章。#481）。無ければ答えの文章なし */
+  answerText?: string;
+  /** 答えの画像（問題の画像と同じ置き場）。無ければ画像なし */
+  answerImageId?: string;
   status: GameStatus;
   /** 結果入力形式の枠（クイズ形式では空） */
   slots: GameSlot[];
@@ -256,6 +260,8 @@ export type GameChanges = Pick<
   | "name"
   | "description"
   | "imageId"
+  | "answerText"
+  | "answerImageId"
   | "slots"
   | "choices"
   | "ranks"

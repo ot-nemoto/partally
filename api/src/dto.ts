@@ -134,6 +134,9 @@ export function toGameDto(
     description: game.description,
     imageId: game.imageId,
     imageUrl: imageUrlOf(game.imageId),
+    answerText: game.answerText ?? "",
+    answerImageId: game.answerImageId,
+    answerImageUrl: imageUrlOf(game.answerImageId),
     status: game.status,
     slots: game.slots.map((s) => ({ slotId: s.slotId, name: s.name, points: s.points, userIds: [...s.userIds] })),
     choices: game.choices.map((ch) => ({

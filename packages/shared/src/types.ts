@@ -468,6 +468,12 @@ export interface GameDto {
   imageId?: string;
   /** 問題の画像の URL（署名付き）。画像が無ければ無い */
   imageUrl?: string;
+  /** 答え（ゲームが終わった後に参加者に出す文章。#481）。無ければ空 */
+  answerText: string;
+  /** 答えの画像の ID。更新で同じ画像のままにするときはこれを送る */
+  answerImageId?: string;
+  /** 答えの画像の URL（署名付き）。画像が無ければ無い */
+  answerImageUrl?: string;
   status: GameStatus;
   /** 結果入力形式の枠（クイズ形式では空） */
   slots: GameSlotDto[];
@@ -705,6 +711,27 @@ export interface GameResultDto {
   numberValues?: number[];
   /** 多数決で、選択肢ごとの人数（選択肢の順）と、自分が選んだか（誰が選んだかは返さない。#469） */
   choiceCounts?: { text: string; count: number; mine?: true }[];
+  /** 幹事が入れた答えの文章と画像の URL（#481）。入れていなければ無い */
+  answerText?: string;
+  answerImageUrl?: string;
+}
+
+/** 終わったゲームの答え（#481）。幹事が答えの文章か画像を入れたゲームだけ */
+export interface GameRevealDto {
+  gameId: string;
+  name: string;
+  answerText?: string;
+  answerImageUrl?: string;
+}
+
+/**
+ * 参加者のゲームの画面で、ゲームが終わった後に出す答え（#481）。いちばん最近終わったラウンド（または 1 問だけのゲーム）の、
+ * 答えを入れたゲームだけを、出した順に返す。終わっていないゲームの答えは返さない
+ */
+export interface GameRevealsResponse {
+  /** 終わったラウンド（1 問だけのゲームなら無い） */
+  round?: { roundId: string; name: string };
+  reveals: GameRevealDto[];
 }
 
 /** 参加者に見せる、終了したラウンドの結果。中のゲームは、出した順（ラウンドに入れた順） */

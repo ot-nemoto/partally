@@ -997,6 +997,10 @@ export class DynamoRepository implements Repository {
     // 画像・正解の数・合言葉は、無ければ項目ごと消す
     if (changes.imageId) set.push("imageId = :imageId");
     else remove.push("imageId");
+    if (changes.answerText) set.push("answerText = :answerText");
+    else remove.push("answerText");
+    if (changes.answerImageId) set.push("answerImageId = :answerImageId");
+    else remove.push("answerImageId");
     if (changes.correctNumber !== undefined) set.push("correctNumber = :correctNumber");
     else remove.push("correctNumber");
     if (changes.overIsOut) set.push("overIsOut = :overIsOut");
@@ -1030,6 +1034,8 @@ export class DynamoRepository implements Repository {
             ":responderPoints": changes.responderPoints,
             ":audiencePoints": changes.audiencePoints,
             ...(changes.imageId ? { ":imageId": changes.imageId } : {}),
+            ...(changes.answerText ? { ":answerText": changes.answerText } : {}),
+            ...(changes.answerImageId ? { ":answerImageId": changes.answerImageId } : {}),
             ...(changes.correctNumber !== undefined ? { ":correctNumber": changes.correctNumber } : {}),
             ...(changes.overIsOut ? { ":overIsOut": true } : {}),
             ...(changes.audienceAll === false ? { ":audienceAll": false } : {}),
@@ -1817,6 +1823,8 @@ function toGameRecord(item: Record<string, unknown>): GameRecord {
     description: (item.description as string | undefined) ?? "",
     status: item.status as GameStatus,
     imageId: item.imageId as string | undefined,
+    answerText: (item.answerText as string | undefined) || undefined,
+    answerImageId: item.answerImageId as string | undefined,
     choices: ((item.choices ?? []) as Record<string, unknown>[]).map((c) => ({
       choiceId: c.choiceId as string,
       text: c.text as string,

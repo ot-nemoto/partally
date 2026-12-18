@@ -11,13 +11,16 @@ export interface Member {
   label?: string;
 }
 
-/** 更新の本文のうち、ゲームの今の内容（名前・説明・枠・選択肢・点数の範囲・正解の数）。一部だけ変えるときに使う */
+/** 更新の本文のうち、ゲームの今の内容（名前・説明・答え・枠・選択肢・点数の範囲・正解の数）。一部だけ変えるときに使う */
 function gameBody(game: GameDto) {
   return {
     format: game.format,
     name: game.name,
     description: game.description,
     imageId: game.imageId,
+    // 答え（#481）も送り直す（省くと消える）
+    answerText: game.answerText,
+    answerImageId: game.answerImageId,
     slots: game.slots.map(({ slotId, name, points, userIds }) => ({ slotId, name, points, userIds })),
     choices: game.choices.map(({ choiceId, text, points, imageId }) => ({ choiceId, text, points, imageId })),
     ranks: game.ranks.map(({ from, to, points }) => ({ from, to, points })),
