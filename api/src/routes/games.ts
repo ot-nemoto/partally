@@ -534,7 +534,8 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
           const answer = answerOf(game);
           // 多数決は正解が無いので、選択肢ごとの人数と多数派・少数派を答えとして、答え欄が空でも出す（誰が選んだかは返さない。#487）
           if (game.format === "majority") {
-            const answers = currentAnswers(game, await repo.listGameAnswersByGame(game.gameId));
+            // 点数と同じ答え（確定より後に届いた答えを除く）で数える
+            const answers = countedAnswers(game, currentAnswers(game, await repo.listGameAnswersByGame(game.gameId)));
             const tally = tallyMajority(
               game.choices,
               answers.map((a) => a.choiceId),

@@ -184,7 +184,15 @@ describe("API", () => {
       // 開催中は返さない
       expect((await voters[0]!.request("GET", `/api/game/reveals?ids=${game.gameId}`)).body).toEqual({ reveals: [] });
 
-      await admin("POST", `/api/admin/games/${game.gameId}/confirm`);
+      const confirmed = await admin("POST", `/api/admin/games/${game.gameId}/confirm`);
+      // 確定の直前に受け付けて確定より後に保存された答えは、点数と同じく数えない（猫派が 2 人になって引き分けにならない）
+      const other = await participant("見るだけ");
+      await t.repo.putGameAnswer({
+        gameId: game.gameId,
+        userId: other.userId,
+        choiceId: cat,
+        answeredAt: new Date(Date.parse(confirmed.body.game.confirmedAt) + 1).toISOString(),
+      });
       const counts = (mine?: number) =>
         ["犬派", "猫派", "鳥派"].map((text, i) => ({
           text,
@@ -205,8 +213,7 @@ describe("API", () => {
       expect(dogReveal.body).toEqual(reveal(0));
       expect(JSON.stringify(dogReveal.body)).not.toContain("犬二");
       expect((await voters[2]!.request("GET", "/api/game/reveals")).body).toEqual(reveal(1));
-      // 答えなかった人には、自分の印が無い
-      const other = await participant("見るだけ");
+      // 数えない答えしか無い人には、自分の印が無い
       expect((await other.request("GET", "/api/game/reveals")).body).toEqual(reveal());
     });
   });
