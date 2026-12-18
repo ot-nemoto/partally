@@ -1290,12 +1290,18 @@ export class DynamoRepository implements Repository {
       set.push("timeLimitSeconds = :limit");
       values[":limit"] = changes.timeLimitSeconds;
     }
-    const remove =
+    const removed =
       changes.timeLimitSeconds === null
-        ? " REMOVE timeLimitSeconds, timeLimitMinutes"
+        ? ["timeLimitSeconds", "timeLimitMinutes"]
         : changes.timeLimitSeconds !== undefined
-          ? " REMOVE timeLimitMinutes"
-          : "";
+          ? ["timeLimitMinutes"]
+          : [];
+    // 答えを出す時間（#482）も、null なら項目ごと消す
+    if (typeof changes.revealSeconds === "number") {
+      set.push("revealSeconds = :reveal");
+      values[":reveal"] = changes.revealSeconds;
+    } else if (changes.revealSeconds === null) removed.push("revealSeconds");
+    const remove = removed.length ? ` REMOVE ${removed.join(", ")}` : "";
     try {
       const { Attributes } = await this.client.send(
         new UpdateCommand({
@@ -1810,6 +1816,7 @@ function toRoundRecord(item: Record<string, unknown>): RoundRecord {
     ...(item.mode === "sequential" ? { mode: "sequential" as const } : {}),
     ...(timeLimitSeconds !== undefined ? { timeLimitSeconds } : {}),
     ...(typeof item.questionOpenedAt === "string" ? { questionOpenedAt: item.questionOpenedAt } : {}),
+    ...(Number(item.revealSeconds) > 0 ? { revealSeconds: Number(item.revealSeconds) } : {}),
   };
 }
 

@@ -5,6 +5,7 @@ import {
   gameFormatLabel,
   ROUND_GAMES_MAX,
   ROUND_NAME_MAX_LENGTH,
+  ROUND_REVEAL_MAX_SECONDS,
   ROUND_TIME_LIMIT_MAX_SECONDS,
   ROUND_TIME_LIMIT_MIN_SECONDS,
   type RoundDto,
@@ -259,6 +260,11 @@ function RoundDialog(props: {
       : (limitMinutes || 0) * 60 + (limitSeconds || 0);
   const limitOutOfRange =
     timeLimit !== undefined && (timeLimit < ROUND_TIME_LIMIT_MIN_SECONDS || timeLimit > ROUND_TIME_LIMIT_MAX_SECONDS);
+  // 答えを出す時間（秒。#482）。1 問ずつ出すラウンドで、制限時間があるときだけ使う。空欄（NaN）なら無し
+  const [revealSeconds, setRevealSeconds] = useState(props.round?.revealSeconds ?? Number.NaN);
+  const revealUsable = mode === "sequential" && timeLimit !== undefined;
+  // 入力欄が 0〜上限の整数にそろえる
+  const reveal = revealUsable && !Number.isNaN(revealSeconds) ? revealSeconds : undefined;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const editable = (props.round?.status ?? "draft") === "draft";
@@ -290,7 +296,7 @@ function RoundDialog(props: {
     setSaving(true);
     setError(undefined);
     try {
-      const body = { name, gameIds, mode, timeLimitSeconds: timeLimit ?? null };
+      const body = { name, gameIds, mode, timeLimitSeconds: timeLimit ?? null, revealSeconds: reveal || null };
       const res = props.round
         ? await api<RoundResponse>("PUT", `/admin/rounds/${props.round.roundId}`, body)
         : await api<RoundResponse>("POST", "/admin/rounds", body);
@@ -361,6 +367,23 @@ function RoundDialog(props: {
               `Use ${ROUND_TIME_LIMIT_MIN_SECONDS} seconds to ${ROUND_TIME_LIMIT_MAX_SECONDS / 60} minutes, or leave both empty for no limit.`,
             )}
           </p>
+        )}
+        {revealUsable && (
+          <>
+            <NumberField
+              label={t("答えを出す時間（秒）", "Time to show the answer (seconds)")}
+              value={revealSeconds}
+              max={ROUND_REVEAL_MAX_SECONDS}
+              onChange={setRevealSeconds}
+              optional
+            />
+            <p className="muted small">
+              {t(
+                "時間になったら、その問題を終了して、この秒数だけ参加者に答え（各ゲームの「答え」）を出してから次の問題に切り替えます。最後の問題では待たずにラウンドを終えます（答えはそのまま出ます）。空欄なら、すぐ次の問題に切り替わります。",
+                "When time is up, the question ends and its answer (each game’s Answer) is shown to participants for this many seconds before the next question. The last question ends the round right away (its answer stays shown). Leave it empty to switch to the next question right away.",
+              )}
+            </p>
+          </>
         )}
         <p className="muted small round-time-limit-note">
           {mode === "sequential"

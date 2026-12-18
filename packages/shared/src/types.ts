@@ -604,6 +604,11 @@ export interface CurrentGameResponse {
   round?: { roundId: string; name: string };
   /** 開催中のラウンドに制限時間があれば、その時刻（#380。1 問ずつ出すラウンドでは、今の問題が終わる時刻。#421） */
   endsAt?: string;
+  /**
+   * 1 問ずつ出すラウンドで、時間になって答えを出している間（出している問題が無い間）だけ、次の問題を出す時刻（#482）。
+   * 画面はこの時刻まで、終わった問題の答え（/api/game/reveals）と残り時間を出す
+   */
+  revealEndsAt?: string;
   /** 発表の状態。開催中のゲームがある間は付けない（読み込みを増やさないため） */
   event?: EventAnnouncement;
 }
@@ -621,6 +626,10 @@ export interface RoundDto {
   timeLimitSeconds?: number;
   /** 開始中で制限時間があれば、制限時間になる時刻（1 問ずつ出すなら、今の問題が終わる時刻） */
   endsAt?: string;
+  /** 1 問ずつ出すラウンドで、時間になった後に答えを出す時間（秒。#482）。無ければ、すぐ次の問題へ */
+  revealSeconds?: number;
+  /** 開始中で答えを出す時間があれば、答えを出し終えて次の問題を出す時刻（endsAt + revealSeconds。最後の問題では使わない） */
+  revealEndsAt?: string;
   openedAt?: string;
   confirmedAt?: string;
   createdAt: string;

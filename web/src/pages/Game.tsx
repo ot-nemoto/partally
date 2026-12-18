@@ -39,7 +39,7 @@ function rememberedGameIds() {
  * 答えは API に送り、終わったらそのことを伝える
  */
 export function Game() {
-  const { games, round, endsAt, reloadUser, refreshGames } = useParticipant();
+  const { games, round, endsAt, revealEndsAt, reloadUser, refreshGames } = useParticipant();
   const t = useT();
   // 見ている間に終わったら、そのことを伝える。制限時間で終わったときは、時間になったことも伝える
   const seen = useRef(false);
@@ -118,16 +118,28 @@ export function Game() {
     return (
       <>
         <h1>{t("ゲーム", "Game")}</h1>
+        {/* 1 問ずつ出すラウンドで答えを出している間は、次の問題までの残り時間を出し、時間になったら読み直す（#482） */}
+        {revealEndsAt && <RoundTimer endsAt={revealEndsAt} onTimeUp={refreshGames} reveal />}
         <section className="card">
           <p>
-            {ended === "timeUp"
-              ? t(
-                  "時間になったので終わりました。結果の発表をお待ちください。",
-                  "Time’s up, so it’s over. Please wait for the results.",
-                )
-              : ended
-                ? t("終わりました。結果の発表をお待ちください。", "It’s over. Please wait for the results.")
-                : t("今は開催中のゲームはありません。", "No game is running right now.")}
+            {revealEndsAt
+              ? reveals?.reveals.length
+                ? t(
+                    "時間になりました。次の問題が出るまで、答えを確かめてください。",
+                    "Time’s up. Check the answer before the next question.",
+                  )
+                : t(
+                    "時間になりました。次の問題が出るまでお待ちください。",
+                    "Time’s up. Please wait for the next question.",
+                  )
+              : ended === "timeUp"
+                ? t(
+                    "時間になったので終わりました。結果の発表をお待ちください。",
+                    "Time’s up, so it’s over. Please wait for the results.",
+                  )
+                : ended
+                  ? t("終わりました。結果の発表をお待ちください。", "It’s over. Please wait for the results.")
+                  : t("今は開催中のゲームはありません。", "No game is running right now.")}
           </p>
           <Link to="/">{t("ホームへ", "Back to home")}</Link>
         </section>
