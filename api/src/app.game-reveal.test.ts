@@ -162,5 +162,59 @@ describe("API", () => {
       await admin("POST", `/api/admin/games/${none}/confirm`);
       expect((await a.request("GET", `/api/game/reveals?ids=${none}`)).body).toEqual({ reveals: [] });
     });
+
+    it("多数決は、答え欄が空でも、終わったら選択肢ごとの人数と自分の選択、多数派・少数派を返す。誰が選んだかは返さない（#487）", async () => {
+      const admin = await t.adminClient();
+      const created = await admin("POST", "/api/admin/games", {
+        format: "majority",
+        name: "犬か猫か",
+        majorityPoints: 10,
+        minorityPoints: 0,
+        choices: ["犬派", "猫派", "鳥派"].map((text) => ({ text, points: 0 })),
+      });
+      expect(created.status).toBe(201);
+      const game = created.body.game;
+      const [dog, cat] = game.choices.map((ch: { choiceId: string }) => ch.choiceId);
+      await admin("POST", `/api/admin/games/${game.gameId}/open`);
+      const voters = [await participant("犬一"), await participant("犬二"), await participant("猫一")];
+      const picks = [dog, dog, cat];
+      for (const [i, v] of voters.entries()) {
+        expect((await v.request("PUT", `/api/game/${game.gameId}/answer`, { choiceId: picks[i] })).status).toBe(200);
+      }
+      // 開催中は返さない
+      expect((await voters[0]!.request("GET", `/api/game/reveals?ids=${game.gameId}`)).body).toEqual({ reveals: [] });
+
+      const confirmed = await admin("POST", `/api/admin/games/${game.gameId}/confirm`);
+      // 確定の直前に受け付けて確定より後に保存された答えは、点数と同じく数えない（猫派が 2 人になって引き分けにならない）
+      const other = await participant("見るだけ");
+      await t.repo.putGameAnswer({
+        gameId: game.gameId,
+        userId: other.userId,
+        choiceId: cat,
+        answeredAt: new Date(Date.parse(confirmed.body.game.confirmedAt) + 1).toISOString(),
+      });
+      const counts = (mine?: number) =>
+        ["犬派", "猫派", "鳥派"].map((text, i) => ({
+          text,
+          count: [2, 1, 0][i],
+          ...(i === mine ? { mine: true } : {}),
+        }));
+      const reveal = (mine?: number) => ({
+        reveals: [
+          {
+            gameId: game.gameId,
+            name: "犬か猫か",
+            majorityResult: "多数派: 犬派 / 少数派: 鳥派",
+            choiceCounts: counts(mine),
+          },
+        ],
+      });
+      const dogReveal = await voters[0]!.request("GET", `/api/game/reveals?ids=${game.gameId}`);
+      expect(dogReveal.body).toEqual(reveal(0));
+      expect(JSON.stringify(dogReveal.body)).not.toContain("犬二");
+      expect((await voters[2]!.request("GET", "/api/game/reveals")).body).toEqual(reveal(1));
+      // 数えない答えしか無い人には、自分の印が無い
+      expect((await other.request("GET", "/api/game/reveals")).body).toEqual(reveal());
+    });
   });
 });
