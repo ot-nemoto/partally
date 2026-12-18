@@ -1897,7 +1897,7 @@ test("P1 管理画面の Ranking に開始時刻（時刻だけ。日付はイ�
 test("P1 設定で参加者のログインを止めると、開いたままの参加者の画面が「受付を終了しました」に変わり、QR からも入れず、管理画面は使える。やめると、ログインし直さずに元どおり使える（#490）", async ({
   browser,
 }) => {
-  const a = await participant(browser, admin, "締め 一郎");
+  const a = await participant(browser, admin, unique("締め 一郎"));
   await a.page.goto("/");
   await expect(a.page.getByRole("link", { name: "ホーム" })).toBeVisible();
   const token = await issueToken(admin);
@@ -1910,7 +1910,8 @@ test("P1 設定で参加者のログインを止めると、開いたままの�
   await closeSwitch.check();
   await adm.getByRole("button", { name: "保存" }).click();
   await expect(adm.getByRole("button", { name: "保存" })).toBeDisabled();
-  expect((await admin.get("/admin/settings")).settings.participantLoginClosed).toBe(true);
+  // 設定は結果整合で読むので、保存した直後は前の値が返ることがある
+  await expect.poll(async () => (await admin.get("/admin/settings")).settings.participantLoginClosed).toBe(true);
 
   // 開いたままの参加者の画面は、数秒ごとの確認で案内に変わる（表示していた情報は隠れる）
   const closed = "受付を終了しました。ご参加ありがとうございました。";
