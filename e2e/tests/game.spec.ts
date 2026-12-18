@@ -1025,7 +1025,7 @@ test.describe("ラウンド", () => {
     await expect(rCard.locator("header .status")).toHaveText("開催中");
   });
 
-  test("P1 答えを出す時間：1 問ずつ出すラウンドで時間になると、決めた秒数だけ答えと次の問題までの残り時間が出てから次の問題に切り替わり、最後の問題はすぐ終わって答えが出る（#482）", async ({
+  test("P1 答えを出す時間：1 問ずつ出すラウンドで時間になると、決めた秒数だけ答え（多数決は人数と多数派・少数派。#487）と次の問題までの残り時間が出てから次の問題に切り替わり、最後の問題はすぐ終わって答えが出る（#482）", async ({
     browser,
   }) => {
     // 1 問ごとに 30 秒 + 答え 10 秒、2 問分待つ
@@ -1043,7 +1043,19 @@ test.describe("ラウンド", () => {
       });
       return game as Game;
     };
-    const [q1, q2] = [await make("答え順 1", "1 問目の答えは北海道"), await make("答え順 2", "2 問目の答えも北海道")];
+    // 1 問目は多数決（正解が無いので、人数と多数派・少数派を答えとして出す。#487）
+    const { game: q1 } = (await admin.post("/admin/games", {
+      format: "majority",
+      name: unique("答え順 1"),
+      answerText: "1 問目は犬派が多い",
+      choices: [
+        { text: "犬派", points: 0 },
+        { text: "猫派", points: 0 },
+      ],
+      majorityPoints: 10,
+      minorityPoints: 0,
+    })) as { game: Game };
+    const q2 = await make("答え順 2", "2 問目の答えは北海道");
     const name = unique("答えを出すラウンド");
     const { page: adm } = await adminPage(browser);
     await adm.goto("/admin/games/rounds");
@@ -1072,6 +1084,9 @@ test.describe("ラウンド", () => {
     await a.page.goto("/game");
     await expect(a.page.getByRole("heading", { name: q1.name })).toBeVisible();
     await expect(a.page.locator(".game-reveals")).toHaveCount(0);
+    await a.page.getByRole("button", { name: "犬派", exact: true }).click();
+    await a.page.getByRole("button", { name: "決定" }).click();
+    await expect(a.page.locator(".game-done-stamp")).toBeVisible();
 
     // 時間になると、1 問目の答えと、次の問題までの残り時間が出る（管理画面のカードも同じ）
     const timer = a.page.getByRole("timer");
@@ -1081,7 +1096,12 @@ test.describe("ラウンド", () => {
     );
     const reveals = a.page.locator(".game-reveals");
     await expect(reveals.locator("h2")).toHaveText(`答え: ${q1.name}`);
-    await expect(reveals).toContainText("1 問目の答えは北海道");
+    await expect(reveals).toContainText("1 問目は犬派が多い");
+    // 多数決は、多数派・少数派と選択肢ごとの人数（自分の選択に「あなた」。名前は出ない）
+    await expect(reveals.locator(".game-reveal-majority")).toHaveText("多数派: 犬派 / 少数派: 猫派");
+    const counts = reveals.locator(".majority-counts li");
+    await expect(counts).toHaveText([/^犬派あなた.*1 人$/, /^猫派.*0 人$/]);
+    await expect(counts.nth(0)).toHaveClass(/mine/);
     await expect(rCard.locator("header")).toContainText("2 問中 1 問目の答えを出しています");
     await expect(rCard.getByRole("timer")).toContainText("次の問題まで");
     const round = (await admin.get("/admin/rounds")).rounds.find((r: { name: string }) => r.name === name);

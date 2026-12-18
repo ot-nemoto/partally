@@ -725,12 +725,16 @@ export interface GameResultDto {
   answerImageUrl?: string;
 }
 
-/** 終わったゲームの答え（#481）。幹事が答えの文章か画像を入れたゲームだけ */
+/** 終わったゲームの答え（#481）。幹事が答えの文章か画像を入れたゲームと、多数決（#487） */
 export interface GameRevealDto {
   gameId: string;
   name: string;
   answerText?: string;
   answerImageUrl?: string;
+  /** 多数決の結果（「多数派: 犬派 / 少数派: 猫派」か「引き分け」。#487） */
+  majorityResult?: string;
+  /** 多数決で、選択肢ごとの人数（選択肢の順）と、自分が選んだか（誰が選んだかは返さない。#487） */
+  choiceCounts?: { text: string; count: number; mine?: true }[];
 }
 
 /**

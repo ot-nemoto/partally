@@ -81,7 +81,7 @@ export function NumberDistribution({ game: g }: { game: GameResultDto }) {
 }
 
 /** 多数決の選択肢ごとの人数。自分が選んだ選択肢を色と「あなた」で示す（名前は出さない） */
-export function MajorityCounts({ game: g }: { game: GameResultDto }) {
+export function MajorityCounts({ game: g }: { game: Pick<GameResultDto, "choiceCounts"> }) {
   const t = useT();
   const rows = g.choiceCounts ?? [];
   if (rows.length === 0) return null;

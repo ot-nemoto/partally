@@ -525,12 +525,41 @@ export function registerGameRoutes(app: Hono<Env>, ctx: AppContext) {
         target = { gameIds: [latestGame.gameId] };
       } else if (latestRound) target = { round: latestRound, gameIds: latestRound.gameIds };
     }
+    const userId = c.get("user").userId;
     const games = await Promise.all((target?.gameIds ?? []).map((id) => repo.getGame(id)));
-    const reveals = games.flatMap((game): GameRevealDto[] => {
-      if (game?.status !== "confirmed") return [];
-      const answer = answerOf(game);
-      return answer.answerText || answer.answerImageUrl ? [{ gameId: game.gameId, name: game.name, ...answer }] : [];
-    });
+    const reveals = (
+      await Promise.all(
+        games.map(async (game): Promise<GameRevealDto[]> => {
+          if (game?.status !== "confirmed") return [];
+          const answer = answerOf(game);
+          // 多数決は正解が無いので、選択肢ごとの人数と多数派・少数派を答えとして、答え欄が空でも出す（誰が選んだかは返さない。#487）
+          if (game.format === "majority") {
+            const answers = currentAnswers(game, await repo.listGameAnswersByGame(game.gameId));
+            const tally = tallyMajority(
+              game.choices,
+              answers.map((a) => a.choiceId),
+            );
+            const mine = answers.find((a) => a.userId === userId)?.choiceId;
+            return [
+              {
+                gameId: game.gameId,
+                name: game.name,
+                ...answer,
+                majorityResult: majorityResultText(game.choices, tally),
+                choiceCounts: game.choices.map((ch, i) => ({
+                  text: ch.text,
+                  count: tally[i]?.votes ?? 0,
+                  ...(mine === ch.choiceId ? { mine: true as const } : {}),
+                })),
+              },
+            ];
+          }
+          return answer.answerText || answer.answerImageUrl
+            ? [{ gameId: game.gameId, name: game.name, ...answer }]
+            : [];
+        }),
+      )
+    ).flat();
     return c.json({
       ...(target?.round && reveals.length > 0
         ? { round: { roundId: target.round.roundId, name: target.round.name } }
