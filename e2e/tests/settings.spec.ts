@@ -1912,6 +1912,9 @@ test("P1 設定で参加者のログインを止めると、開いたままの�
   await expect(adm.getByRole("button", { name: "保存" })).toBeDisabled();
   // 設定は結果整合で読むので、保存した直後は前の値が返ることがある
   await expect.poll(async () => (await admin.get("/admin/settings")).settings.participantLoginClosed).toBe(true);
+  // 止めているかは、API の Lambda ごとに 10 秒覚える。保存を受けなかった Lambda にも効くまで待つ
+  // （QR の画面は開いたときに 1 回しか確かめないので、まだ受け付ける Lambda に当たると登録の画面のままになる）
+  await a.page.waitForTimeout(11_000);
 
   // 開いたままの参加者の画面は、数秒ごとの確認で案内に変わる（表示していた情報は隠れる）
   const closed = "受付を終了しました。ご参加ありがとうございました。";
@@ -1935,7 +1938,10 @@ test("P1 設定で参加者のログインを止めると、開いたままの�
   // 止めているかは、API の Lambda ごとに 10 秒覚える。develop のように Lambda が複数あると、
   // 保存を受けなかった Lambda は止めたままの値を覚えているので、消えるまで待つ（次のテストが断られないように）
   await a.page.waitForTimeout(11_000);
-  await a.page.reload();
-  await expect(a.page.getByRole("link", { name: "ホーム" })).toBeVisible();
+  // 設定の読み込みは結果整合なので、10 秒を少し過ぎても止めたままの値を覚えた Lambda があり得る。開き直して確かめ直す
+  await expect(async () => {
+    await a.page.reload();
+    await expect(a.page.getByRole("link", { name: "ホーム" })).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
   await expect(a.page.getByText(closed)).toHaveCount(0);
 });
