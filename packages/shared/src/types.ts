@@ -468,6 +468,12 @@ export interface GameDto {
   imageId?: string;
   /** 問題の画像の URL（署名付き）。画像が無ければ無い */
   imageUrl?: string;
+  /** 答え（ゲームが終わった後に参加者に出す文章。#481）。無ければ空 */
+  answerText: string;
+  /** 答えの画像の ID。更新で同じ画像のままにするときはこれを送る */
+  answerImageId?: string;
+  /** 答えの画像の URL（署名付き）。画像が無ければ無い */
+  answerImageUrl?: string;
   status: GameStatus;
   /** 結果入力形式の枠（クイズ形式では空） */
   slots: GameSlotDto[];
@@ -598,6 +604,11 @@ export interface CurrentGameResponse {
   round?: { roundId: string; name: string };
   /** 開催中のラウンドに制限時間があれば、その時刻（#380。1 問ずつ出すラウンドでは、今の問題が終わる時刻。#421） */
   endsAt?: string;
+  /**
+   * 1 問ずつ出すラウンドで、時間になって答えを出している間（出している問題が無い間）だけ、次の問題を出す時刻（#482）。
+   * 画面はこの時刻まで、終わった問題の答え（/api/game/reveals）と残り時間を出す
+   */
+  revealEndsAt?: string;
   /** 発表の状態。開催中のゲームがある間は付けない（読み込みを増やさないため） */
   event?: EventAnnouncement;
 }
@@ -615,6 +626,10 @@ export interface RoundDto {
   timeLimitSeconds?: number;
   /** 開始中で制限時間があれば、制限時間になる時刻（1 問ずつ出すなら、今の問題が終わる時刻） */
   endsAt?: string;
+  /** 1 問ずつ出すラウンドで、時間になった後に答えを出す時間（秒。#482）。無ければ、すぐ次の問題へ */
+  revealSeconds?: number;
+  /** 開始中で答えを出す時間があれば、答えを出し終えて次の問題を出す時刻（endsAt + revealSeconds。最後の問題では使わない） */
+  revealEndsAt?: string;
   openedAt?: string;
   confirmedAt?: string;
   createdAt: string;
@@ -705,6 +720,31 @@ export interface GameResultDto {
   numberValues?: number[];
   /** 多数決で、選択肢ごとの人数（選択肢の順）と、自分が選んだか（誰が選んだかは返さない。#469） */
   choiceCounts?: { text: string; count: number; mine?: true }[];
+  /** 幹事が入れた答えの文章と画像の URL（#481）。入れていなければ無い */
+  answerText?: string;
+  answerImageUrl?: string;
+}
+
+/** 終わったゲームの答え（#481）。幹事が答えの文章か画像を入れたゲームと、多数決（#487） */
+export interface GameRevealDto {
+  gameId: string;
+  name: string;
+  answerText?: string;
+  answerImageUrl?: string;
+  /** 多数決の結果（「多数派: 犬派 / 少数派: 猫派」か「引き分け」。#487） */
+  majorityResult?: string;
+  /** 多数決で、選択肢ごとの人数（選択肢の順）と、自分が選んだか（誰が選んだかは返さない。#487） */
+  choiceCounts?: { text: string; count: number; mine?: true }[];
+}
+
+/**
+ * 参加者のゲームの画面で、ゲームが終わった後に出す答え（#481）。いちばん最近終わったラウンド（または 1 問だけのゲーム）の、
+ * 答えを入れたゲームだけを、出した順に返す。終わっていないゲームの答えは返さない
+ */
+export interface GameRevealsResponse {
+  /** 終わったラウンド（1 問だけのゲームなら無い） */
+  round?: { roundId: string; name: string };
+  reveals: GameRevealDto[];
 }
 
 /** 参加者に見せる、終了したラウンドの結果。中のゲームは、出した順（ラウンドに入れた順） */

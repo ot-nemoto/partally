@@ -2,15 +2,36 @@ import {
   type CurrentGameDto,
   type GameAnswerResponse,
   type GameCandidatesResponse,
+  type GameRevealsResponse,
   isGameAnswered,
 } from "@partally/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError, api, errorMessage } from "../api";
+import { GameReveals } from "../components/GameReveals";
 import { type GameAnswerBody, GameView } from "../components/GameView";
 import { useParticipant } from "../components/ParticipantLayout";
 import { RoundTimer } from "../components/RoundTimer";
 import { useT } from "../i18n";
+
+/** 最後に出していたゲーム（終わった後に、その答えを読むため。#481）を、読み込み直しても覚えておくキー */
+const LAST_GAMES_KEY = "partally.lastGameIds";
+
+function rememberGameIds(ids: string) {
+  try {
+    sessionStorage.setItem(LAST_GAMES_KEY, ids);
+  } catch {
+    // 保存できない（プライベートブラウズなど）ときは、サーバがいちばん最近終わったものを探す
+  }
+}
+
+function rememberedGameIds() {
+  try {
+    return sessionStorage.getItem(LAST_GAMES_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
 
 /**
  * 開催中のゲーム（中身は GameView）。ラウンドなら名前の下に全問を順に並べ、1 問ずつ答える。
@@ -18,7 +39,7 @@ import { useT } from "../i18n";
  * 答えは API に送り、終わったらそのことを伝える
  */
 export function Game() {
-  const { games, round, endsAt, reloadUser, refreshGames } = useParticipant();
+  const { games, round, endsAt, revealEndsAt, reloadUser, refreshGames } = useParticipant();
   const t = useT();
   // 見ている間に終わったら、そのことを伝える。制限時間で終わったときは、時間になったことも伝える
   const seen = useRef(false);
@@ -67,25 +88,62 @@ export function Game() {
     }
   }, [games, endsAt, reloadUser]);
 
+  // 終わったら、最後に出していたゲームの答え（幹事が入れたもの）を 1 回だけ読んで、次のゲームが始まるまで出す（#481）
+  const empty = games !== undefined && games.length === 0;
+  const shownIds = games?.map((g) => g.gameId).join(",") ?? "";
+  const [reveals, setReveals] = useState<GameRevealsResponse>();
+  useEffect(() => {
+    if (shownIds) rememberGameIds(shownIds);
+  }, [shownIds]);
+  useEffect(() => {
+    setReveals(undefined);
+    if (!empty) return;
+    let cancelled = false;
+    const ids = rememberedGameIds();
+    api<GameRevealsResponse>("GET", ids ? `/game/reveals?ids=${encodeURIComponent(ids)}` : "/game/reveals").then(
+      (res) => {
+        if (!cancelled) setReveals(res);
+      },
+      // 読めなければ答えを出さない（終わったことは伝えている）
+      () => undefined,
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [empty]);
+
   if (games === undefined) return <p className="muted">{t("読み込み中…", "Loading…")}</p>;
 
   if (games.length === 0) {
     return (
       <>
         <h1>{t("ゲーム", "Game")}</h1>
+        {/* 1 問ずつ出すラウンドで答えを出している間は、次の問題までの残り時間を出し、時間になったら読み直す（#482） */}
+        {revealEndsAt && <RoundTimer endsAt={revealEndsAt} onTimeUp={refreshGames} reveal />}
         <section className="card">
           <p>
-            {ended === "timeUp"
-              ? t(
-                  "時間になったので終わりました。結果の発表をお待ちください。",
-                  "Time’s up, so it’s over. Please wait for the results.",
-                )
-              : ended
-                ? t("終わりました。結果の発表をお待ちください。", "It’s over. Please wait for the results.")
-                : t("今は開催中のゲームはありません。", "No game is running right now.")}
+            {revealEndsAt
+              ? reveals?.reveals.length
+                ? t(
+                    "時間になりました。次の問題が出るまで、答えを確かめてください。",
+                    "Time’s up. Check the answer before the next question.",
+                  )
+                : t(
+                    "時間になりました。次の問題が出るまでお待ちください。",
+                    "Time’s up. Please wait for the next question.",
+                  )
+              : ended === "timeUp"
+                ? t(
+                    "時間になったので終わりました。結果の発表をお待ちください。",
+                    "Time’s up, so it’s over. Please wait for the results.",
+                  )
+                : ended
+                  ? t("終わりました。結果の発表をお待ちください。", "It’s over. Please wait for the results.")
+                  : t("今は開催中のゲームはありません。", "No game is running right now.")}
           </p>
           <Link to="/">{t("ホームへ", "Back to home")}</Link>
         </section>
+        {reveals && <GameReveals reveals={reveals.reveals} roundName={reveals.round?.name} />}
       </>
     );
   }

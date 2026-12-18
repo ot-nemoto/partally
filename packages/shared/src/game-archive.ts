@@ -36,6 +36,10 @@ export interface GameArchiveItem {
   description: string;
   /** 問題の画像のファイルの中身。無ければ画像なし */
   image?: Uint8Array;
+  /** 答えの文章（#481。前の版のファイルには無い。無ければ無し） */
+  answerText?: string;
+  /** 答えの画像のファイルの中身（#481）。無ければ画像なし */
+  answerImage?: Uint8Array;
   /** クイズの選択肢 */
   choices: GameArchiveChoice[];
   /** 結果入力の枠（選んだ人は入れない） */
@@ -73,11 +77,14 @@ export interface GameArchiveRound {
   mode?: RoundMode;
   /** ラウンドの制限時間（秒）。決めていたときだけ入れる（#380。前の版のファイルでは分の timeLimitMinutes） */
   timeLimitSeconds?: number;
+  /** 1 問ずつ出すラウンドで、時間になった後に答えを出す時間（秒）。決めていたときだけ入れる（#482。前の版のファイルには無い） */
+  revealSeconds?: number;
 }
 
-export interface ManifestGame extends Omit<GameArchiveItem, "image" | "choices"> {
+export interface ManifestGame extends Omit<GameArchiveItem, "image" | "answerImage" | "choices"> {
   /** ZIP の中の画像のパス（games.json からの相対） */
   image?: string;
+  answerImage?: string;
   choices: (Omit<GameArchiveChoice, "image"> & { image?: string })[];
 }
 
@@ -88,18 +95,22 @@ interface Manifest {
   games: ManifestGame[];
 }
 
-/** ゲームの一覧を、ZIP の一覧の JSON に書く形にする（画像は問題・選択肢の順に addImage で入れる） */
+/** ゲームの一覧を、ZIP の一覧の JSON に書く形にする（画像は問題・答え・選択肢の順に addImage で入れる） */
 export function gameManifest(games: GameArchiveItem[], addImage: AddImage): ManifestGame[] {
-  return games.map(({ image, choices, ...game }) => ({
+  return games.map(({ image, answerImage, choices, ...game }) => ({
     ...game,
     image: addImage(image),
+    answerImage: addImage(answerImage),
     choices: choices.map(({ image: choiceImage, ...choice }) => ({ ...choice, image: addImage(choiceImage) })),
   }));
 }
 
-/** ゲームの画像の数（問題と選択肢） */
+/** ゲームの画像の数（問題・答え・選択肢） */
 export function gameImageCount(games: GameArchiveItem[]): number {
-  return games.reduce((n, g) => n + (g.image ? 1 : 0) + g.choices.filter((ch) => ch.image).length, 0);
+  return games.reduce(
+    (n, g) => n + (g.image ? 1 : 0) + (g.answerImage ? 1 : 0) + g.choices.filter((ch) => ch.image).length,
+    0,
+  );
 }
 
 /** ゲームを ZIP にする。画像は images/01.jpg のように、問題・選択肢の順に通し番号で入れる */
@@ -158,6 +169,7 @@ export function parseGames(list: unknown[], file: (path: string) => Uint8Array |
       format: raw.format,
       name: raw.name,
       description: raw.description,
+      answerText: raw.answerText ?? undefined,
       choices: rawChoices.map((ch) => ({ text: ch.text, points: ch.points })),
       slots: rawSlots.map((s) => ({ name: s.name, points: s.points, userIds: [] })),
       ranks: raw.ranks,
@@ -182,6 +194,8 @@ export function parseGames(list: unknown[], file: (path: string) => Uint8Array |
     };
     const gameImage = image(raw.image, "問題");
     if (typeof gameImage === "string") return fail(gameImage);
+    const answerImage = image(raw.answerImage, "答え");
+    if (typeof answerImage === "string") return fail(answerImage);
     const choices: GameArchiveChoice[] = [];
     for (const [j, choice] of (parsed.data.choices ?? []).entries()) {
       const choiceImage = image(rawChoices[j]!.image, `選択肢 ${j + 1} `);
@@ -196,6 +210,8 @@ export function parseGames(list: unknown[], file: (path: string) => Uint8Array |
       name: parsed.data.name,
       description: parsed.data.description ?? "",
       ...(gameImage ? { image: gameImage } : {}),
+      ...(parsed.data.answerText ? { answerText: parsed.data.answerText } : {}),
+      ...(answerImage ? { answerImage } : {}),
       choices,
       slots: (parsed.data.slots ?? []).map(({ name, points }) => ({ name, points })),
       ranks: [...(parsed.data.ranks ?? [])].sort((a, b) => a.from - b.from),
@@ -224,12 +240,14 @@ function parseRound(raw: unknown): GameArchiveRound | undefined {
   const sequential = raw.mode === "sequential";
   // 制限時間は、作成の決まりに合うときだけ読む（合わなければ無しとして読む）
   const limit = roundRequestSchema.shape.timeLimitSeconds.safeParse(readTimeLimitSeconds(raw));
+  const reveal = roundRequestSchema.shape.revealSeconds.safeParse(raw.revealSeconds ?? undefined);
   return {
     name: name.data,
     position: raw.position,
     index: raw.index,
     ...(sequential ? { mode: "sequential" } : {}),
     ...(limit.success && limit.data ? { timeLimitSeconds: limit.data } : {}),
+    ...(reveal.success && reveal.data ? { revealSeconds: reveal.data } : {}),
   };
 }
 

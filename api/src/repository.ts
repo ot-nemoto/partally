@@ -151,6 +151,10 @@ export interface GameRecord {
   description: string;
   /** 問題（ゲーム本体）の画像（景品と同じ置き場の `prizes/<imageId>.jpg`）。無ければ画像なし */
   imageId?: string;
+  /** 答え（ゲームが終わった後に参加者に出す文章。#481）。無ければ答えの文章なし */
+  answerText?: string;
+  /** 答えの画像（問題の画像と同じ置き場）。無ければ画像なし */
+  answerImageId?: string;
   status: GameStatus;
   /** 結果入力形式の枠（クイズ形式では空） */
   slots: GameSlot[];
@@ -212,6 +216,8 @@ export interface RoundRecord {
   timeLimitSeconds?: number;
   /** 1 問ずつ出すラウンドで、最後に問題を出した時刻（1 問ごとの制限時間を数える。#421）。この項目を足す前に開始したラウンドには無い */
   questionOpenedAt?: string;
+  /** 1 問ずつ出すラウンドで、時間になった後に答えを出す時間（秒。#482）。無ければ、すぐ次の問題へ */
+  revealSeconds?: number;
   /** ラウンドの並び（小さい順） */
   position: number;
   createdAt: string;
@@ -245,9 +251,10 @@ export interface RoundStep {
     | { kind: "keep" };
 }
 
-/** ラウンドを直すときに変える項目。timeLimitSeconds は null で無しにする */
+/** ラウンドを直すときに変える項目。timeLimitSeconds・revealSeconds は null で無しにする */
 export type RoundChanges = Partial<Pick<RoundRecord, "name" | "gameIds" | "position" | "mode">> & {
   timeLimitSeconds?: number | null;
+  revealSeconds?: number | null;
 };
 
 /** ゲームを直すときに変える項目（形式・状態・時刻は変えない） */
@@ -256,6 +263,8 @@ export type GameChanges = Pick<
   | "name"
   | "description"
   | "imageId"
+  | "answerText"
+  | "answerImageId"
   | "slots"
   | "choices"
   | "ranks"

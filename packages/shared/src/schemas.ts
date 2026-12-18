@@ -36,7 +36,7 @@ export const pinSchema = z
   .pipe(z.string().regex(new RegExp(`^\\d{${PIN_LENGTH}}$`), `暗証番号は ${PIN_LENGTH} 桁の数字にしてください`));
 
 /** サーバが発行する ID（ULID）。画像の ID など、クライアントから受け取るときに形だけ確かめる */
-const idSchema = z.string().regex(/^[0-9A-Za-z]{1,40}$/);
+export const idSchema = z.string().regex(/^[0-9A-Za-z]{1,40}$/);
 
 /** 1 台の端末に覚えておける参加者の数（子どもの分を親の端末で操作するときなど） */
 export const DEVICE_ACCOUNTS_MAX = 5;
@@ -327,6 +327,8 @@ export type ScheduleLockRequest = z.infer<typeof scheduleLockRequestSchema>;
 
 export const GAME_NAME_MAX_LENGTH = 50;
 export const GAME_DESCRIPTION_MAX_LENGTH = 500;
+/** 答え（ゲームが終わった後に参加者に出す文章。#481）の長さの上限 */
+export const GAME_ANSWER_TEXT_MAX_LENGTH = 500;
 export const GAME_SLOT_NAME_MAX_LENGTH = 30;
 export const GAME_SLOTS_MAX = 20;
 export const GAME_CHOICE_TEXT_MAX_LENGTH = 100;
@@ -455,6 +457,14 @@ export const gameRequestSchema = z
       .optional(),
     /** 問題（ゲーム本体）の画像。画像のアップロード URL を発行したときの ID。省くと画像なし */
     imageId: idSchema.optional(),
+    /** 答え（ゲームが終わった後に参加者に出す文章。#481）。説明と同じく前後の空白だけ除く。省くと無し */
+    answerText: z
+      .string()
+      .transform((s) => s.trim())
+      .pipe(z.string().max(GAME_ANSWER_TEXT_MAX_LENGTH))
+      .optional(),
+    /** 答えの画像（#481）。省くと画像なし */
+    answerImageId: idSchema.optional(),
     choices: z
       .array(
         z.object({
@@ -609,7 +619,9 @@ export const gameRequestSchema = z
   )
   .refine(
     (v) => {
-      const ids = [v.imageId, ...(v.choices ?? []).map((c) => c.imageId)].filter((id) => id !== undefined);
+      const ids = [v.imageId, v.answerImageId, ...(v.choices ?? []).map((c) => c.imageId)].filter(
+        (id) => id !== undefined,
+      );
       return new Set(ids).size === ids.length;
     },
     { message: "同じ画像が複数の所で使われています", path: ["choices"] },
@@ -675,6 +687,8 @@ export const ROUND_GAMES_MAX = 20;
 /** ラウンドの制限時間（秒）の下限（#444）と上限（180 分。#380） */
 export const ROUND_TIME_LIMIT_MIN_SECONDS = 30;
 export const ROUND_TIME_LIMIT_MAX_SECONDS = 180 * 60;
+/** 1 問ずつ出すラウンドで、時間になった後に答えを出す時間（秒）の上限（#482） */
+export const ROUND_REVEAL_MAX_SECONDS = 300;
 
 /** ラウンドの出し方。all: 全問をまとめて出す。sequential: 1 問ずつ順に出す（#367） */
 export const ROUND_MODES = ["all", "sequential"] as const;
@@ -697,6 +711,17 @@ export const roundRequestSchema = z.object({
     .int("制限時間は秒（整数）で入れてください")
     .min(ROUND_TIME_LIMIT_MIN_SECONDS, `制限時間は ${ROUND_TIME_LIMIT_MIN_SECONDS} 秒以上にしてください`)
     .max(ROUND_TIME_LIMIT_MAX_SECONDS, `制限時間は ${ROUND_TIME_LIMIT_MAX_SECONDS / 60} 分までです`)
+    .nullable()
+    .optional(),
+  /**
+   * 答えを出す時間（秒。#482）。1 問ずつ出すラウンドで制限時間があるときだけ使う。時間になったら今の問題を終了し、この間は答えを出して、
+   * それから次の問題を出す（最後の問題なら、すぐにラウンドを終了する）。省くと作成では無し、更新では今のまま。null か 0 で無しにする
+   */
+  revealSeconds: z
+    .number()
+    .int("答えを出す時間は秒（整数）で入れてください")
+    .min(0, "答えを出す時間は 0 秒以上にしてください")
+    .max(ROUND_REVEAL_MAX_SECONDS, `答えを出す時間は ${ROUND_REVEAL_MAX_SECONDS} 秒までです`)
     .nullable()
     .optional(),
   gameIds: z

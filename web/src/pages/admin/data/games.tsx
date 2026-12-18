@@ -40,6 +40,7 @@ export async function exportGames(): Promise<GameArchiveItem[]> {
               index,
               ...(r.mode === "sequential" ? { mode: r.mode } : {}),
               ...(r.timeLimitSeconds ? { timeLimitSeconds: r.timeLimitSeconds } : {}),
+              ...(r.revealSeconds ? { revealSeconds: r.revealSeconds } : {}),
             },
           ] as const,
       ),
@@ -53,6 +54,8 @@ export async function exportGames(): Promise<GameArchiveItem[]> {
       name: g.name,
       description: g.description,
       image: await image(g.imageUrl, g.name),
+      ...(g.answerText ? { answerText: g.answerText } : {}),
+      answerImage: await image(g.answerImageUrl, tr(`${g.name}の答え`, `${g.name} answer`)),
       choices: await Promise.all(
         g.choices.map(async (ch) => ({
           text: ch.text,
@@ -122,6 +125,8 @@ export async function importGame(item: GameArchiveItem): Promise<string> {
     name: item.name,
     description: item.description,
     imageId: await upload(item.image, PRIZE_IMAGE_MAX_EDGE),
+    answerText: item.answerText,
+    answerImageId: await upload(item.answerImage, PRIZE_IMAGE_MAX_EDGE),
     choices: await Promise.all(
       item.choices.map(async (ch) => ({
         text: ch.text,
@@ -158,6 +163,7 @@ export async function importRounds(items: GameArchiveItem[], ids: string[]): Pro
       gameIds: r.games.slice(0, ROUND_GAMES_MAX).map((i) => ids[i]!),
       ...(r.mode ? { mode: r.mode } : {}),
       ...(r.timeLimitSeconds ? { timeLimitSeconds: r.timeLimitSeconds } : {}),
+      ...(r.revealSeconds ? { revealSeconds: r.revealSeconds } : {}),
     });
     created.push({ name: r.name, position: r.position, roundId: round.roundId });
   }
@@ -195,7 +201,9 @@ export function GamePreview(props: { items: GameArchiveItem[] }) {
               )}
             </td>
             <td>{contentsOf(g)}</td>
-            <td className="num">{(g.image ? 1 : 0) + g.choices.filter((ch) => ch.image).length}</td>
+            <td className="num">
+              {(g.image ? 1 : 0) + (g.answerImage ? 1 : 0) + g.choices.filter((ch) => ch.image).length}
+            </td>
           </tr>
         ))}
       </tbody>

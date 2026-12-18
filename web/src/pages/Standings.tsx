@@ -204,6 +204,15 @@ function GameResultCard({ game: g, mine, lang }: { game: GameResultDto; mine?: s
           </>
         )}
       </dl>
+      {/* 幹事が入れた答え（#481） */}
+      {(g.answerText || g.answerImageUrl) && (
+        <div className="game-result-answer">
+          {g.answerText && <p className="game-reveal-text">{g.answerText}</p>}
+          {g.answerImageUrl && (
+            <img className="game-image" src={g.answerImageUrl} alt={t("答えの画像", "Answer image")} />
+          )}
+        </div>
+      )}
       {g.format === "number" && <NumberDistribution game={g} />}
       {g.format === "majority" && <MajorityCounts game={g} />}
       {g.winners.length > 0 && (

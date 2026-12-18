@@ -9,6 +9,7 @@ import {
 } from "@partally/shared";
 
 import { useCallback, useMemo, useState } from "react";
+import { GameReveals } from "../../../components/GameReveals";
 import { type GameAnswerBody, GameView } from "../../../components/GameView";
 import { Modal } from "../../../components/Modal";
 import { useLang, useT } from "../../../i18n";
@@ -49,6 +50,9 @@ export function GamePreviewDialog(props: { game: GameDto; members: UserDto[]; on
   const [current, setCurrent] = useState(() => toPreviewGame(game));
   /** 「答える前に戻す」で入力中の内容も消すよう、画面を作り直す印 */
   const [resetKey, setResetKey] = useState(0);
+  // 終わった後の答えを見ているか（答えを入れたゲームだけ。#481）
+  const [ended, setEnded] = useState(false);
+  const hasAnswer = Boolean(game.answerText || game.answerImageUrl);
   const banner = gameBannerText(current, lang);
   const candidates = useMemo(
     () =>
@@ -101,18 +105,38 @@ export function GamePreviewDialog(props: { game: GameDto; members: UserDto[]; on
                 <strong>{banner.title}</strong>
                 <span className="quiz-banner-sub">{banner.note}</span>
               </div>
-              <GameView
-                key={resetKey}
-                game={current}
-                onAnswer={onAnswer}
-                loadCandidates={loadCandidates}
-                onClosed={noop}
-              />
+              {ended ? (
+                <GameReveals
+                  reveals={[
+                    {
+                      gameId: game.gameId,
+                      name: game.name,
+                      answerText: game.answerText || undefined,
+                      answerImageUrl: game.answerImageUrl,
+                    },
+                  ]}
+                />
+              ) : (
+                <GameView
+                  key={resetKey}
+                  game={current}
+                  onAnswer={onAnswer}
+                  loadCandidates={loadCandidates}
+                  onClosed={noop}
+                />
+              )}
             </main>
           </div>
         </div>
         <div className="buttons">
-          {game.format === "challenge" && !current.responder && (
+          {hasAnswer && (
+            <button type="button" onClick={() => setEnded((v) => !v)}>
+              {ended
+                ? t("問題に戻る", "Back to the question")
+                : t("終わった後の答えを見る", "See the answer after it ends")}
+            </button>
+          )}
+          {!ended && game.format === "challenge" && !current.responder && (
             <button
               type="button"
               onClick={() =>

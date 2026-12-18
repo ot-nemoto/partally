@@ -938,19 +938,30 @@ describe("DynamoRepository", () => {
       expect(ddb.commandCalls(UpdateCommand)[1]!.args[0].input.ConditionExpression).toBe("attribute_exists(PK)");
       // 画像・正解の数・合言葉・別の正解・答えられる回数が無ければ消し、あれば付ける（0 も正解の数として付ける）
       expect(ddb.commandCalls(UpdateCommand)[1]!.args[0].input.UpdateExpression).toMatch(
-        / REMOVE imageId, correctNumber, overIsOut, audienceAll, keyword, keywordAliases, keywordMaxAttempts$/,
+        / REMOVE imageId, answerText, answerImageId, correctNumber, overIsOut, audienceAll, keyword, keywordAliases, keywordMaxAttempts$/,
       );
       await repo.updateGame(
         "G1",
-        { ...changes, imageId: "IMG1", correctNumber: 0, overIsOut: true, majorityPoints: 10, minorityPoints: 5 },
+        {
+          ...changes,
+          imageId: "IMG1",
+          answerText: "正解は A",
+          answerImageId: "IMG2",
+          correctNumber: 0,
+          overIsOut: true,
+          majorityPoints: 10,
+          minorityPoints: 5,
+        },
         "t3",
       );
       expect(ddb.commandCalls(UpdateCommand)[2]!.args[0].input).toMatchObject({
         UpdateExpression: expect.stringMatching(
-          /, imageId = :imageId, correctNumber = :correctNumber, overIsOut = :overIsOut REMOVE audienceAll, keyword, keywordAliases, keywordMaxAttempts$/,
+          /, imageId = :imageId, answerText = :answerText, answerImageId = :answerImageId, correctNumber = :correctNumber, overIsOut = :overIsOut REMOVE audienceAll, keyword, keywordAliases, keywordMaxAttempts$/,
         ),
         ExpressionAttributeValues: {
           ":imageId": "IMG1",
+          ":answerText": "正解は A",
+          ":answerImageId": "IMG2",
           ":correctNumber": 0,
           ":overIsOut": true,
           ":ranks": [],
@@ -974,14 +985,14 @@ describe("DynamoRepository", () => {
       const updated = await repo.updateGame("G1", { ...changes, ...stored }, "t2");
       expect(ddb.commandCalls(UpdateCommand)[0]!.args[0].input).toMatchObject({
         UpdateExpression: expect.stringMatching(
-          /, keyword = :keyword, keywordAliases = :keywordAliases, keywordMaxAttempts = :keywordMaxAttempts REMOVE imageId, correctNumber, overIsOut, audienceAll$/,
+          /, keyword = :keyword, keywordAliases = :keywordAliases, keywordMaxAttempts = :keywordMaxAttempts REMOVE imageId, answerText, answerImageId, correctNumber, overIsOut, audienceAll$/,
         ),
         ExpressionAttributeValues: { ":keyword": "かぎ", ":keywordAliases": ["鍵", "key"], ":keywordMaxAttempts": 3 },
       });
       expect(updated).toMatchObject(stored);
       await repo.updateGame("G1", { ...changes, keyword: "かぎ", keywordAliases: [] }, "t3");
       expect(ddb.commandCalls(UpdateCommand)[1]!.args[0].input.UpdateExpression).toMatch(
-        / REMOVE imageId, correctNumber, overIsOut, audienceAll, keywordAliases, keywordMaxAttempts$/,
+        / REMOVE imageId, answerText, answerImageId, correctNumber, overIsOut, audienceAll, keywordAliases, keywordMaxAttempts$/,
       );
     });
 
@@ -1371,6 +1382,24 @@ describe("DynamoRepository", () => {
       // 前の版が「分」で保存したラウンドは、秒にして読む（#444）
       ddb.on(GetCommand).resolves({ Item: { ...item, timeLimitMinutes: 3 } });
       expect((await repo.getRound("R1"))?.timeLimitSeconds).toBe(180);
+    });
+
+    it("答えを出す時間は SET で入れ、null なら REMOVE で消す。読むときは 1 以上の数のときだけ持つ（#482）", async () => {
+      const item = { PK: "ROUND#R1", SK: "META", roundId: "R1", name: "R", gameIds: [], status: "open", position: 0 };
+      ddb.on(UpdateCommand).resolves({ Attributes: { ...item, revealSeconds: 10 } });
+      expect((await repo.updateRound("R1", { revealSeconds: 10 }, "t1")).revealSeconds).toBe(10);
+      const set = ddb.commandCalls(UpdateCommand)[0]!.args[0].input;
+      expect(set.UpdateExpression).toBe("SET updatedAt = :at, revealSeconds = :reveal");
+      expect(set.ExpressionAttributeValues).toMatchObject({ ":reveal": 10 });
+      ddb.on(UpdateCommand).resolves({ Attributes: item });
+      expect(await repo.updateRound("R1", { timeLimitSeconds: 60, revealSeconds: null }, "t2")).not.toHaveProperty(
+        "revealSeconds",
+      );
+      expect(ddb.commandCalls(UpdateCommand)[1]!.args[0].input.UpdateExpression).toBe(
+        "SET updatedAt = :at, timeLimitSeconds = :limit REMOVE timeLimitMinutes, revealSeconds",
+      );
+      ddb.on(GetCommand).resolves({ Item: { ...item, revealSeconds: 0 } });
+      expect(await repo.getRound("R1")).not.toHaveProperty("revealSeconds");
     });
 
     it("終了した 1 問ずつのラウンドの取り消しは、開催中の印に触れない（#380）", async () => {

@@ -54,6 +54,9 @@ type Game = {
   drawOrder?: string[];
   /** 合言葉の別の正解 */
   keywordAliases?: string[];
+  /** 答えの文章と画像（#481） */
+  answerText?: string;
+  answerImageId?: string;
 };
 
 /** クイズを下書きで作る（選択肢は「北海道」10 点・「沖縄」0 点）。名前は保存された名前（NFKC でそろう）を返す */
@@ -905,6 +908,78 @@ test.describe("ラウンド", () => {
     expect(await homePoints(a.page)).toBe(10);
   });
 
+  test("P1 ゲームの答え：編集画面で答えの文章と画像を入れると、終わるまでは出ず、制限時間で終わった後に参加者のゲームの画面とゲームの結果に出る（#481）", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const a = await participant(browser, admin, "答え 一郎");
+    const q1 = await createQuiz("答えのある問題");
+    const q2 = await createQuiz("答えの無い問題");
+    const { page: adm } = await adminPage(browser);
+
+    // 編集画面で、答えの文章と画像を入れる
+    await adm.goto("/admin/games");
+    await gameCard(adm, q1.name).getByRole("button", { name: "編集" }).click();
+    const form = adm.locator("dialog.game-dialog[open]");
+    await form.getByRole("textbox", { name: "答え（任意）" }).fill("正解は北海道です");
+    await form
+      .locator(".field", { hasText: "答えの画像" })
+      .locator("input[type=file]")
+      .setInputFiles({ name: "answer.jpg", mimeType: "image/jpeg", buffer: await jpeg(adm, "#2980b9") });
+    const save = form.getByRole("button", { name: "保存" });
+    await expect(save).toBeEnabled({ timeout: 20_000 });
+    await save.click();
+    await expect(form).toHaveCount(0, { timeout: 20_000 });
+    const saved = await mustGetGame(q1.gameId);
+    expect(saved.answerText).toBe("正解は北海道です");
+    expect(saved.answerImageId).toBeTruthy();
+
+    // プレビューで、終わった後の答えの見え方を確かめられる
+    await gameCard(adm, q1.name).getByRole("button", { name: "プレビュー" }).click();
+    const preview = adm.locator("dialog.game-preview-dialog[open]");
+    await preview.getByRole("button", { name: "終わった後の答えを見る" }).click();
+    await expect(preview.locator(".game-reveals")).toContainText(`答え: ${q1.name}正解は北海道です`);
+    await preview.getByRole("button", { name: "閉じる" }).click();
+
+    const roundName = unique("答えのラウンド");
+    const { round } = await admin.post("/admin/rounds", {
+      name: roundName,
+      gameIds: [q1.gameId, q2.gameId],
+      timeLimitSeconds: 30,
+    });
+    await admin.post(`/admin/rounds/${round.roundId}/open`);
+    await a.page.goto("/game");
+    await expect(a.page.getByRole("timer")).toBeVisible();
+    // 開催中は答えを出さない
+    await expect(a.page.locator(".game-reveals")).toHaveCount(0);
+
+    // 時間になると、開いたままの画面に、答えを入れた問題の答えだけが出る
+    await expect(a.page.getByText("時間になったので終わりました")).toBeVisible({ timeout: 90_000 });
+    const reveals = a.page.locator(".game-reveals");
+    const checkReveals = async () => {
+      await expect(reveals.locator("h2")).toHaveText(`答え: ${roundName}`);
+      await expect(reveals.locator("h3")).toHaveText([q1.name]);
+      await expect(reveals).toContainText("正解は北海道です");
+      const img = reveals.getByRole("img", { name: "答えの画像" });
+      await expect(img).toBeVisible();
+      await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+    };
+    await checkReveals();
+    // 読み込み直しても、次のゲームが始まるまでは出したまま
+    await a.page.reload();
+    await checkReveals();
+
+    // ゲームの結果にも、答えの文章と画像が出る
+    await updateSettings(admin, { gameResultsVisible: true });
+    await a.page.goto("/standings");
+    const card = a.page.locator(".round-result", { hasText: roundName }).locator(".game-result", { hasText: q1.name });
+    await expect(card.locator(".game-result-answer")).toContainText("正解は北海道です");
+    await expect(card.getByRole("img", { name: "答えの画像" })).toBeVisible();
+    await expect(
+      a.page.locator(".round-result", { hasText: roundName }).locator(".game-result", { hasText: q2.name }),
+    ).not.toContainText("正解は北海道です");
+  });
+
   test("P2 開始中のラウンドの制限時間を編集すると、管理画面と、開いたままの参加者の画面の残り時間が変わり、外すと消える（#431）", async ({
     browser,
   }) => {
@@ -950,6 +1025,102 @@ test.describe("ラウンド", () => {
     await expect(rCard.locator("header .status")).toHaveText("開催中");
   });
 
+  test("P1 答えを出す時間：1 問ずつ出すラウンドで時間になると、決めた秒数だけ答え（多数決は人数と多数派・少数派。#487）と次の問題までの残り時間が出てから次の問題に切り替わり、最後の問題はすぐ終わって答えが出る（#482）", async ({
+    browser,
+  }) => {
+    // 1 問ごとに 30 秒 + 答え 10 秒、2 問分待つ
+    test.setTimeout(180_000);
+    const a = await participant(browser, admin, "答え 二郎");
+    const make = async (name: string, answerText: string) => {
+      const { game } = await admin.post("/admin/games", {
+        format: "quiz",
+        name: unique(name),
+        answerText,
+        choices: [
+          { text: "北海道", points: 10 },
+          { text: "沖縄", points: 0 },
+        ],
+      });
+      return game as Game;
+    };
+    // 1 問目は多数決（正解が無いので、人数と多数派・少数派を答えとして出す。#487）
+    const { game: q1 } = (await admin.post("/admin/games", {
+      format: "majority",
+      name: unique("答え順 1"),
+      answerText: "1 問目は犬派が多い",
+      choices: [
+        { text: "犬派", points: 0 },
+        { text: "猫派", points: 0 },
+      ],
+      majorityPoints: 10,
+      minorityPoints: 0,
+    })) as { game: Game };
+    const q2 = await make("答え順 2", "2 問目の答えは北海道");
+    const name = unique("答えを出すラウンド");
+    const { page: adm } = await adminPage(browser);
+    await adm.goto("/admin/games/rounds");
+
+    // 答えを出す時間は、1 問ずつ出すラウンドで制限時間があるときだけ入れられる
+    await adm.getByRole("button", { name: "ラウンドを作る" }).click();
+    const dialog = adm.locator("dialog[open]");
+    await dialog.getByLabel("名前").fill(name);
+    await dialog.getByRole("radio", { name: /1 問ずつ出す/ }).check();
+    await expect(dialog.getByLabel("答えを出す時間（秒）")).toHaveCount(0);
+    await dialog.getByLabel(/^（秒）/).fill("30");
+    // 上限（300 秒）より大きい数は、上限になる
+    await dialog.getByLabel("答えを出す時間（秒）").fill("301");
+    await expect(dialog.getByLabel("答えを出す時間（秒）")).toHaveValue("300");
+    await dialog.getByLabel("答えを出す時間（秒）").fill("10");
+    for (const g of [q1, q2]) {
+      await dialog.locator("li", { hasText: g.name }).getByRole("button", { name: "追加" }).click();
+    }
+    await dialog.getByRole("button", { name: "保存" }).click();
+    await expect(dialog).toHaveCount(0);
+    const rCard = roundCard(adm, name);
+    await expect(rCard.locator("header")).toContainText("1 問ごとの制限時間 30 秒・答えを 10 秒");
+
+    await rCard.getByRole("button", { name: "開始" }).click();
+    await acceptConfirm(adm);
+    await a.page.goto("/game");
+    await expect(a.page.getByRole("heading", { name: q1.name })).toBeVisible();
+    await expect(a.page.locator(".game-reveals")).toHaveCount(0);
+    await a.page.getByRole("button", { name: "犬派", exact: true }).click();
+    await a.page.getByRole("button", { name: "決定" }).click();
+    await expect(a.page.locator(".game-done-stamp")).toBeVisible();
+
+    // 時間になると、1 問目の答えと、次の問題までの残り時間が出る（管理画面のカードも同じ）
+    const timer = a.page.getByRole("timer");
+    await expect(timer).toContainText(/次の問題まで 0:\d\d（\d+:\d\d(:\d\d)? に出ます）/, { timeout: 45_000 });
+    await expect(a.page.locator("main")).toContainText(
+      "時間になりました。次の問題が出るまで、答えを確かめてください。",
+    );
+    const reveals = a.page.locator(".game-reveals");
+    await expect(reveals.locator("h2")).toHaveText(`答え: ${q1.name}`);
+    await expect(reveals).toContainText("1 問目は犬派が多い");
+    // 多数決は、多数派・少数派と選択肢ごとの人数（自分の選択に「あなた」。名前は出ない）
+    await expect(reveals.locator(".game-reveal-majority")).toHaveText("多数派: 犬派 / 少数派: 猫派");
+    const counts = reveals.locator(".majority-counts li");
+    await expect(counts).toHaveText([/^犬派あなた.*1 人$/, /^猫派.*0 人$/]);
+    await expect(counts.nth(0)).toHaveClass(/mine/);
+    await expect(rCard.locator("header")).toContainText("2 問中 1 問目の答えを出しています");
+    await expect(rCard.getByRole("timer")).toContainText("次の問題まで");
+    const round = (await admin.get("/admin/rounds")).rounds.find((r: { name: string }) => r.name === name);
+    expect(Date.parse(round.revealEndsAt) - Date.parse(round.endsAt)).toBe(10_000);
+    expect((await getGame(q1.gameId)).status).toBe("confirmed");
+    expect((await getGame(q2.gameId)).status).toBe("draft");
+
+    // 10 秒たつと、参加者の画面も管理画面も、開いたまま 2 問目に切り替わる
+    await expect(a.page.getByRole("heading", { name: q2.name })).toBeVisible({ timeout: 20_000 });
+    await expect(reveals).toHaveCount(0);
+    await expect(rCard.locator("header")).toContainText("2 問中 2 問目を出しています", { timeout: 20_000 });
+
+    // 最後の問題は、時間になったら待たずにラウンドが終わり、全問の答えが出る
+    await expect(a.page.getByText("時間になったので終わりました")).toBeVisible({ timeout: 45_000 });
+    await expect(reveals.locator("h2")).toHaveText(`答え: ${name}`);
+    await expect(reveals.locator("h3")).toHaveText([q1.name, q2.name]);
+    await expect(rCard.locator("header .status")).toHaveText("終了", { timeout: 30_000 });
+  });
+
   test("P1 1 問ずつ出すラウンドの制限時間は 1 問ごとで、時間になると参加者と管理画面が次の問題に自動で切り替わり、最後の問題で終わる。下書きに戻すと全部戻る。30 秒から決められる（#421・#444）", async ({
     browser,
   }) => {
@@ -971,14 +1142,14 @@ test.describe("ラウンド", () => {
     await expect(dialog.getByLabel("1 問ごとの制限時間（分）")).toHaveCount(0);
     await dialog.getByRole("radio", { name: /1 問ずつ出す/ }).check();
     // 短すぎる時間は、理由が出て保存できない
-    await dialog.getByLabel("（秒）").fill("29");
+    await dialog.getByLabel(/^（秒）/).fill("29");
     await expect(dialog.locator(".error")).toContainText("30 秒〜180 分にしてください");
     await expect(dialog.getByRole("button", { name: "保存" })).toBeDisabled();
     // 大きすぎる秒は、黙って小さくせずに理由を出す（#448）
-    await dialog.getByLabel("（秒）").fill("10801");
+    await dialog.getByLabel(/^（秒）/).fill("10801");
     await expect(dialog.locator(".error")).toContainText("30 秒〜180 分にしてください");
     // 60 以上の秒は、分に直して保存する（#448）
-    await dialog.getByLabel("（秒）").fill("90");
+    await dialog.getByLabel(/^（秒）/).fill("90");
     await expect(dialog.locator(".error")).toHaveCount(0);
     await dialog.getByRole("button", { name: "保存" }).click();
     await expect(dialog).toHaveCount(0);
@@ -987,7 +1158,7 @@ test.describe("ラウンド", () => {
     await rCard.getByRole("button", { name: "編集", exact: true }).click();
     await expect(dialog.getByLabel("1 問ごとの制限時間（分）")).toHaveValue("1");
     await dialog.getByLabel("1 問ごとの制限時間（分）").fill("");
-    await dialog.getByLabel("（秒）").fill("30");
+    await dialog.getByLabel(/^（秒）/).fill("30");
     await expect(dialog.locator(".error")).toHaveCount(0);
     for (const g of [q1, q2]) {
       await dialog.locator("li", { hasText: g.name }).getByRole("button", { name: "追加" }).click();
@@ -998,7 +1169,7 @@ test.describe("ラウンド", () => {
     // 編集で開き直しても、同じ時間が入っている
     await rCard.getByRole("button", { name: "編集", exact: true }).click();
     await expect(dialog.getByLabel("1 問ごとの制限時間（分）")).toHaveValue("");
-    await expect(dialog.getByLabel("（秒）")).toHaveValue("30");
+    await expect(dialog.getByLabel(/^（秒）/)).toHaveValue("30");
     await dialog.getByRole("button", { name: "キャンセル" }).click();
 
     await rCard.getByRole("button", { name: "開始" }).click();
@@ -2570,7 +2741,7 @@ test.describe("形式別", () => {
     expect(game.choices.map((c: { imageId?: string }) => Boolean(c.imageId))).toEqual([true, true, false]);
   });
 
-  test("P2 結果入力の人選びで、絞り込み・全員の選択と解除・複数選択ができ、ほかの枠の人を選ぶと枠が移る", async ({
+  test("P2 結果入力の人選びで、絞り込み・全員の選択と解除・複数選択ができ、ほかの枠の人を選ぶと枠が移る（答えは残る。#481）", async ({
     browser,
   }) => {
     const tag = unique("人選び");
@@ -2583,6 +2754,7 @@ test.describe("形式別", () => {
         { name: "優勝", points: 30, userIds: [] },
         { name: "準優勝", points: 20, userIds: [] },
       ],
+      answerText: "優勝は会場で発表します",
     });
     const { page: adm } = await adminPage(browser);
     await adm.goto("/admin/games");
@@ -2628,5 +2800,7 @@ test.describe("形式別", () => {
     await expect(slot("優勝").locator(".game-slot-members")).toHaveText("まだ選んでいません");
     await expect(slot("準優勝").locator(".game-slot-members")).toContainText(a.user.name);
     await expect(slot("準優勝").locator(".game-slot-members")).toContainText(b.user.name);
+    // 人を選んで保存しても、ゲームに入れた答えは消えない（#481）
+    expect((await mustGetGame(game.gameId)).answerText).toBe("優勝は会場で発表します");
   });
 });
