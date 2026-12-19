@@ -13,7 +13,18 @@ import { snapshotCounts } from "../scoring.js";
 import type { AppContext } from "./context.js";
 
 export function registerAdminRoutes(app: Hono<Env>, ctx: AppContext) {
-  const { repo, now, newToken, scoresOfAll, adminUser, imageUrlOf, removeImage, createImageUpload, attachImages } = ctx;
+  const {
+    repo,
+    now,
+    newToken,
+    scoresOfAll,
+    adminUser,
+    imageUrlOf,
+    removeImage,
+    createImageUpload,
+    attachImages,
+    forgetLoginClosed,
+  } = ctx;
 
   app.post("/admin/tokens", async (c) => {
     const body = await parseBody(c, issueTokensRequestSchema);
@@ -125,6 +136,8 @@ export function registerAdminRoutes(app: Hono<Env>, ctx: AppContext) {
     }
     const settings = { ...current, ...body.data };
     await repo.putSettings(settings);
+    // 参加者のログインを止める・やめるを、この Lambda ではすぐに効かせる（#490）
+    forgetLoginClosed();
     return c.json({ settings });
   });
 

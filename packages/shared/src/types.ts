@@ -106,6 +106,8 @@ export type ApiErrorCode =
   /** 付ける画像が受け口に無い（アップロードしていない・ほかで使った・保存の失敗で片付けた） */
   | "image_not_uploaded"
   | "unauthorized"
+  /** 幹事が参加者のログインを止めている（#490） */
+  | "login_closed"
   /** CloudFront を通っていないリクエスト（API Gateway に直接送られたもの） */
   | "forbidden"
   | "invalid_token"
@@ -226,6 +228,11 @@ export interface Settings {
    * 順位の発表（homeRankVisible）がオンのときだけ効く。名前・ポイントは推移の伏せる設定（trendHideNames・trendHidePoints）に従う
    */
   homeRaceVisible: boolean;
+  /**
+   * 参加者のログインを止める（#490）。オンの間は、QR の読み込み・登録・ほかの参加者への切り替えと、ログインしたままの参加者の操作を断る。
+   * 管理画面は使える。データと参加者の Cookie は消さないので、オフに戻すと元どおり使える
+   */
+  participantLoginClosed: boolean;
   /** イベントの日付（YYYY-MM-DD）。空なら日付を決めない（参加者の「いま」は毎日の時刻で判定する） */
   scheduleDate: string;
   /**
@@ -242,7 +249,7 @@ export type TieBreakKey = (typeof TIE_BREAK_KEYS)[number];
 export type PointKey = (typeof POINT_KEYS)[number];
 
 /** 参加者に見せるポイントのルール（設定のうち公開してよい部分） */
-export type Rules = Omit<Settings, "moderation" | "rankingFromTime"> & {
+export type Rules = Omit<Settings, "moderation" | "rankingFromTime" | "participantLoginClosed"> & {
   /** イベントを終了した時刻。これより後の出来事はポイントに数えない（受付は続く） */
   eventEndedAt?: string;
 };

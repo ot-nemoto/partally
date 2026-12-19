@@ -96,6 +96,8 @@ export function errorMessage(e: unknown): string {
         return tr("このゲームには、もう答えています。", "You’ve already answered this game.");
       case "unauthorized":
         return tr("ログインが必要です。", "Please log in.");
+      case "login_closed":
+        return tr("受付を終了しました。", "This event is closed.");
       case "image_not_uploaded":
         return tr(
           "画像を保存できませんでした。画像を選び直してから保存してください。",

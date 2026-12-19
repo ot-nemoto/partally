@@ -155,6 +155,7 @@ export const updateSettingsRequestSchema = z.object({
   homeRankVisible: z.boolean().optional(),
   homePrizeVisible: z.boolean().optional(),
   homeRaceVisible: z.boolean().optional(),
+  participantLoginClosed: z.boolean().optional(),
   /** イベントの日付（YYYY-MM-DD）。空なら日付を決めない */
   scheduleDate: z
     .union([z.literal(""), z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "日付は YYYY-MM-DD で入れてください")])
