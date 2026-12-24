@@ -110,6 +110,7 @@ partally で行っているセキュリティ対策の一覧。何を、どう�
 | ログに出さないもの | どちらの環境も、アカウント ID、ロールの ID、URL、バケット名・テーブル名、スタック ID。認証は自前の action（`.github/actions/aws-oidc`）で行い、受け取った値は伏せてから使う。`cdk deploy` の Outputs も表示しない。デプロイ先は、ジョブのまとめに出す CloudFormation コンソールのリンクから確かめる |
 | PR の CI | PR の CI（lint・型チェック・単体テスト・ビルド）は秘密の値を使わない。デプロイは `develop`・`master` への push と手動実行だけ |
 | ほかのリポジトリからの PR | バージョンを上げるワークフローは、同じリポジトリの PR でだけ動く |
+| コメントから動く Claude | `claude.yml` は、リポジトリの持ち主が書いた `@claude` でだけ動く（公開リポジトリなので、ほかの人のコメントでは動かさない）。使うのは Repository secret の `CLAUDE_CODE_OAUTH_TOKEN` だけで、Environment には入らないので AWS には触れない。マージ、PR を通さないブランチの書き換え、ワークフローの起動の API は、`--disallowedTools` で止める |
 | 外部のアクション | GitHub 以外が作るアクションは、コミットの SHA で固定する（タグの付け替えで中身を差し替えられないように）。GitHub 公式（`actions/*`）は版の番号で指定する。テストで確かめる（[開発ガイド](development.md)） |
 | 依存の更新 | Dependabot が毎週、npm と GitHub Actions の更新の PR を作る。`npm audit` の指摘は、本番に含まれないビルド用の依存でも更新して解消する |
 | リポジトリに書かないもの | AWS のアカウント ID、ロール ARN、メールアドレス、パスワード、実際のドメイン（[CLAUDE.md](../CLAUDE.md)） |

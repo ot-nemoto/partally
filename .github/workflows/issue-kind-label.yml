@@ -1,8 +1,9 @@
 name: Issue Kind Label
 
-# 「作業依頼」テンプレートの「種類」の答えから、Issue に種類のラベル（bug・enhancement・documentation）を付ける。
+# 「作業依頼」テンプレートの「種類」の答えから、Issue に種類のラベル（fix・enhancement・testing・documentation・ci）を付ける。
 # フォームは答えからラベルを付けられないので、ここで付ける（リリースの版は enhancement ラベルで決まる。auto-pr-to-master.yml）。
 # 本文を直して種類を変えたときは、ほかの種類のラベルを外して付け直す。
+# 以前のテンプレートの「bug」は、読めない種類として扱い、ラベルを変えない（ほかの種類に直したら、`bug` のラベルも外す）。
 # 本文に「種類」が無い Issue（API などで作ったもの）は、ラベルに触らない（作るときにラベルを付ける。CLAUDE.md）
 on:
   issues:
@@ -31,13 +32,13 @@ jobs:
             | awk '/^### 種類[[:space:]]*$/{f=1;next} f&&NF{print;exit}' \
             | sed -E 's/[：:].*//' | tr -d '[:space:]')
           case "$KIND" in
-            bug|enhancement|documentation) ;;
+            fix|enhancement|testing|documentation|ci) ;;
             *)
               echo "本文に種類が無いか読めないので、ラベルに触らない（'$KIND'）"
               exit 0
               ;;
           esac
-          for LABEL in bug enhancement documentation; do
+          for LABEL in fix enhancement testing documentation ci bug; do
             if [ "$LABEL" != "$KIND" ]; then
               # 付いていないラベルを外そうとすると失敗するので、失敗は無視する
               gh issue edit "$NUMBER" -R "$REPO" --remove-label "$LABEL" >/dev/null 2>&1 || true

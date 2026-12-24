@@ -100,7 +100,7 @@ PR を出す前に、CI と同じ確認（`npx biome ci .`・`npm run typecheck`
 
 - 開発のメインブランチ（デフォルトブランチ）は `develop`、リリース済みの版は `master` に置きます。`develop`・`master` へ直接 push しません。どちらもルールセットで削除と強制 push を禁止し、`master` は PR からしか入れません（マージは merge commit だけ。[設定](setup.md#ブランチの保護ルールセット)）。
 - 作業は Issue から始め、ブランチで作業して `develop` 宛ての PR を作ります（詳しくは [CLAUDE.md](../CLAUDE.md)）。
-- Issue には、種類のラベル（`bug`・`enhancement`・`documentation`）を必ず 1 つ付けます。テンプレートで作ると、「種類」で選んだラベルが自動で付きます。リリースの版はこのラベルで決まります。
+- Issue には、種類のラベル（`fix`・`enhancement`・`testing`・`documentation`・`ci`）を付けます。テンプレートで作ると、「種類」で選んだラベルが自動で付きます。リリースの版はこのラベルで決まります。
 
 | ワークフロー | いつ動くか | 何をするか |
 |---|---|---|
@@ -109,6 +109,7 @@ PR を出す前に、CI と同じ確認（`npx biome ci .`・`npm run typecheck`
 | `bump-version.yml` | 上の PR のラベル | バージョンを上げる（Issue に `enhancement` があれば minor、なければ patch） |
 | `release.yml` | `master` へのマージ | タグと GitHub Release を作る（本番へのデプロイは `ci.yml` が行う） |
 | `issue-kind-label.yml` | Issue の作成・編集 | 「作業依頼」テンプレートの「種類」の答えから、種類のラベルを付ける（種類を変えたら付け直す。本文に「種類」が無ければ何もしない） |
+| `claude.yml` | Issue・PR のコメントなどに `@claude` があるとき（リポジトリの持ち主が書いたものだけ） | GitHub Actions の中で Claude Code が動き、調査・実装・PR の作成・レビューをする。進め方は [開発手順](../.claude/WORKFLOW.md) |
 | `reset.yml` | 手動実行 | データの初期化。環境（develop / 本番）を選ぶ（[手順](setup.md#本番データの初期化)） |
 | `unlock-admin-login.yml` | 手動実行 | 管理者のログインの制限の解除。環境（develop / 本番）を選ぶ（[手順](setup.md#管理者のログインの制限の解除)） |
 
