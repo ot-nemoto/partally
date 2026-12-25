@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeMailLogin, setPrimaryAdmin } from "./admin-mail-login.js";
 import { type Client, createClient, useApiTest } from "./test-support.js";
 
@@ -93,6 +93,20 @@ describe("管理者のメールのログインと、管理者の管理（#502）
     }
     expect(answers[0]).toEqual(answers[1]);
     expect((await login("nobody@example.com")).res.body.error).toBe("login_code_invalid");
+  });
+
+  it("何度も間違えて Cognito が受け付けなくなっても、登録の無いアドレスと応答は同じ", async () => {
+    const verifyCode = vi.spyOn(mail, "verifyCode").mockResolvedValue("expired");
+    try {
+      const answers = [];
+      for (const email of [PRIMARY, "nobody@example.com"]) {
+        const { res } = await login(email);
+        answers.push([res.status, res.body]);
+      }
+      expect(answers[0]).toEqual(answers[1]);
+    } finally {
+      verifyCode.mockRestore();
+    }
   });
 
   it("パスコードは入れ直せるが、1 回使うか 10 分たつと使えない", async () => {

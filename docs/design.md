@@ -561,7 +561,7 @@ sequenceDiagram
 | POST | `/api/admin/login` | パスワードでログイン。違えば 401 `unauthorized`、続けて間違えて断っている間は 429 `login_locked`（[4.2](#42-管理者)） |
 | GET | `/api/admin/login` | 使えるログインの方法 `{mail}`。`mail` は、メールのパスコードでログインできるか。ログインしていなくても呼べる |
 | POST | `/api/admin/login/code` | パスコードをメールで送る `{email}` → `{challenge}`。登録の無いアドレスでも同じ形で返す。メールの設定が無い環境は 404、回数の上限は 429 `login_locked` |
-| POST | `/api/admin/login/verify` | パスコードでログイン `{challenge, code}`。違えば 401 `login_code_invalid`、期限切れ・使用済みは 401 `login_code_expired` |
+| POST | `/api/admin/login/verify` | パスコードでログイン `{challenge, code}`。違うとき（何度も間違えて Cognito が受け付けなくなったときも）は 401 `login_code_invalid`、10 分の期限切れ・使用済みは 401 `login_code_expired` |
 | GET | `/api/admin/me` | 管理者としてログインしているかの確かめ（ログインしていれば 200、していなければ 401）。「この人で開く」を使える環境なら `openAsParticipant: true`、メールのパスコードでログインした人なら `admin: {email, role}` を付ける |
 | POST | `/api/admin/logout` | Cookie 削除 |
 | GET | `/api/admin/admins` | 管理者の一覧 `{admins: [{adminId, email, role, status, createdAt, activatedAt?}]}`。`/api/admin/admins` 以下はプライマリー管理者だけで、ほかは 403 |

@@ -18,7 +18,7 @@ import {
 import { ulid } from "ulid";
 import type { Repository } from "./repository.js";
 
-/** パスコードを確かめた結果。mismatch は入力し直せる。expired は最初からやり直す */
+/** パスコードを確かめた結果。mismatch は入力し直せる。expired は送り直しが要る（画面には区別して伝えない。登録の有無が分かるため） */
 export type CodeResult = "ok" | "mismatch" | "expired";
 
 /**

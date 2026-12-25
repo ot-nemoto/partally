@@ -70,7 +70,10 @@ export function errorMessage(e: unknown): string {
         return `ログインを続けて試したため、しばらくログインできません${detail ? `（${detail}）` : ""}。時間をおくか、別の回線から試すか、GitHub Actions の「Unlock admin login」で解除してください。`;
       }
       case "login_code_invalid":
-        return tr("パスコードが違います。", "Wrong passcode.");
+        return tr(
+          "パスコードが違うか、使えなくなっています。何度入れても通らないときは、もう一度送ってください。",
+          "That passcode is wrong or no longer valid. If it keeps failing, please send a new one.",
+        );
       case "login_code_expired":
         return tr(
           "パスコードの期限が切れました。もう一度送ってください。",

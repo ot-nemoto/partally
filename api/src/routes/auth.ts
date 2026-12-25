@@ -304,9 +304,10 @@ export function registerAuthRoutes(app: Hono<Env>, ctx: AppContext) {
     const result = session ? await mailLogin.verifyCode({ email, code: body.data.code, session }) : "mismatch";
     const admin = await repo.getAdmin(email);
     // 登録の無いアドレスと、送れなかったときも「違う」と答える（登録の有無が分からないように）
-    if (!admin || result === "mismatch") return fail(c, 401, "login_code_invalid");
+    // 何度も間違えて Cognito が受け付けなくなったとき（expired）も、登録の無いアドレスと応答を変えない
+    if (!admin || result !== "ok") return fail(c, 401, "login_code_invalid");
     // パスコードは 1 回だけ使える
-    if (!(await repo.takeAdminChallenge(key)) || result === "expired") return fail(c, 401, "login_code_expired");
+    if (!(await repo.takeAdminChallenge(key))) return fail(c, 401, "login_code_expired");
 
     // 届いたパスコードを入れられたので、本人がこのアドレスのメールを受け取れると確かめられた
     if (admin.status === "pending" && !(await repo.activateAdmin(email, admin.adminId, now().toISOString())))
