@@ -91,8 +91,8 @@ export interface TokensResponse {
 export interface AdminMeResponse {
   /** 参加者としてその人の画面を開けるか（デバッグ用。develop とローカルだけ。本番では付かない。#438） */
   openAsParticipant?: true;
-  /** メールのパスコードでログインした人（#502）。共有のパスワードで入ったときは無い */
-  admin?: { email: string; role: AdminRole };
+  /** ログインしている人（#502） */
+  admin: { email: string; role: AdminRole };
 }
 
 /** primary: デプロイのときに決めるプライマリー管理者（管理者の登録・削除ができる） / admin: 登録された管理者 */
@@ -100,12 +100,6 @@ export type AdminRole = "primary" | "admin";
 
 /** pending: 本人がまだ一度もログインしていない / active: パスコードでログインし、アドレスを確認できた */
 export type AdminStatus = "pending" | "active";
-
-/** 使えるログインの方法（GET /admin/login） */
-export interface AdminLoginMethodsResponse {
-  /** メールのパスコードでログインできるか（メールの設定をした環境だけ） */
-  mail: boolean;
-}
 
 /** パスコードを送ったときの応答。登録の無いアドレスでも同じ形で返す */
 export interface AdminCodeResponse {
@@ -149,12 +143,14 @@ export type ApiErrorCode =
   | "pin_invalid"
   /** 暗証番号を間違えすぎてロック中 */
   | "pin_locked"
-  /** 管理者のパスワードを続けて間違えたため、しばらくログインを断っている */
+  /** 管理者のログインを続けて試したため、しばらくログインを断っている */
   | "login_locked"
   /** 管理者のログインのパスコードが違う */
   | "login_code_invalid"
   /** パスコードの期限切れ・使えないアドレス。最初からやり直す */
   | "login_code_expired"
+  /** 復旧用のコードが違うか、使えるようにしていない（#505） */
+  | "recovery_code_invalid"
   /** 登録済みの管理者 */
   | "admin_exists"
   /** 確認待ちの写真が上限に達しているため、写真を送れない */

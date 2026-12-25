@@ -32,8 +32,6 @@ import { contentSecurityPolicy } from "./csp.js";
 export { contentSecurityPolicy };
 
 export interface PartallyStackProps extends StackProps {
-  /** 管理者パスワードを保存した SSM SecureString の名前（デプロイの CI が GitHub の Secret から書き込む） */
-  adminPasswordParam: string;
   /** セッション署名鍵を保存した SSM SecureString の名前（デプロイ前に作成しておく） */
   sessionSecretParam: string;
   /** CloudFront 署名用の秘密鍵を保存する SSM SecureString の名前（デプロイ時に自動作成） */
@@ -47,9 +45,8 @@ export interface PartallyStackProps extends StackProps {
   openAsParticipant?: boolean;
   /**
    * 管理者のパスコードのメールの送信元（#502）。SES で検証済みのアドレスにする（検証していないとデプロイが失敗する）。
-   * 省くと Cognito を作らず、管理者はパスワードだけで入る
    */
-  mailFrom?: string | undefined;
+  mailFrom: string;
   /** 指定すると月額予算アラートをこのアドレスへ送る */
   budgetEmail?: string;
   /** 月額予算アラートの閾値（USD） */
@@ -64,7 +61,7 @@ export const ORIGIN_VERIFY_HEADER = "X-Origin-Verify";
 export const allowsOpenAsParticipant = (deployEnv: string | undefined) => deployEnv === "develop";
 
 /** 管理者のログインの API（Hono の basePath "/api" を含む、CloudFront から API Gateway に届くパス） */
-const ADMIN_LOGIN_PATHS = ["/api/admin/login", "/api/admin/login/code", "/api/admin/login/verify"];
+const ADMIN_LOGIN_PATHS = ["/api/admin/login/code", "/api/admin/login/verify", "/api/admin/login/recovery"];
 
 /** 初期化 Lambda の関数名。GitHub Actions のロールの権限（infra/github-oidc.yaml）と Reset ワークフローで同じ名前を使う */
 export const RESET_FUNCTION_NAME = "partally-reset";
@@ -168,11 +165,6 @@ export class PartallyStack extends Stack {
     const sessionSecret = ssm.StringParameter.fromSecureStringParameterAttributes(this, "SessionSecret", {
       parameterName: props.sessionSecretParam,
     });
-    // 管理者パスワードは値をテンプレート・環境変数に入れず、Lambda が SSM から読む
-    const adminPassword = ssm.StringParameter.fromSecureStringParameterAttributes(this, "AdminPassword", {
-      parameterName: props.adminPasswordParam,
-    });
-
     const httpApi = new apigw.HttpApi(this, "HttpApi", { createDefaultStage: false });
     const apiStage = new apigw.HttpStage(this, "DefaultStage", {
       httpApi,
@@ -323,7 +315,6 @@ function handler(event) {
       timeout: Duration.seconds(10),
       environment: {
         ...commonEnv,
-        ADMIN_PASSWORD_PARAM: props.adminPasswordParam,
         SESSION_SECRET_PARAM: props.sessionSecretParam,
         CLOUDFRONT_PRIVATE_KEY_PARAM: props.cloudfrontPrivateKeyParam,
         ORIGIN_VERIFY_PARAM: props.originVerifyParam,
@@ -340,7 +331,6 @@ function handler(event) {
     table.grantReadWriteData(apiFunction);
     roundTimer.grantStartExecution(apiFunction);
     sessionSecret.grantRead(apiFunction);
-    adminPassword.grantRead(apiFunction);
     // 署名付き POST はこの関数の権限で S3 に書き込まれる
     photoBucket.grantReadWrite(apiFunction);
     photoBucket.grantDelete(apiFunction);
@@ -359,8 +349,8 @@ function handler(event) {
       new iam.PolicyStatement({ actions: ["ssm:GetParameter"], resources: [originVerifyParamArn] }),
     );
 
-    const mailLogin = props.mailFrom ? this.createMailLogin(props.mailFrom) : undefined;
-    mailLogin?.attach(apiFunction);
+    const mailLogin = this.createMailLogin(props.mailFrom);
+    mailLogin.attach(apiFunction);
 
     // 関数がディストリビューション ID を参照するため、HTTP API とは別にルートを作る
     const apiIntegration = new integrations.HttpLambdaIntegration("ApiIntegration", apiFunction);
@@ -370,10 +360,10 @@ function handler(event) {
       integration: apiIntegration,
     });
     // 管理者のログインだけは別のルートにして、低い上限（毎秒 5 回・一度に 10 回）を付ける。
-    // ステージ全体の上限は参加者の一斉の答えに合わせて高くしたので、パスワード・パスコードの総当たりはこちらで抑える
+    // ステージ全体の上限は参加者の一斉の答えに合わせて高くしたので、パスコード・復旧用のコードの総当たりはこちらで抑える
     const adminLoginRoutes = ADMIN_LOGIN_PATHS.map(
       (routePath, i) =>
-        new apigw.HttpRoute(httpApi, ["AdminLoginRoute", "AdminLoginCodeRoute", "AdminLoginVerifyRoute"][i]!, {
+        new apigw.HttpRoute(httpApi, ["AdminLoginCodeRoute", "AdminLoginVerifyRoute", "AdminLoginRecoveryRoute"][i]!, {
           httpApi,
           routeKey: apigw.HttpRouteKey.with(routePath, apigw.HttpMethod.POST),
           integration: apiIntegration,
@@ -428,7 +418,7 @@ function handler(event) {
     });
     table.grantReadWriteData(resetFunction);
     // デプロイの CI が、プライマリー管理者をこの関数で登録する
-    mailLogin?.attach(resetFunction);
+    mailLogin.attach(resetFunction);
     // 写真の中身は読まず、一覧と削除だけを許可する
     resetFunction.addToRolePolicy(
       new iam.PolicyStatement({ actions: ["s3:ListBucket"], resources: [photoBucket.bucketArn] }),

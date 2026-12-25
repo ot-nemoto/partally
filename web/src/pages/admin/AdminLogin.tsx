@@ -1,31 +1,23 @@
 // タイトルに管理画面の見出しと同じ英字の書体を使う（ログイン前は管理画面の共通レイアウトを通らないため、ここでも読み込む）
 import "@fontsource/righteous/latin-400.css";
-import type { AdminCodeResponse, AdminLoginMethodsResponse } from "@partally/shared";
-import { type FormEvent, useEffect, useState } from "react";
+import type { AdminCodeResponse } from "@partally/shared";
+import { type FormEvent, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ApiError, api, errorMessage } from "../../api";
 import { LanguageSwitch, useT } from "../../i18n";
 
-/** password: 共有のパスワード / email: パスコードを送るアドレス / code: 届いたパスコード（#502） */
-type Step = { kind: "password" } | { kind: "email" } | { kind: "code"; challenge: string };
+/** email: パスコードを送るアドレス / code: 届いたパスコード（#502） / recovery: メールが届かないときの復旧用のコード（#505） */
+type Step = { kind: "recovery" } | { kind: "email" } | { kind: "code"; challenge: string };
 
 export function AdminLogin() {
   const navigate = useNavigate();
   const t = useT();
-  const [mail, setMail] = useState(false);
-  const [step, setStep] = useState<Step>({ kind: "password" });
-  const [password, setPassword] = useState("");
+  const [step, setStep] = useState<Step>({ kind: "email" });
+  const [recoveryCode, setRecoveryCode] = useState("");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [error, setError] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
-
-  // 読めなくても、パスワードでは入れる
-  useEffect(() => {
-    api<AdminLoginMethodsResponse>("GET", "/admin/login")
-      .then((res) => setMail(res.mail))
-      .catch(() => undefined);
-  }, []);
 
   function goTo(next: Step) {
     setError(undefined);
@@ -44,15 +36,11 @@ export function AdminLogin() {
         return;
       }
       if (step.kind === "code") await api("POST", "/admin/login/verify", { challenge: step.challenge, code });
-      else await api("POST", "/admin/login", { password });
+      else await api("POST", "/admin/login/recovery", { code: recoveryCode });
       navigate("/admin/users", { replace: true });
     } catch (err) {
       if (err instanceof ApiError && err.code === "login_code_expired") goTo({ kind: "email" });
-      setError(
-        err instanceof ApiError && err.code === "unauthorized"
-          ? t("パスワードが違います。", "Wrong password.")
-          : errorMessage(err),
-      );
+      setError(errorMessage(err));
     } finally {
       setSubmitting(false);
     }
@@ -72,18 +60,21 @@ export function AdminLogin() {
             admin
           </span>
         </h1>
-        {step.kind === "password" && (
+        {step.kind === "recovery" && (
           <>
             <p className="muted small admin-login-note">
-              {t("管理者のパスワードを入れてください。", "Enter the admin password.")}
+              {t(
+                "メールが届かないときに使います。GitHub Actions の「Recover admin login」を実行してから 1 時間、1 回だけ使えます。",
+                "Use this when emails don’t arrive. It works once, within one hour after you run the “Recover admin login” workflow.",
+              )}
             </p>
             <label className="field">
-              <span>{t("パスワード", "Password")}</span>
+              <span>{t("復旧用のコード", "Recovery code")}</span>
               <input
                 type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                autoComplete="current-password"
+                value={recoveryCode}
+                onChange={(e) => setRecoveryCode(e.target.value)}
+                autoComplete="off"
                 required
               />
             </label>
@@ -144,18 +135,16 @@ export function AdminLogin() {
             {t("メールアドレスを入れ直す", "Use another email address")}
           </button>
         )}
-        {mail && (
-          <button
-            type="button"
-            className="link"
-            disabled={submitting}
-            onClick={() => goTo({ kind: step.kind === "password" ? "email" : "password" })}
-          >
-            {step.kind === "password"
-              ? t("メールのパスコードでログイン", "Log in with an email passcode")
-              : t("パスワードでログイン", "Log in with the password")}
-          </button>
-        )}
+        <button
+          type="button"
+          className="link"
+          disabled={submitting}
+          onClick={() => goTo({ kind: step.kind === "recovery" ? "email" : "recovery" })}
+        >
+          {step.kind === "recovery"
+            ? t("メールのパスコードでログイン", "Log in with an email passcode")
+            : t("復旧用のコードでログイン", "Log in with a recovery code")}
+        </button>
       </form>
     </main>
   );

@@ -372,6 +372,13 @@ export interface AdminChallengeRecord {
   expiresAt: number;
 }
 
+/** メールが届かないときに、プライマリー管理者として入るための復旧用のコード（#505） */
+export interface AdminRecoveryRecord {
+  /** コードのハッシュ。コードそのものは保存しない */
+  codeHash: string;
+  expiresAt: number;
+}
+
 /** 管理者のログインを 1 回試す分を数えるときの値（数え方は api/src/admin-login-limit.ts） */
 export interface AdminLoginAttempt {
   /** 数える区切り（区切りの始まりの時刻） */
@@ -542,8 +549,8 @@ export interface Repository {
    */
   reserveAdminLoginAttempt(attempt: AdminLoginAttempt): Promise<boolean>;
 
-  /** パスワードが合っていたとき。その接続元の回数を消し、全体の回数から 1 つ引く（全体は間違えた数だけを数える） */
-  releaseAdminLoginAttempt(window: string, source: string): Promise<void>;
+  /** ログインできたとき。その接続元の回数を消し、全体の回数から attempts を引く（全体は、ログインできなかった分だけを数える） */
+  releaseAdminLoginAttempt(window: string, source: string, attempts: number): Promise<void>;
 
   /** 管理者のログインの試行回数の記録をすべて消す（解除）。消した記録の数を返す */
   clearAdminLoginAttempts(): Promise<number>;
@@ -574,6 +581,12 @@ export interface Repository {
   putAdminSession(id: string, session: AdminSessionRecord): Promise<void>;
   getAdminSession(id: string): Promise<AdminSessionRecord | undefined>;
   deleteAdminSession(id: string): Promise<void>;
+
+  /** 復旧用のコード（1 つだけ。置き直すと、前のものは使えなくなる。#505） */
+  putAdminRecovery(recovery: AdminRecoveryRecord): Promise<void>;
+  getAdminRecovery(): Promise<AdminRecoveryRecord | undefined>;
+  /** 復旧用のコードを使えなくする。そのコードの記録を消せたら true（同時に使ったとき、1 回だけ true） */
+  takeAdminRecovery(codeHash: string): Promise<boolean>;
 
   putAdminChallenge(id: string, challenge: AdminChallengeRecord): Promise<void>;
   getAdminChallenge(id: string): Promise<AdminChallengeRecord | undefined>;

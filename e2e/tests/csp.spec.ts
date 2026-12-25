@@ -8,6 +8,7 @@ import {
   choosePhoto,
   issueToken,
   jpeg,
+  loginAdmin,
   PHONE,
   PREVIEW_URL,
   postPhoto,
@@ -27,7 +28,6 @@ import {
  * E2E_BASE_URL を付けたときは、その環境の画面を開く（本番と同じビルド）
  */
 const POLICY = contentSecurityPolicy("ap-northeast-1");
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? "admin";
 
 useDefaultSettings();
 useNoQrImage();
@@ -120,14 +120,11 @@ async function cspParticipant(browser: Browser, name: string) {
   return csp;
 }
 
-/** CSP を付けた幹事のブラウザ。画面からログインする */
+/** CSP を付けた幹事のブラウザ */
 async function cspAdmin(browser: Browser) {
   const csp = await cspContext(browser, { width: 1200, height: 900 });
   contexts.push(csp.context);
-  await csp.page.goto("/admin/login");
-  await csp.page.locator("input[type=password]").fill(ADMIN_PASSWORD);
-  await csp.page.locator("button[type=submit]").click();
-  await csp.page.waitForURL(/\/admin(\/users)?$/);
+  await loginAdmin(csp.page);
   expect(await csp.violations()).toEqual([]);
   return csp;
 }

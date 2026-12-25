@@ -86,8 +86,8 @@ export function AdminAdmins() {
       </form>
       <p className="muted small">
         {t(
-          "登録した人に「Amazon Web Services」から英語の確認メールが届いたら、24 時間以内にリンクを開いてもらいます。その後、ログイン画面の「メールのパスコードでログイン」から一度ログインすると「有効」になります。",
-          "If they receive a confirmation email from Amazon Web Services, they must open its link within 24 hours. They become active after logging in once with “Log in with an email passcode”.",
+          "登録した人に「Amazon Web Services」から英語の確認メールが届いたら、24 時間以内にリンクを開いてもらいます。その後、ログイン画面で、届いたパスコードを入れて一度ログインすると「有効」になります。",
+          "If they receive a confirmation email from Amazon Web Services, they must open its link within 24 hours. They become active after logging in once with the passcode sent to them.",
         )}
       </p>
       {error && (

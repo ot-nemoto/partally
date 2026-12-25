@@ -5,7 +5,13 @@ import { DeleteObjectsCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/c
 import { BatchWriteCommand, DynamoDBDocumentClient, ScanCommand } from "@aws-sdk/lib-dynamodb";
 import { mockClient } from "aws-sdk-client-mock";
 import { beforeEach, describe, expect, it } from "vitest";
-import { RESET_CONFIRMATION, resetAll, SET_PRIMARY_ADMIN_ACTION, UNLOCK_ADMIN_LOGIN_ACTION } from "./reset.js";
+import {
+  ENABLE_RECOVERY_ACTION,
+  RESET_CONFIRMATION,
+  resetAll,
+  SET_PRIMARY_ADMIN_ACTION,
+  UNLOCK_ADMIN_LOGIN_ACTION,
+} from "./reset.js";
 
 const ddb = mockClient(DynamoDBDocumentClient);
 const s3 = mockClient(S3Client);
@@ -134,6 +140,11 @@ describe("resetAll", () => {
   it("デプロイの CI は、プライマリー管理者の登録の action の値で呼ぶ", () => {
     const workflow = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
     expect(workflow).toContain(`"action":"${SET_PRIMARY_ADMIN_ACTION}"`);
+  });
+
+  it("Recover admin login ワークフローは、復旧用のコードの action の値で呼ぶ", () => {
+    const workflow = readFileSync(new URL("../../.github/workflows/recover-admin-login.yml", import.meta.url), "utf8");
+    expect(workflow).toContain(`"action":"${ENABLE_RECOVERY_ACTION}"`);
   });
 
   it("Unlock admin login ワークフローは、解除の action の値で呼ぶ", () => {

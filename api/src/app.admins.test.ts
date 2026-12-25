@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeMailLogin, setPrimaryAdmin } from "./admin-mail-login.js";
+import { MemoryRepository } from "./memory-repository.js";
+import { enableRecovery, RECOVERY_TTL_MS } from "./reset.js";
 import { type Client, createClient, useApiTest } from "./test-support.js";
 
 const PRIMARY = "primary@example.com";
@@ -48,7 +50,7 @@ describe("管理者のメールのログインと、管理者の管理（#502）
     });
   });
 
-  it("管理者・パスワードで入った人は、管理者を管理できない（403）。ログインしていなければ 401", async () => {
+  it("プライマリーでない管理者は、管理者を管理できない（403）。ログインしていなければ 401", async () => {
     const { request: primary } = await login(PRIMARY);
     const { admins } = (await primary("POST", "/api/admin/admins", { email: MEMBER })).body;
     const { request: member } = await login(MEMBER);
@@ -61,7 +63,6 @@ describe("管理者のメールのログインと、管理者の管理（#502）
     for (const [method, path] of calls) {
       const body = { email: "x@example.com" };
       expect((await member(method, path, body)).status).toBe(403);
-      expect((await (await t.adminClient())(method, path, body)).status).toBe(403);
       expect((await createClient(t.app)(method, path, body)).status).toBe(401);
     }
     expect((await primary("GET", "/api/admin/admins")).body.admins).toHaveLength(2);
@@ -123,7 +124,23 @@ describe("管理者のメールのログインと、管理者の管理（#502）
     expect(res.body.error).toBe("login_code_expired");
   });
 
-  it("同じアドレスに送れるのは 15 分に 5 回まで。試せるのは接続元ごとに 10 回まで", async () => {
+  it("アドレスを知っている人が 1 つの回線から送り続けても、本人は別の回線から送れる。1 つのアドレスには全体で 20 回まで", async () => {
+    const send = async (ip: string) =>
+      (
+        await t.app.request("/api/admin/login/code", {
+          method: "POST",
+          headers: { "content-type": "application/json", "cloudfront-viewer-address": `${ip}:1000` },
+          body: JSON.stringify({ email: PRIMARY }),
+        })
+      ).status;
+    for (const ip of ["192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4"]) {
+      for (let i = 0; i < 5; i++) expect(await send(ip)).toBe(200);
+      expect(await send(ip)).toBe(429);
+    }
+    expect(await send("192.0.2.5")).toBe(429);
+  });
+
+  it("同じ接続元から同じアドレスに送れるのは 15 分に 5 回まで。試せるのは接続元ごとに 10 回まで", async () => {
     const request = createClient(t.app);
     let challenge = "";
     for (let i = 0; i < 5; i++) challenge = (await requestCode(request, PRIMARY)).body.challenge;
@@ -133,6 +150,10 @@ describe("管理者のメールのログインと、管理者の管理（#502）
       expect((await request("POST", "/api/admin/login/verify", { challenge, code: "000000" })).status).toBe(401);
     }
     expect((await request("POST", "/api/admin/login/verify", { challenge, code: CODE })).status).toBe(429);
+  });
+
+  it("ログインできたら、送信も確認も数え直す（同じ人が何度でもログインできる）", async () => {
+    for (let i = 0; i < 101; i++) expect((await login(PRIMARY)).res.status).toBe(200);
   });
 
   it("ログアウトすると、同じ Cookie は使えない。12 時間たっても使えない", async () => {
@@ -177,13 +198,59 @@ describe("管理者のメールのログインと、管理者の管理（#502）
   });
 });
 
-describe("メールの設定をしていない環境", () => {
-  const t = useApiTest();
-
-  it("メールのログインは使えないと答え、パスワードでは入れる", async () => {
+describe("復旧用のコードでのログイン（#505）", () => {
+  const mail = new FakeMailLogin(CODE);
+  const clock = { now: new Date("2026-01-01T00:00:00.000Z") };
+  const t = useApiTest({ mailLogin: mail, now: () => clock.now });
+  const RECOVERY = "recovery-code-for-tests";
+  const recover = async (code: string) => {
     const request = createClient(t.app);
-    expect((await request("GET", "/api/admin/login")).body).toEqual({ mail: false });
-    expect((await request("POST", "/api/admin/login/code", { email: PRIMARY })).status).toBe(404);
-    expect((await (await t.adminClient())("GET", "/api/admin/me")).body).toEqual({});
+    return { request, res: await request("POST", "/api/admin/login/recovery", { code }) };
+  };
+
+  beforeEach(async () => {
+    clock.now = new Date("2026-01-01T00:00:00.000Z");
+    await setPrimaryAdmin(t.repo, mail, PRIMARY, clock.now);
+  });
+
+  it("使えるようにした間だけ、プライマリー管理者として入れる。使えないときと違うときの応答は同じ", async () => {
+    const disabled = (await recover(RECOVERY)).res;
+    expect(disabled.status).toBe(401);
+    await enableRecovery(t.repo, ` ${RECOVERY}\n`, clock.now);
+    expect((await recover("wrong")).res.body).toEqual(disabled.body);
+    const { request, res } = await recover(RECOVERY);
+    expect(res.status).toBe(200);
+    expect((await request("GET", "/api/admin/me")).body.admin).toEqual({ email: PRIMARY, role: "primary" });
+
+    // 1 回使うと、使えるようにし直すまで入れない
+    expect((await recover(RECOVERY)).res.body).toEqual(disabled.body);
+    await enableRecovery(t.repo, RECOVERY, clock.now);
+    clock.now = new Date(clock.now.getTime() + RECOVERY_TTL_MS);
+    expect((await recover(RECOVERY)).res.body).toEqual(disabled.body);
+    // 入った後のログインは、コードが切れても続く
+    expect((await request("GET", "/api/admin/me")).status).toBe(200);
+  });
+
+  it("同時に使っても、入れるのは 1 回だけ", async () => {
+    await enableRecovery(t.repo, RECOVERY, clock.now);
+    const results = await Promise.all([recover(RECOVERY), recover(RECOVERY)]);
+    expect(results.map(({ res }) => res.status).sort()).toEqual([200, 401]);
+  });
+
+  it("プライマリー管理者がいなければ、使えるようにしない。確認メールを申し込めなくても、プライマリー管理者は登録する", async () => {
+    const repo = new MemoryRepository();
+    await expect(enableRecovery(repo, RECOVERY, clock.now)).rejects.toThrow("プライマリー管理者が登録されていません");
+    const failing = new FakeMailLogin(CODE);
+    failing.requestMailVerification = async () => {
+      throw new Error("SES");
+    };
+    await expect(setPrimaryAdmin(repo, failing, PRIMARY, clock.now)).rejects.toThrow("SES");
+    await expect(enableRecovery(repo, RECOVERY, clock.now)).resolves.toBeUndefined();
+  });
+
+  it("短いコードは使えるようにしない", async () => {
+    for (const code of ["short", undefined, " ".repeat(30)])
+      await expect(enableRecovery(t.repo, code, clock.now)).rejects.toThrow("20 文字以上");
+    expect(await t.repo.getAdminRecovery()).toBeUndefined();
   });
 });

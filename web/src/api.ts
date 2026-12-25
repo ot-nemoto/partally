@@ -79,6 +79,11 @@ export function errorMessage(e: unknown): string {
           "パスコードの期限が切れました。もう一度送ってください。",
           "The passcode has expired. Please send a new one.",
         );
+      case "recovery_code_invalid":
+        return tr(
+          "復旧用のコードが違うか、使える時間を過ぎています。",
+          "The recovery code is wrong or no longer active.",
+        );
       case "admin_exists":
         return tr("そのメールアドレスは登録済みです。", "That email address is already registered.");
       case "forbidden":

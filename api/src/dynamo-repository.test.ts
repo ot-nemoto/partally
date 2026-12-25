@@ -368,10 +368,10 @@ describe("DynamoRepository", () => {
       await expect(repo.reserveAdminLoginAttempt(attempt)).resolves.toBe(false);
     });
 
-    it("合っていたら、接続元の記録を消し、全体から 1 つ引く（記録が無ければ引かない）", async () => {
+    it("合っていたら、接続元の記録を消し、全体からその分を引く（記録が無ければ引かない）", async () => {
       ddb.on(DeleteCommand).resolves({});
       ddb.on(UpdateCommand).rejects(new ConditionalCheckFailedException({ message: "failed", $metadata: {} }));
-      await expect(repo.releaseAdminLoginAttempt(attempt.window, attempt.source)).resolves.toBeUndefined();
+      await expect(repo.releaseAdminLoginAttempt(attempt.window, attempt.source, 2)).resolves.toBeUndefined();
       expect(ddb.commandCalls(DeleteCommand)[0]!.args[0].input.Key).toEqual({
         PK: "ADMIN_LOGIN",
         SK: "2026-11-24T10:00:00.000Z#SRC#203.0.113.1",
@@ -379,7 +379,8 @@ describe("DynamoRepository", () => {
       expect(ddb.commandCalls(UpdateCommand)[0]!.args[0].input).toMatchObject({
         Key: { PK: "ADMIN_LOGIN", SK: "2026-11-24T10:00:00.000Z#ALL" },
         UpdateExpression: "ADD attempts :minus",
-        ConditionExpression: "attempts > :zero",
+        ConditionExpression: "attempts >= :count",
+        ExpressionAttributeValues: { ":minus": -2, ":count": 2 },
       });
     });
 
@@ -445,6 +446,20 @@ describe("DynamoRepository", () => {
       expect(items).toHaveLength(2);
       expect(items[0]!.Update!.Key).toEqual({ PK: "ADMIN", SK: "new@example.com" });
       expect(items[1]!.Delete!.Key).toEqual({ PK: "ADMIN", SK: "old@example.com" });
+    });
+  });
+
+  it("復旧用のコードは、同じコードの記録を消せたときだけ使える（#505）", async () => {
+    ddb
+      .on(DeleteCommand)
+      .resolvesOnce({})
+      .rejects(new ConditionalCheckFailedException({ $metadata: {}, message: "" }));
+    await expect(repo.takeAdminRecovery("hash")).resolves.toBe(true);
+    await expect(repo.takeAdminRecovery("hash")).resolves.toBe(false);
+    expect(ddb.commandCalls(DeleteCommand)[0]!.args[0].input).toMatchObject({
+      Key: { PK: "ADMIN_RECOVERY", SK: "META" },
+      ConditionExpression: "codeHash = :codeHash",
+      ExpressionAttributeValues: { ":codeHash": "hash" },
     });
   });
 
