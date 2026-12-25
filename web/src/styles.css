@@ -525,6 +525,11 @@ input {
   width: 6rem;
 }
 
+.inline-form input[type="email"] {
+  width: 18rem;
+  max-width: 100%;
+}
+
 .table-wrap {
   overflow-x: auto;
 }

@@ -14,6 +14,7 @@ import {
 import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { ulid } from "ulid";
+import type { AdminMailLogin } from "../admin-mail-login.js";
 import { currentAnswers } from "../current-answers.js";
 import { toParticipantUserDto, toUserDto, type VisiblePhoto } from "../dto.js";
 import { type Env, fail } from "../http.js";
@@ -43,6 +44,8 @@ import {
   type AdminSession,
   adminSessionKey,
   type DeviceAccounts,
+  hashSecretId,
+  isSecretId,
   sign,
   USER_SESSION_MAX_AGE,
   type UserSession,
@@ -64,6 +67,8 @@ export interface AppDeps {
   signer: UrlSigner;
   sessionSecret: string;
   adminPassword: string;
+  /** 管理者のメールのパスコードでのログイン（#502）。渡さなければ、パスワードだけで入る */
+  mailLogin?: AdminMailLogin | undefined;
   /** ローカル開発（http）では false にする */
   secureCookies: boolean;
   /**
@@ -96,6 +101,10 @@ export const ADMIN_COOKIE = "admin_session";
 /** API のパスの先頭（app.ts の basePath）。管理者の Cookie のパスもここから作る */
 export const API_BASE_PATH = "/api";
 export const ADMIN_COOKIE_PATH = `${API_BASE_PATH}/admin`;
+/** ログインの前に呼ぶ管理者の API */
+const ADMIN_PUBLIC_PATHS = new Set(
+  ["/login", "/login/code", "/login/verify", "/logout"].map((path) => `${ADMIN_COOKIE_PATH}${path}`),
+);
 const PHOTO_COOKIE_PATH = "/photos/approved/";
 /** 公開済み写真を見るための CloudFront 署名付き Cookie の有効期間 */
 const PHOTO_COOKIE_TTL_MS = 12 * 60 * 60 * 1000;
@@ -331,12 +340,26 @@ export function createContext(deps: AppDeps) {
     return toUserDto(user, settings, scores, end);
   };
 
+  /** メールのパスコードでログインした管理者。期限切れと、削除された（登録し直された）人は undefined */
+  const mailAdminOf = async (sessionId: string) => {
+    const session = await repo.getAdminSession(hashSecretId(sessionId));
+    // TTL での削除は遅れることがあるので、期限も確かめる
+    if (!session || session.expiresAt <= nowSeconds()) return undefined;
+    const admin = await repo.getAdmin(session.email);
+    return admin?.adminId === session.adminId ? admin : undefined;
+  };
+
   /** 管理者の API（/admin/*）の認証。ログイン・ログアウトだけは通す */
   const requireAdmin = async (c: Context<Env>, next: () => Promise<void>) => {
-    if (c.req.path === `${ADMIN_COOKIE_PATH}/login` || c.req.path === `${ADMIN_COOKIE_PATH}/logout`) {
+    if (ADMIN_PUBLIC_PATHS.has(c.req.path)) return next();
+    const cookie = getCookie(c, ADMIN_COOKIE);
+    if (isSecretId(cookie)) {
+      const admin = await mailAdminOf(cookie);
+      if (!admin) return fail(c, 401, "unauthorized");
+      c.set("admin", admin);
       return next();
     }
-    const session = verify<AdminSession>(getCookie(c, ADMIN_COOKIE), adminKey, ADMIN_SESSION_MAX_AGE, nowSeconds());
+    const session = verify<AdminSession>(cookie, adminKey, ADMIN_SESSION_MAX_AGE, nowSeconds());
     if (!session?.adm) return fail(c, 401, "unauthorized");
     await next();
   };
@@ -490,6 +513,7 @@ export function createContext(deps: AppDeps) {
     openAsParticipant: deps.openAsParticipant === true,
     sessionSecret,
     adminPassword,
+    mailLogin: deps.mailLogin,
     adminKey,
     secureCookies,
     now,

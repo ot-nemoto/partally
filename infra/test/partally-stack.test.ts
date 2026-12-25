@@ -200,15 +200,50 @@ describe("PartallyStack", () => {
     template.hasResourceProperties("AWS::ApiGatewayV2::Route", { RouteKey: "POST /api/admin/login" });
     template.hasResourceProperties("AWS::ApiGatewayV2::Stage", {
       StageName: "$default",
-      RouteSettings: { "POST /api/admin/login": { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 10 } },
+      RouteSettings: {
+        "POST /api/admin/login": { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 10 },
+        "POST /api/admin/login/code": { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 10 },
+        "POST /api/admin/login/verify": { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 10 },
+      },
     });
     // ステージはログインのルートができてから作る（無いルートの設定はデプロイで失敗する）
     const stage = Object.values(template.findResources("AWS::ApiGatewayV2::Stage"))[0] as { DependsOn?: string[] };
-    const route = Object.entries(template.findResources("AWS::ApiGatewayV2::Route")).find(
-      ([, r]) => (r as { Properties: { RouteKey: string } }).Properties.RouteKey === "POST /api/admin/login",
-    )?.[0];
-    expect(stage.DependsOn).toContain(route);
+    const routes = Object.entries(template.findResources("AWS::ApiGatewayV2::Route")).filter(([, r]) =>
+      (r as { Properties: { RouteKey: string } }).Properties.RouteKey.startsWith("POST /api/admin/login"),
+    );
+    expect(routes).toHaveLength(3);
+    for (const [id] of routes) expect(stage.DependsOn).toContain(id);
   });
+
+  it("メールの送信元が無ければ Cognito を作らず、あれば作って API と初期化の Lambda に渡す（#502）", () => {
+    template.resourceCountIs("AWS::Cognito::UserPool", 0);
+
+    const stack = new PartallyStack(new App(), "TestMail", {
+      env: { account: "123456789012", region: "ap-northeast-1" },
+      sessionSecretParam: "/partally/session-secret",
+      adminPasswordParam: "/partally/admin-password",
+      cloudfrontPrivateKeyParam: "/partally/cloudfront-private-key",
+      originVerifyParam: "/partally/origin-verify",
+      mailFrom: "sender@example.com",
+    });
+    const withMail = Template.fromStack(stack);
+    withMail.hasResourceProperties("AWS::Cognito::UserPool", {
+      UserPoolTier: "ESSENTIALS",
+      AdminCreateUserConfig: { AllowAdminCreateUserOnly: true },
+      Policies: { SignInPolicy: { AllowedFirstAuthFactors: ["PASSWORD", "EMAIL_OTP"] } },
+      EmailConfiguration: { EmailSendingAccount: "DEVELOPER", From: "partally <sender@example.com>" },
+    });
+    withMail.hasResourceProperties("AWS::Cognito::UserPoolClient", {
+      ExplicitAuthFlows: Match.arrayWith(["ALLOW_USER_AUTH"]),
+      PreventUserExistenceErrors: "ENABLED",
+      AuthSessionValidity: 10,
+    });
+    const functions = Object.values(withMail.findResources("AWS::Lambda::Function")).filter(
+      (f) => f.Properties.Environment?.Variables?.USER_POOL_ID,
+    );
+    expect(functions).toHaveLength(2);
+    expect(functions.some((f) => f.Properties.FunctionName === RESET_FUNCTION_NAME)).toBe(true);
+  }, 120_000);
 
   it("CloudFront は /api/* をキャッシュせず API Gateway に送り、既定は SPA 書き換え付きで S3 に送る", () => {
     const dists = template.findResources("AWS::CloudFront::Distribution");

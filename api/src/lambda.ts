@@ -1,6 +1,13 @@
 import { handle, type LambdaContext, type LambdaEvent } from "@hono/aws-lambda";
 import { type AppDeps, createApp } from "./app.js";
-import { createPhotoStorage, createRepository, createRoundTimerStarter, getParameter, requireEnv } from "./aws.js";
+import {
+  createMailLogin,
+  createPhotoStorage,
+  createRepository,
+  createRoundTimerStarter,
+  getParameter,
+  requireEnv,
+} from "./aws.js";
 import { cachedValue } from "./cached-value.js";
 import { CloudFrontSigner } from "./url-signer.js";
 
@@ -33,6 +40,7 @@ async function init(): Promise<Omit<AppDeps, "adminPassword">> {
     secureCookies: true,
     startRoundTimer: createRoundTimerStarter(requireEnv("ROUND_TIMER_ARN")),
     originVerifySecret,
+    mailLogin: createMailLogin(),
     // develop の環境だけで渡る（infra/lib/partally-stack.ts）
     openAsParticipant: process.env.OPEN_AS_PARTICIPANT === "true",
   };

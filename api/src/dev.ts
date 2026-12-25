@@ -3,6 +3,7 @@ import { randomInt } from "node:crypto";
 import { serve } from "@hono/node-server";
 import { PHOTO_FULL_MAX_BYTES, PHOTO_THUMB_MAX_BYTES, PRIZE_IMAGE_MAX_BYTES } from "@partally/shared";
 import { Hono } from "hono";
+import { FakeMailLogin, setPrimaryAdmin } from "./admin-mail-login.js";
 import { createApp } from "./app.js";
 import { ingestUpload } from "./ingest.js";
 import { MemoryRepository } from "./memory-repository.js";
@@ -16,7 +17,15 @@ const port = Number(process.env.PORT ?? 8787);
 const webOrigin = process.env.WEB_ORIGIN ?? "http://localhost:5173";
 const adminPassword = process.env.ADMIN_PASSWORD ?? "admin";
 
+/** ローカルのプライマリー管理者と、メールの代わりに使う決まったパスコード（#502） */
+const primaryAdminEmail = process.env.PRIMARY_ADMIN_EMAIL ?? "primary@example.com";
+const adminLoginCode = "123456";
+
 const repo = new MemoryRepository();
+const mailLogin = new FakeMailLogin(adminLoginCode, (email, code) =>
+  console.log(`メールの代わり: ${email} のパスコードは ${code}`),
+);
+await setPrimaryAdmin(repo, mailLogin, primaryAdminEmail, new Date());
 const storage = new MemoryPhotoStorage();
 const tokens = await repo.createTokens(
   Array.from({ length: 5 }, () => crypto.getRandomValues(new Uint8Array(16))).map((b) =>
@@ -42,6 +51,7 @@ const api = createApp({
   signer: new NoopSigner(),
   sessionSecret: "local-dev-secret",
   adminPassword,
+  mailLogin,
   secureCookies: false,
   openAsParticipant: true,
   startRoundTimer: async (input) => {
@@ -84,6 +94,7 @@ root.route("/", api);
 serve({ fetch: root.fetch, port }, () => {
   console.log(`API: http://localhost:${port}/api`);
   console.log(`管理画面: ${webOrigin}/admin （パスワード: ${adminPassword}）`);
+  console.log(`プライマリー管理者: ${primaryAdminEmail} （パスコード: ${adminLoginCode}）`);
   console.log("お試し用 QR URL:");
   for (const t of tokens) console.log(`  ${t.label}: ${webOrigin}/q/${t.token}`);
 });

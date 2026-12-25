@@ -23,7 +23,10 @@ describe("API", () => {
 
     it("ログインしていなければ、ログイン・ログアウト以外のすべての管理 API が 401（処理を何も行わない）", async () => {
       const adminRoutes = t.app.routes.filter(
-        (r) => r.method !== "ALL" && r.path.startsWith("/api/admin/") && !/\/(login|logout)$/.test(r.path),
+        (r) =>
+          r.method !== "ALL" &&
+          r.path.startsWith("/api/admin/") &&
+          !/\/(login|login\/code|login\/verify|logout)$/.test(r.path),
       );
       expect(adminRoutes.length).toBeGreaterThan(30);
       const request = createClient(t.app);
