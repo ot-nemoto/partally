@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { type Env, fail } from "./http.js";
 import { InvalidCursorError } from "./repository.js";
 import { registerAdminRoutes } from "./routes/admin.js";
+import { registerAdminsRoutes } from "./routes/admins.js";
 import { registerAuthRoutes } from "./routes/auth.js";
 import { API_BASE_PATH, type AppDeps, createContext } from "./routes/context.js";
 import { registerCspReportRoute } from "./routes/csp-report.js";
@@ -59,6 +60,7 @@ export function createApp(deps: AppDeps) {
 
   registerAuthRoutes(app, ctx);
   registerAdminRoutes(app, ctx);
+  registerAdminsRoutes(app, ctx);
   registerRankingRoutes(app, ctx);
   registerPhotoRoutes(app, ctx);
   registerPrizeRoutes(app, ctx);

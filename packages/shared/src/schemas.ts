@@ -63,6 +63,27 @@ export const adminLoginRequestSchema = z.object({
   password: z.string().min(1).max(256),
 });
 
+/** メールアドレス。前後の空白を除き、小文字にそろえる */
+export const emailSchema = z
+  .string()
+  .transform((s) => s.normalize("NFKC").trim().toLowerCase())
+  .pipe(z.email("メールアドレスの形が正しくありません").max(254));
+
+/** 管理者のログインのパスコードをメールで送る（#502） */
+export const adminCodeRequestSchema = z.object({ email: emailSchema });
+
+/** メールで届いたパスコードでログインする。challenge はパスコードを送ったときの応答の値 */
+export const adminCodeLoginRequestSchema = z.object({
+  challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  code: z
+    .string()
+    .transform((s) => s.normalize("NFKC").replace(/\s/g, ""))
+    .pipe(z.string().regex(/^\d{6,8}$/, "パスコードは 6〜8 桁の数字です")),
+});
+
+/** 管理者を登録する（プライマリー管理者だけ） */
+export const addAdminRequestSchema = z.object({ email: emailSchema });
+
 export const issueTokensRequestSchema = z.object({
   count: z.number().int().min(1).max(TOKEN_ISSUE_MAX),
 });

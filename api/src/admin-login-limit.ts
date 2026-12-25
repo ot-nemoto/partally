@@ -12,6 +12,8 @@ import type { AdminLoginAttempt } from "./repository.js";
 export const ADMIN_LOGIN_WINDOW_MS = 15 * 60 * 1000;
 export const ADMIN_LOGIN_MAX_PER_SOURCE = 10;
 export const ADMIN_LOGIN_MAX_TOTAL = 200;
+/** 区切りの中で、1 つのアドレスにパスコードを送れる回数（いたずらで大量に送られるのと、SES の 1 日の上限を使い切られるのを防ぐ） */
+export const ADMIN_CODE_MAX_PER_EMAIL = 5;
 /** 記録は区切りが終わってからも少し残す（DynamoDB の TTL での削除は遅れることがあり、残っていても区切りが違えば数えない） */
 const RECORD_TTL_MS = ADMIN_LOGIN_WINDOW_MS + 60 * 60 * 1000;
 
@@ -29,6 +31,12 @@ export function adminLoginAttempt(window: string, source: string): AdminLoginAtt
     maxTotal: ADMIN_LOGIN_MAX_TOTAL,
     expiresAt: Math.floor((new Date(window).getTime() + RECORD_TTL_MS) / 1000),
   };
+}
+
+/** パスコードを送る 1 回分。接続元ごとの回数とは分けて、アドレスごとに数える（登録の無いアドレスも同じに数える） */
+export function adminCodeAttempt(window: string, email: string): AdminLoginAttempt {
+  const base = adminLoginAttempt(window, `MAIL#${email}`);
+  return { ...base, window: `${window}#CODE`, maxPerSource: ADMIN_CODE_MAX_PER_EMAIL };
 }
 
 /**

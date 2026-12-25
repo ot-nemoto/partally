@@ -66,12 +66,16 @@ jobs:
       DEPLOY_ENV: ${{ github.ref_name == 'master' && 'production' || 'develop' }}
       PARTALLY_BUDGET_EMAIL: ${{ secrets.PARTALLY_BUDGET_EMAIL }}
       PARTALLY_BUDGET_USD: ${{ vars.PARTALLY_BUDGET_USD }}
+      # 管理者のパスコードのメールの送信元（SES で検証したアドレス）。無ければ、メールのログインを作らない
+      PARTALLY_MAIL_FROM: ${{ secrets.PARTALLY_MAIL_FROM }}
     steps:
       # 設定漏れは時間のかかるインストールの前に止める
       - name: Check secrets
         env:
           HAS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN != '' }}
           HAS_ADMIN_PASSWORD: ${{ secrets.PARTALLY_ADMIN_PASSWORD != '' }}
+          HAS_MAIL_FROM: ${{ secrets.PARTALLY_MAIL_FROM != '' }}
+          HAS_PRIMARY_ADMIN: ${{ secrets.PARTALLY_PRIMARY_ADMIN_EMAIL != '' }}
         run: |
           if [ "$HAS_ROLE_ARN" != "true" ]; then
             echo "::error::${DEPLOY_ENV} の Environment secrets に AWS_ROLE_ARN を登録してください（Variables ではログにアカウント ID が出るため使いません）"
@@ -79,6 +83,10 @@ jobs:
           fi
           if [ "$HAS_ADMIN_PASSWORD" != "true" ]; then
             echo "::error::${DEPLOY_ENV} の Environment secrets に PARTALLY_ADMIN_PASSWORD を登録してください"
+            exit 1
+          fi
+          if [ "$HAS_MAIL_FROM" != "$HAS_PRIMARY_ADMIN" ]; then
+            echo "::error::${DEPLOY_ENV} の Environment secrets の PARTALLY_MAIL_FROM と PARTALLY_PRIMARY_ADMIN_EMAIL は、両方とも登録するか、両方とも消してください"
             exit 1
           fi
 
@@ -164,6 +172,27 @@ jobs:
           set -o pipefail
           npm run cdk -w infra -- deploy --require-approval never 2>&1 \
             | awk '/^Outputs:/ { skip = 1 } /Total time/ { skip = 0 } !skip { print; fflush() }'
+
+      # プライマリー管理者を登録する（変わっていなければ何も変わらない。変えると、前の人は管理者から外れる）。
+      # 関数名は infra/lib/partally-stack.ts、action の値は api/src/reset.ts の SET_PRIMARY_ADMIN_ACTION と同じ。
+      # アドレスはコマンドの引数に置かず、自分だけが読める一時ファイルで渡す
+      - name: Set primary admin
+        if: steps.latest.outputs.deploy == 'true' && env.PARTALLY_MAIL_FROM != ''
+        env:
+          PRIMARY_ADMIN_EMAIL: ${{ secrets.PARTALLY_PRIMARY_ADMIN_EMAIL }}
+        run: |
+          PAYLOAD="$RUNNER_TEMP/primary-admin.json"
+          RESULT="$RUNNER_TEMP/primary-admin-result.json"
+          trap 'rm -f "$PAYLOAD" "$RESULT"' EXIT
+          (umask 077 && jq -n --arg email "$PRIMARY_ADMIN_EMAIL" '{"action":"set-primary-admin","email":$email}' > "$PAYLOAD")
+          RESPONSE=$(aws lambda invoke --function-name partally-reset --cli-binary-format raw-in-base64-out \
+            --payload "file://$PAYLOAD" "$RESULT")
+          # エラーの詳細（アドレスや ARN を含みうる）は公開ログに出さず、CloudWatch Logs で確かめる
+          if jq -e '.FunctionError' <<<"$RESPONSE" > /dev/null; then
+            echo "::error::プライマリー管理者を登録できませんでした（$(jq -r '.errorType // "Error"' "$RESULT")）。詳細は CloudWatch Logs の ResetLogs"
+            exit 1
+          fi
+          echo "プライマリー管理者を登録しました"
 
       - name: Link to stack outputs
         if: steps.latest.outputs.deploy == 'true'

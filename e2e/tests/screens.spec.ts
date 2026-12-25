@@ -120,7 +120,7 @@ test("P2 管理画面のログイン画面とメニュー、QR の登録の画�
   await language(adm).getByRole("button", { name: "English" }).click();
   await expect(adm.getByText("Enter the admin password.")).toBeVisible();
   await adm.locator("input[type=password]").fill(ADMIN_PASSWORD);
-  await adm.getByRole("button", { name: "Log in" }).click();
+  await adm.getByRole("button", { name: "Log in", exact: true }).click();
   await expect(adm.getByRole("button", { name: "Log out" })).toBeVisible();
   await language(adm).getByRole("button", { name: "日本語" }).click();
   await expect(adm.getByRole("button", { name: "ログアウト" })).toBeVisible();

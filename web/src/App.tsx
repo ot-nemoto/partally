@@ -2,6 +2,7 @@ import { Link, Navigate, Route, Routes } from "react-router-dom";
 import { ConfirmHost } from "./components/ConfirmDialog";
 import { ParticipantLayout } from "./components/ParticipantLayout";
 import { useT } from "./i18n";
+import { AdminAdmins } from "./pages/admin/AdminAdmins";
 import { AdminData } from "./pages/admin/AdminData";
 import { AdminGames } from "./pages/admin/AdminGames";
 import { AdminLayout } from "./pages/admin/AdminLayout";
@@ -69,6 +70,7 @@ function AppRoutes() {
         <Route path="schedule" element={<AdminSchedule />} />
         <Route path="settings" element={<AdminSettings />} />
         <Route path="data" element={<AdminData />} />
+        <Route path="admins" element={<AdminAdmins />} />
       </Route>
       <Route path="*" element={<NotFound />} />
     </Routes>

@@ -214,6 +214,8 @@ https://github.com/ot-nemoto/partally/settings/environments → **New environmen
 | Environment secrets | `AWS_ROLE_ARN` | A-1 で控えたロール ARN（必ず Secret にする。Variables だとステップの見出しに ARN がそのまま出て、公開リポジトリの Actions ログにアカウント ID が残る。未登録ならワークフローは最初に止まる） |
 | Environment secrets | `PARTALLY_BUDGET_EMAIL` | 任意: 予算アラートの通知先（公開リポジトリの Actions ログに出ないよう Secret にする） |
 | Environment variables | `PARTALLY_BUDGET_USD` | 任意: 予算（USD、既定 5） |
+| Environment secrets | `PARTALLY_MAIL_FROM` | 任意: 管理者のパスコードのメールの送信元。SES で検証したアドレス（[管理者のメールのログインの設定](#管理者のメールのログインの設定)） |
+| Environment secrets | `PARTALLY_PRIMARY_ADMIN_EMAIL` | 任意: プライマリー管理者のメールアドレス。`PARTALLY_MAIL_FROM` と両方とも登録する（片方だけだとデプロイを止める） |
 
 - **管理者パスワードの決め方**: 管理画面の URL を知られても当てられないよう、20 文字以上のランダムな値にする（例: `openssl rand -base64 24`）。ログインは続けて間違えると一時的に断られるが（[管理者のログインの制限の解除](#管理者のログインの制限の解除)）、短い・推測しやすいパスワードでは守りきれない。
 - Repository secrets（Settings → Secrets and variables → Actions）に登録しても動くが、Environment に登録すると **デプロイジョブ以外から参照できなくなる** ので、こちらを推奨する。
@@ -236,7 +238,7 @@ CI ワークフロー（`.github/workflows/ci.yml`）が、lint・型チェッ�
 
 初回や、コードを変えずにデプロイし直したいときは、https://github.com/ot-nemoto/partally/actions/workflows/ci.yml → **Run workflow** で手動実行する。ブランチに `develop` を選ぶと develop の環境へ、`master` を選ぶと本番へデプロイする。
 
-deploy ジョブは「インストール → 画面ビルド → 管理者パスワードを SSM に書き込む → CDK デプロイ」を行う。デプロイは環境ごとに 1 つずつ行い、続けて push されたときは最新のコミットだけをデプロイする（そのブランチの先頭でなくなったコミットは省略する。新しいコミットが古い変更も含むため）。develop と本番はアカウントが別なので、同時に動いてもよい。初回は CloudFront の作成があるため 10 分前後かかる。URL はログに出さない。確かめ方は次のどちらか。
+deploy ジョブは「インストール → 画面ビルド → 管理者パスワードを SSM に書き込む → CDK デプロイ → プライマリー管理者の登録（メールの設定があるとき）」を行う。デプロイは環境ごとに 1 つずつ行い、続けて push されたときは最新のコミットだけをデプロイする（そのブランチの先頭でなくなったコミットは省略する。新しいコミットが古い変更も含むため）。develop と本番はアカウントが別なので、同時に動いてもよい。初回は CloudFront の作成があるため 10 分前後かかる。URL はログに出さない。確かめ方は次のどちらか。
 
 - CI の実行結果のページの「デプロイ先」（ジョブのまとめ）にあるリンクから、CloudFormation コンソールのスタック `Partally` の Outputs を開く。その環境のアカウントにログインしている必要がある。リンクに入るのはリージョンとスタック名だけ（どちらの環境も同じスタック名）。
 - 手元で、その環境のアカウントの認証情報を使って次を実行する。
@@ -380,6 +382,7 @@ aws ce update-cost-allocation-tags-status --region us-east-1 \
 |---|---|---|---|
 | `PARTALLY_BUDGET_EMAIL` | – | – | 設定すると AWS Budgets の月額予算を作成し、このアドレスにアラートメールを送る。未設定なら予算は作らない |
 | `PARTALLY_BUDGET_USD` | – | `5` | 月額予算の金額（USD）。実績がこの 80% を超えると通知する。`PARTALLY_BUDGET_EMAIL` 未設定時は無視される |
+| `PARTALLY_MAIL_FROM` | – | – | 管理者のパスコードのメールの送信元。未設定なら、メールのログイン（Cognito）を作らない |
 | `DEPLOY_ENV` | – | – | `develop` にすると、管理画面の「この人で開く」（デバッグ用。#438）を使えるようにする。GitHub Actions からのデプロイでは CI が渡す。**本番に向けるときは設定しない** |
 | `AWS_PROFILE` / `AWS_REGION` など | – | – | 通常の AWS CLI の認証・リージョン設定。CDK はここからデプロイ先アカウント・リージョンを決める（`CDK_DEFAULT_ACCOUNT` / `CDK_DEFAULT_REGION` として CDK CLI が自動で設定する）。リージョンが取れない場合は `ap-northeast-1` |
 
@@ -408,6 +411,7 @@ API の Lambda には次のすべて（`OPEN_AS_PARTICIPANT` は develop のデ�
 | `CLOUDFRONT_PRIVATE_KEY_PARAM` / `CLOUDFRONT_KEY_PAIR_ID` | 写真・景品の画像の署名付き Cookie / URL を作る鍵（SSM パラメータ名と公開鍵 ID） |
 | `ORIGIN_VERIFY_PARAM` | CloudFront から API へのリクエストに付く秘密の値（`X-Origin-Verify`）の SSM パラメータ名。コールドスタート時に値を取得し、合わないリクエストを断る |
 | `OPEN_AS_PARTICIPANT` | `true` なら「この人で開く」（#438）の API を受ける。`DEPLOY_ENV` が `develop` のデプロイのときだけ付き、本番には付かない |
+| `USER_POOL_ID`・`USER_POOL_CLIENT_ID` | 管理者のメールのログインに使う Cognito。`PARTALLY_MAIL_FROM` を渡したデプロイのときだけ、API と初期化の Lambda に付く |
 | `ROUND_TIMER_ARN` | 制限時間のあるラウンドの見張り（Step Functions）の ARN。ラウンドを開始したときに始める（#443） |
 | `NODE_OPTIONS` | `--enable-source-maps`（エラーのスタックトレースを TypeScript の行番号で出す） |
 
@@ -457,9 +461,26 @@ https://github.com/ot-nemoto/partally/actions/workflows/reset.yml → **Run work
 - 失敗したら、もう一度実行すれば残りを消せる（何度実行しても同じ結果になる）。エラーの詳細は公開ログには出さず、CloudWatch Logs の `ResetLogs` に残る。
 - 初期化の後は、管理画面で QR を発行し直して印刷する。景品も登録し直す。
 
+## 管理者のメールのログインの設定
+
+管理者が、メールのパスコードで個人ごとにログインできるようにする（#502）。設定しなければ、共有のパスワードだけで動く。develop と本番のアカウントで、それぞれ行う。
+
+> ⚠️ 順番を守る。送信元を SES で検証する前に GitHub に登録すると、デプロイが失敗する。
+
+1. **送信元のアドレスを SES で検証する。** その環境の AWS アカウントで、東京リージョンの [SES の ID の一覧](https://ap-northeast-1.console.aws.amazon.com/ses/home?region=ap-northeast-1#/identities) → **ID の作成** → **E メールアドレス** で送信元を入れて作る。届いたメールのリンクを開き、「検証済み」になるのを確かめる。
+2. **GitHub の Environment secrets に登録する。** `PARTALLY_MAIL_FROM`（1 のアドレス）と `PARTALLY_PRIMARY_ADMIN_EMAIL`（プライマリー管理者のアドレス。1 と同じでもよい）。公開リポジトリのログに出ないよう、Variables ではなく Secret にする。
+3. **デプロイする。** CI ワークフローをその環境のブランチで手動実行するか、次のデプロイを待つ。「Set primary admin」のステップが成功すれば、登録できている。
+4. **プライマリー管理者のアドレスを検証する。** 1 と違うアドレスなら、AWS から確認メール（英語）が届くので、24 時間以内にリンクを開く。
+5. **ログインする。** `AdminUrl` を開き、「メールのパスコードでログイン」から入る。ほかの管理者は、メニューの Admin で登録する（[幹事向けガイド](organizer-guide.md#8-管理者を登録するadmin)）。
+
+- **プライマリー管理者を変える**: `PARTALLY_PRIMARY_ADMIN_EMAIL` を変えてデプロイする。前の人は、その時点で管理者から外れる。
+- **SES のサンドボックス**: 新しいアカウントの SES は、検証済みのアドレスにしか送れず、1 日 200 通まで。管理者を登録すると、API が検証を申し込み、本人に確認メールが届く。独自ドメインが無いので、このまま使う。本番利用の許可を取ると、検証は自動で省かれる。
+- **メールが届かない**: 迷惑メールを確かめる。SES の ID の一覧で、本人のアドレスが「検証済み」か確かめる。送れなかった理由は、CloudWatch Logs の `ApiLogs` に `adminMailLogin` として残る（アドレスは残らない）。
+- 送信元の設定を消してデプロイすると、Cognito のユーザープールは消える。管理者の一覧（DynamoDB）は残るが、Cognito に相手がいないので、もう一度使うときは、プライマリー以外の管理者をいったん削除して登録し直す。
+
 ## 管理者のログインの制限の解除
 
-管理者のパスワードを続けて間違えると、ログインが一時的に断られる（15 分ごとの区切りの中で、接続元ごとに 10 回・全体で 200 回まで）。画面には「しばらくログインできません（あと N 分）」と出る。解除の方法は次のどれか。
+管理者のログイン（パスワード・パスコードの送信と確認）を続けて試すと、ログインが一時的に断られる（15 分ごとの区切りの中で、接続元ごとに 10 回・全体で 200 回まで）。画面には「しばらくログインできません（あと N 分）」と出る。解除の方法は次のどれか。
 
 - **待つ**: 区切りが終わると自動で解ける（15 分以内）。
 - **別の回線から入る**: 接続元ごとの上限なら、スマホの回線などに替えると入れる。

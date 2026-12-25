@@ -37,6 +37,8 @@ flowchart LR
     TimerFn[Lambda<br/>round-timer]
     DDB[(DynamoDB)]
     SSM[SSM Parameter Store<br/>SecureString]
+    Cognito[Cognito<br/>管理者のパスコード]
+    SES[SES<br/>メール]
   end
 
   SPA -- "/*（静的）" --> CF
@@ -50,6 +52,7 @@ flowchart LR
   ApiFn --> DDB
   ApiFn --> PhotoS3
   ApiFn --> SSM
+  ApiFn -- "管理者のログイン（設定した環境だけ）" --> Cognito --> SES
   IngestFn --> DDB
   ApiFn -- "制限時間のあるラウンドの開始" --> Timer
   Timer -- "時間になるたびに確認" --> TimerFn --> DDB
@@ -141,6 +144,9 @@ SSM Parameter Store の標準パラメータは無料。Lambda のコールド�
 | 通し番号カウンタ | `COUNTER` | `TOKEN_LABEL` | – | – |
 | 写真のアップロード枠の発行数 | `USER#<userId>` | `UPLOADS#<区切りの始まり>` | – | – |
 | 管理者のログインの試行回数 | `ADMIN_LOGIN` | `<区切りの始まり>#ALL`（全体）・`<区切りの始まり>#SRC#<IP>`（接続元ごと） | – | – |
+| 管理者（#502） | `ADMIN` | `<メールアドレス（小文字）>` | – | – |
+| 管理者のセッション（#502） | `ADMIN_SESSION#<Cookie の値の SHA-256>` | `META` | – | – |
+| パスコードの確認待ち（#502） | `ADMIN_CHALLENGE#<画面に渡した値の SHA-256>` | `META` | – | – |
 
 - **GSI1**: 一覧取得用（トークン一覧・ユーザ一覧・状態別の写真一覧を時系列で、写真ごとのお気に入りした人の一覧、景品一覧、スケジュールの項目の一覧、ゲーム一覧、ゲームごとの答えの一覧）。
 - 写真のアップロード枠の発行数は `issued`（回数）と `expiresAt` を、管理者のログインの試行回数は `attempts`（回数）と `expiresAt`（エポック秒）を持つ。どちらもテーブルの TTL（`expiresAt`）で、区切りが終わって 1 時間ほど後に自動で消える。
@@ -362,12 +368,29 @@ SSM Parameter Store の標準パラメータは無料。Lambda のコールド�
 
 ### 4.2 管理者
 
+管理者は、共有のパスワードか、メールのパスコード（#502。メールの送信元を設定した環境だけ）でログインする。どちらも `admin_session` Cookie を使い、値の形で見分ける（`api/src/routes/context.ts` の `requireAdmin`）。共有のパスワードは、#505 でやめる予定。
+
+#### メールのパスコード
+
+- パスコードの作成・送信・確認は Cognito（`EMAIL_OTP`。Essentials プラン）が行い、メールは SES から送る。API の Lambda が Cognito を呼び（`api/src/admin-mail-login.ts`）、Cognito のトークンは使わずに失効させる。画面は Cognito を知らない。
+- **誰が管理者かは DynamoDB（`ADMIN`）を正とする。** 属性は `adminId`・`email`・`role`（`primary` / `admin`）・`status`（`pending` / `active`）・`createdAt`・`activatedAt?`。Cognito には、パスコードを送る相手だけを置く。
+- 流れ：
+  1. `POST /api/admin/login/code` で Cognito にパスコードを送らせ、Cognito の確認用の値を `ADMIN_CHALLENGE` に置く（10 分）。画面には、それを指す乱数（`challenge`）だけを返す。登録の無いアドレスでも、送れなくても、同じ形で返す。
+  2. `POST /api/admin/login/verify` で確かめる。合ったら確認待ちを消し（1 回だけ使える）、`status` が `pending` なら `active` にする（**パスコードを受け取れたことを、アドレスの本人確認にする**）。
+  3. 32 バイトの乱数を Cookie に入れ、`ADMIN_SESSION` にはそのハッシュと `email`・`adminId`・`expiresAt`（12 時間）だけを置く。
+- 管理者の API のたびに、セッションと管理者を読む。削除された人と、削除して登録し直された人（`adminId` が違う）のセッションは使えない。ログアウトは `ADMIN_SESSION` も消す。
+- **プライマリー管理者**は、デプロイの CI が初期化 Lambda を `{"action":"set-primary-admin","email":"…"}` で呼んで決める（GitHub Actions のロールが、すでに呼べる関数のため）。前のプライマリー管理者は、同じトランザクションで消す。
+- SES がサンドボックスの間は、受け取る人のアドレスも SES での検証が要る。登録したときに API が検証を申し込み（`CreateEmailIdentity`）、AWS から本人に確認メールが届く。確認済みのアドレスと、サンドボックスの外では何もしない。
+- 回数の制限は下のパスワードと共通で、送信も確認も 1 回に数える。加えて、送信は 1 つのアドレスに 15 分に 5 回まで。
+
+#### 共有のパスワード
+
 - `/admin` 画面でパスワードを入力 → `POST /api/admin/login` で `ADMIN_PASSWORD` と定数時間比較。
 - 成功時に `admin_session` Cookie（`{ adm: true, iat }` を HMAC 署名、`HttpOnly; Secure; SameSite=Strict; Path=/api/admin; Max-Age=12時間`）を発行。
   - 署名鍵は、`SESSION_SECRET` と `ADMIN_PASSWORD` から作った鍵（`HMAC(SESSION_SECRET, "admin-session:" + ADMIN_PASSWORD)`）。管理者パスワードを変えると鍵も変わり、それまでの管理者の Cookie は署名が合わずに未ログインとして扱う（盗まれた Cookie も、パスワードを変えれば使えなくなる）。参加者の Cookie には影響しない。
   - ログアウトは手元の Cookie を消すだけで、サーバ側では取り消さない。Cookie が漏れたおそれがあるときは、管理者パスワードを変える。
 - パスワードの総当たりは、次の 2 つで防ぐ。
-  - `POST /api/admin/login` だけを別のルートにして付けた低いスロットリング（5 rps / バースト 10）。ステージ全体の上限は、参加者の一斉の答えに合わせて 200 rps / バースト 400 と高いため。
+  - `POST /api/admin/login`（と `/login/code`・`/login/verify`）だけを別のルートにして付けた低いスロットリング（5 rps / バースト 10）。ステージ全体の上限は、参加者の一斉の答えに合わせて 200 rps / バースト 400 と高いため。
   - 試行回数の制限（`api/src/admin-login-limit.ts`）。15 分ごとの区切りの中で、接続元ごとに 10 回、全体で 200 回まで試せる。上限に達したら、その区切りが終わるまで 429 `login_locked`（あと何分かと `Retry-After`）で断り、合っていても断る。
     - 接続元は、CloudFront が付ける閲覧者の IP（`CloudFront-Viewer-Address` のポートを外したもの）。
     - 試す前に数える（DynamoDB の条件付き更新を、接続元ごとと全体の 2 つまとめてトランザクションで行う）。同時にたくさん送っても上限までしか試せない。
@@ -536,8 +559,15 @@ sequenceDiagram
 |---|---|---|
 | POST | `/api/csp-report` | CSP の違反の報告を受ける（ブラウザが送る。`application/csp-report`）。伏せた要約をログに残して 204。8KB を超えるもの・読めないものは捨てる（[8.2](#82-応答のヘッダセキュリティ)） |
 | POST | `/api/admin/login` | パスワードでログイン。違えば 401 `unauthorized`、続けて間違えて断っている間は 429 `login_locked`（[4.2](#42-管理者)） |
-| GET | `/api/admin/me` | 管理者としてログインしているかの確かめ（ログインしていれば 200、していなければ 401）。「この人で開く」を使える環境なら `{openAsParticipant: true}`、ほかは `{}` |
+| GET | `/api/admin/login` | 使えるログインの方法 `{mail}`。`mail` は、メールのパスコードでログインできるか。ログインしていなくても呼べる |
+| POST | `/api/admin/login/code` | パスコードをメールで送る `{email}` → `{challenge}`。登録の無いアドレスでも同じ形で返す。メールの設定が無い環境は 404、回数の上限は 429 `login_locked` |
+| POST | `/api/admin/login/verify` | パスコードでログイン `{challenge, code}`。違えば 401 `login_code_invalid`、期限切れ・使用済みは 401 `login_code_expired` |
+| GET | `/api/admin/me` | 管理者としてログインしているかの確かめ（ログインしていれば 200、していなければ 401）。「この人で開く」を使える環境なら `openAsParticipant: true`、メールのパスコードでログインした人なら `admin: {email, role}` を付ける |
 | POST | `/api/admin/logout` | Cookie 削除 |
+| GET | `/api/admin/admins` | 管理者の一覧 `{admins: [{adminId, email, role, status, createdAt, activatedAt?}]}`。`/api/admin/admins` 以下はプライマリー管理者だけで、ほかは 403 |
+| POST | `/api/admin/admins` | 管理者を登録する `{email}`。登録済みなら 409 `admin_exists` |
+| POST | `/api/admin/admins/{adminId}/resend` | SES の確認メールをもう一度送る（確認済みなら何もしない） |
+| DELETE | `/api/admin/admins/{adminId}` | 管理者を削除する。プライマリー管理者は 409 |
 | POST | `/api/admin/tokens` | QR トークンを N 件発行 `{count}` |
 | GET | `/api/admin/tokens` | トークン一覧（印刷・配布管理用） |
 | GET | `/api/admin/users` | ユーザ一覧（アップロード数・ポイント・お気に入りの数・ゲームの点数付き。対象外の人は `excluded: true`） |
@@ -640,6 +670,7 @@ sequenceDiagram
 | `/admin/schedule` | スケジュール（Schedule） | 縦の時間軸のタイムラインで項目を作る・動かす（上下で時刻、左右で列）・長さを変える・編集する・削除する（列ごとにまとめても消せる）、イベントの日付。列ごとに参加者に見せるかの切り替え、参加者の画面のプレビュー（時刻を選んで「いま」を見る）。左端の管理者用の「ラウンド」の列（#388。項目が無くても出し、参加者には出さない）にラウンドの項目を置くと、ブロックにラウンドの名前・状態（進み具合・残り時間）を出し、押すとラウンドの操作のダイアログ（ラウンドの画面のカードと同じ部品 `RoundControls` と確認の文言 `useRoundActions`。ロック中も開ける）を開く（#381）。操作は [機能仕様書 9](spec.md#9-スケジュール) |
 | `/admin/settings` | 設定 | 検閲モード（事前承認／即時公開）、ポイント、お気に入りの受付・上限、同じポイントのときの順位（各項目の左の ⋮⋮ をドラッグするか ↑↓ で並べ替え。ドラッグ中は Esc で取り消し）、参加者への公開（ランキング・推移・景品・スケジュール・ゲームの結果）、QR コードのカードの画像（#413）、イベントの終了の様子（終了・取り消しは結果発表の画面への案内。#470）と、ホームでの順位・景品の発表（終了する前でも切り替えられる。「保存」で反映し、終了している間だけ参加者に出る） |
 | `/admin/data` | データの移行（Data） | ゲーム・景品・スケジュール・設定のうち選んだものを 1 つの ZIP にエクスポート・インポート（下記）。操作は [機能仕様書 11](spec.md#11-データの移行) |
+| `/admin/admins` | 管理者（Admin） | 管理者の登録・一覧・削除・確認メールの再送。メニューはプライマリー管理者にだけ出す（#502） |
 
 **データの移行（エクスポート・インポート）**: API は増やさず、画面（`/admin/data`）でファイルを作る・読む。取り込みは、今の作成と同じ API で 1 件ずつ行う。
 
@@ -675,6 +706,7 @@ sequenceDiagram
 
 - ラウンドの見張り（Step Functions）は、状態が移った回数で課金される（待っている時間にはかからない）。1 問につき約 3 回なので、1 イベント 100 問で約 300 回。無料枠は毎月 4,000 回（アカウント単位。期限なし）。
 - CloudFront の無料枠（1TB/月）・Lambda / DynamoDB の無料枠はアカウント単位。既存アカウントで他システムが使用している場合は超過分が課金される（普通シナリオで数百円程度）。
+- 管理者のメールのログイン（Cognito・SES。#502）は、管理者が数人なら、ほぼ 0 円の見込み（Cognito の無料枠は月 10,000 人、SES は 1,000 通で約 0.1 ドル。料金は変わることがある）。
 - 独自ドメインを使う場合は Route 53 ホストゾーン $0.5/月。
 - AWS Budgets で月 $5 超過時に通知するアラートを設定する。
 

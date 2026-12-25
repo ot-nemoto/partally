@@ -52,7 +52,7 @@ test("P2 管理者ログインを続けて間違えると、正しいパスワ�
     // 正しいパスワードでも断られ、あと何分かと解除の方法が出る
     expect(await login(ADMIN_PASSWORD)).toBe(429);
     await expect(page.locator(".error")).toHaveText(
-      /パスワードを続けて間違えたため、しばらくログインできません（あと \d+ 分）。時間をおくか、別の回線から試すか、GitHub Actions の「Unlock admin login」で解除してください。/,
+      /ログインを続けて試したため、しばらくログインできません（あと \d+ 分）。時間をおくか、別の回線から試すか、GitHub Actions の「Unlock admin login」で解除してください。/,
     );
     await expect(page).toHaveURL(/\/admin\/login$/);
 
