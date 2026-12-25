@@ -18,7 +18,7 @@ import {
  * - Reset ワークフロー：`{"confirm": "..."}` で本番データをすべて消す
  * - Unlock admin login ワークフロー：`{"action": "unlock-admin-login"}` で管理者のログインの制限を解除する
  * - デプロイの CI：`{"action": "set-primary-admin", "email": "..."}` でプライマリー管理者を登録する
- * - Recover admin login ワークフロー：`{"action": "enable-admin-recovery", "code": "..."}` で復旧用のコードを 1 時間だけ使えるようにする
+ * - Recover admin login ワークフロー：`{"action": "enable-admin-recovery", "code": "..."}` で復旧用のコードを 1 時間、1 回だけ使えるようにする
  */
 export const handler = async (event: { confirm?: unknown; action?: unknown; email?: unknown; code?: unknown }) => {
   if (event?.action === SET_PRIMARY_ADMIN_ACTION) {

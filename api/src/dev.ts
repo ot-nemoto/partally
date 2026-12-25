@@ -29,6 +29,8 @@ const mailLogin = new FakeMailLogin(adminLoginCode, (email, code) =>
 );
 await setPrimaryAdmin(repo, mailLogin, primaryAdminEmail, new Date());
 await repo.putAdminRecovery({ codeHash: hashSecretId(recoveryCode), expiresAt: Number.MAX_SAFE_INTEGER });
+// ローカルでは、同じコードで何度でも入れるようにする（本番では 1 回だけ）
+repo.takeAdminRecovery = async () => true;
 const storage = new MemoryPhotoStorage();
 const tokens = await repo.createTokens(
   Array.from({ length: 5 }, () => crypto.getRandomValues(new Uint8Array(16))).map((b) =>

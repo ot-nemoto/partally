@@ -64,8 +64,8 @@ export function AdminLogin() {
           <>
             <p className="muted small admin-login-note">
               {t(
-                "メールが届かないときに使います。GitHub Actions の「Recover admin login」を実行してから 1 時間だけ使えます。",
-                "Use this when emails don’t arrive. It works for one hour after you run the “Recover admin login” workflow.",
+                "メールが届かないときに使います。GitHub Actions の「Recover admin login」を実行してから 1 時間、1 回だけ使えます。",
+                "Use this when emails don’t arrive. It works once, within one hour after you run the “Recover admin login” workflow.",
               )}
             </p>
             <label className="field">

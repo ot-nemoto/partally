@@ -277,7 +277,7 @@ export function registerAuthRoutes(app: Hono<Env>, ctx: AppContext) {
     const source = viewerAddress(c);
     const locked =
       (await lockedOut(c, (window) => adminLoginAttempt(window, source))) ??
-      (await lockedOut(c, (window) => adminCodeAttempt(window, email)));
+      (await lockedOut(c, (window) => adminCodeAttempt(window, email, source)));
     if (locked) return locked;
 
     // 応答の時間からも分からないよう、登録の有無を確かめずに、いつも送る処理を呼ぶ（無ければ Cognito は送らない）
@@ -314,9 +314,9 @@ export function registerAuthRoutes(app: Hono<Env>, ctx: AppContext) {
     if (admin.status === "pending" && !(await repo.activateAdmin(email, admin.adminId, now().toISOString())))
       return fail(c, 401, "login_code_expired");
 
-    // 本人が入れたので、このアドレスの送信の回数も数え直す
+    // 本人が入れたので、このアドレスへの送信の回数も数え直す
     const { window } = adminLoginWindow(now());
-    const sent = adminCodeAttempt(window, email);
+    const sent = adminCodeAttempt(window, email, source);
     await repo.releaseAdminLoginAttempt(sent.window, sent.source, 1);
     // 送信と確認の 2 回分
     await startAdminSession(c, admin, source, 2);
@@ -338,7 +338,9 @@ export function registerAuthRoutes(app: Hono<Env>, ctx: AppContext) {
       safeEqual(hashSecretId(body.data.code), recovery.codeHash);
     const admin = valid ? (await repo.listAdmins()).find((a) => a.role === "primary") : undefined;
     // 使えるようにしていないのか、コードが違うのかは答えない
-    if (!admin) return fail(c, 401, "recovery_code_invalid");
+    if (!recovery || !admin) return fail(c, 401, "recovery_code_invalid");
+    // 1 回だけ使える（人に見られたコードで、後から入られないように）
+    if (!(await repo.takeAdminRecovery(recovery.codeHash))) return fail(c, 401, "recovery_code_invalid");
     // 使われたことに気づけるよう、記録に残す（アドレスとコードは残さない）
     console.log(JSON.stringify({ adminRecoveryLogin: true }));
     await startAdminSession(c, admin, source, 1);

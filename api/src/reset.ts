@@ -25,16 +25,22 @@ export const UNLOCK_ADMIN_LOGIN_ACTION = "unlock-admin-login";
 /** デプロイの CI が、プライマリー管理者のメールアドレスを登録する呼び出しの値（`{"action": "...", "email": "..."}`。#502） */
 export const SET_PRIMARY_ADMIN_ACTION = "set-primary-admin";
 
-/** Recover admin login ワークフローが、復旧用のコードを 1 時間だけ使えるようにする呼び出しの値（`{"action": "...", "code": "..."}`。#505） */
+/** Recover admin login ワークフローが、復旧用のコードを 1 時間、1 回だけ使えるようにする呼び出しの値（`{"action": "...", "code": "..."}`。#505） */
 export const ENABLE_RECOVERY_ACTION = "enable-admin-recovery";
 
 /** 復旧用のコードを使える長さ */
 export const RECOVERY_TTL_MS = 60 * 60 * 1000;
 
-/** 復旧用のコードを、決めた間だけ使えるようにする。短いコードは断る */
-export async function enableRecovery(repo: Pick<Repository, "putAdminRecovery">, code: unknown, now: Date) {
+/** 復旧用のコードを、決めた間だけ使えるようにする。短いコードと、入る先のプライマリー管理者がいないときは断る */
+export async function enableRecovery(
+  repo: Pick<Repository, "putAdminRecovery" | "listAdmins">,
+  code: unknown,
+  now: Date,
+) {
   if (typeof code !== "string" || code.trim().length < RECOVERY_CODE_MIN_LENGTH)
     throw new Error(`復旧用のコードは ${RECOVERY_CODE_MIN_LENGTH} 文字以上にしてください`);
+  if (!(await repo.listAdmins()).some((admin) => admin.role === "primary"))
+    throw new Error("プライマリー管理者が登録されていません。デプロイの「Set primary admin」を成功させてください");
   await repo.putAdminRecovery({
     codeHash: hashSecretId(code.trim()),
     expiresAt: Math.floor((now.getTime() + RECOVERY_TTL_MS) / 1000),

@@ -585,6 +585,8 @@ export interface Repository {
   /** 復旧用のコード（1 つだけ。置き直すと、前のものは使えなくなる。#505） */
   putAdminRecovery(recovery: AdminRecoveryRecord): Promise<void>;
   getAdminRecovery(): Promise<AdminRecoveryRecord | undefined>;
+  /** 復旧用のコードを使えなくする。そのコードの記録を消せたら true（同時に使ったとき、1 回だけ true） */
+  takeAdminRecovery(codeHash: string): Promise<boolean>;
 
   putAdminChallenge(id: string, challenge: AdminChallengeRecord): Promise<void>;
   getAdminChallenge(id: string): Promise<AdminChallengeRecord | undefined>;

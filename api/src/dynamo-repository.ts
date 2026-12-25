@@ -524,6 +524,17 @@ export class DynamoRepository implements Repository {
     return item && { codeHash: String(item.codeHash), expiresAt: Number(item.expiresAt) };
   }
 
+  async takeAdminRecovery(codeHash: string) {
+    return this.unlessConditionFails(
+      new DeleteCommand({
+        TableName: this.tableName,
+        Key: keys.adminRecovery,
+        ConditionExpression: "codeHash = :codeHash",
+        ExpressionAttributeValues: { ":codeHash": codeHash },
+      }),
+    );
+  }
+
   async putAdminChallenge(id: string, challenge: AdminChallengeRecord) {
     await this.client.send(
       new PutCommand({ TableName: this.tableName, Item: { ...keys.adminChallenge(id), ...challenge } }),

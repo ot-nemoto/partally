@@ -24,6 +24,8 @@ describe("管理者のログインの試行回数の制限", () => {
     const mailLogin = new FakeMailLogin("123456");
     await setPrimaryAdmin(repo, mailLogin, "primary@example.com", new Date(nowMs));
     await enableRecovery(repo, CODE, new Date(nowMs));
+    // 何度も入って回数を確かめるため、使ったコードを使えるままにする（1 回だけなのは app.admins.test.ts で確かめる）
+    repo.takeAdminRecovery = async () => true;
     app = createApp({
       repo,
       storage: new MemoryPhotoStorage(),

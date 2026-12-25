@@ -206,7 +206,8 @@ export class FakeMailLogin implements AdminMailLogin {
 /** デプロイのときに決めたアドレスを、プライマリー管理者にする。前のプライマリー管理者は、管理者から外す */
 export async function setPrimaryAdmin(repo: Repository, mail: AdminMailLogin, email: string, now: Date) {
   await mail.addUser(email);
-  await mail.requestMailVerification(email);
+  // 確認メールの申し込みより先に登録する（SES の不具合で失敗しても、復旧用のコードで入れるように。#505）
   const removed = await repo.setPrimaryAdmin(email, ulid(), now.toISOString());
   for (const old of removed) await mail.removeUser(old);
+  await mail.requestMailVerification(email);
 }

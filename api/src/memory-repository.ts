@@ -246,6 +246,12 @@ export class MemoryRepository implements Repository {
     return clone(this.adminRecovery);
   }
 
+  async takeAdminRecovery(codeHash: string) {
+    if (this.adminRecovery?.codeHash !== codeHash) return false;
+    this.adminRecovery = undefined;
+    return true;
+  }
+
   async putAdminChallenge(id: string, challenge: AdminChallengeRecord) {
     this.adminChallenges.set(id, clone(challenge));
   }

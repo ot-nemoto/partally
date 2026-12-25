@@ -449,6 +449,20 @@ describe("DynamoRepository", () => {
     });
   });
 
+  it("復旧用のコードは、同じコードの記録を消せたときだけ使える（#505）", async () => {
+    ddb
+      .on(DeleteCommand)
+      .resolvesOnce({})
+      .rejects(new ConditionalCheckFailedException({ $metadata: {}, message: "" }));
+    await expect(repo.takeAdminRecovery("hash")).resolves.toBe(true);
+    await expect(repo.takeAdminRecovery("hash")).resolves.toBe(false);
+    expect(ddb.commandCalls(DeleteCommand)[0]!.args[0].input).toMatchObject({
+      Key: { PK: "ADMIN_RECOVERY", SK: "META" },
+      ConditionExpression: "codeHash = :codeHash",
+      ExpressionAttributeValues: { ":codeHash": "hash" },
+    });
+  });
+
   describe("写真のアップロード枠の発行数", () => {
     it("上限に達していないときだけ、区切りの記録を 1 つ増やす。達していれば false", async () => {
       ddb.on(UpdateCommand).resolves({});
