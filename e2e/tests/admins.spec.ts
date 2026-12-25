@@ -1,16 +1,12 @@
 import { type Browser, expect, type Page, test } from "@playwright/test";
-import { LOCAL_ONLY, REMOTE_URL } from "./helpers";
-
-// ローカルの API は、メールを送らずに決まったパスコードで通す（api/src/dev.ts）
-const CODE = "123456";
+import { LOCAL_ADMIN, LOCAL_ONLY, REMOTE_URL } from "./helpers";
 
 async function loginWithMail(browser: Browser, email: string): Promise<Page> {
   const page = await (await browser.newContext()).newPage();
   await page.goto("/admin/login");
-  await page.getByRole("button", { name: "メールのパスコードでログイン" }).click();
   await page.getByLabel("メールアドレス").fill(email);
   await page.getByRole("button", { name: "パスコードを送る" }).click();
-  await page.getByLabel("パスコード").fill(CODE);
+  await page.getByLabel("パスコード").fill(LOCAL_ADMIN.code);
   await page.getByRole("button", { name: "ログイン", exact: true }).click();
   await expect(page).toHaveURL(/\/admin\/users$/);
   return page;
@@ -23,7 +19,7 @@ test.describe("管理者（#502）", () => {
     browser,
   }) => {
     const email = `member-${Date.now()}@example.com`;
-    const primary = await loginWithMail(browser, "primary@example.com");
+    const primary = await loginWithMail(browser, LOCAL_ADMIN.email);
     await primary.getByRole("link", { name: "Admin", exact: true }).filter({ visible: true }).click();
     await primary.getByLabel("メールアドレス").fill(email);
     await primary.getByRole("button", { name: "登録", exact: true }).click();
@@ -45,5 +41,13 @@ test.describe("管理者（#502）", () => {
 
     await member.reload();
     await expect(member).toHaveURL(/\/admin\/login$/);
+  });
+
+  test("メールが届かないときは、復旧用のコードでプライマリー管理者として入れる（#505）", async ({ page }) => {
+    await page.goto("/admin/login");
+    await page.getByRole("button", { name: "復旧用のコードでログイン" }).click();
+    await page.getByLabel("復旧用のコード").fill(LOCAL_ADMIN.recoveryCode);
+    await page.getByRole("button", { name: "ログイン", exact: true }).click();
+    await expect(page.getByRole("link", { name: "Admin", exact: true }).filter({ visible: true })).toBeVisible();
   });
 });

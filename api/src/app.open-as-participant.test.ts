@@ -10,7 +10,7 @@ describe("この人で開く", () => {
       const admin = await t.adminClient();
       const a = await t.register("田中", [0, 1]);
       const b = await t.register("鈴木", [0, 2]);
-      expect((await admin("GET", "/api/admin/me")).body).toEqual({ openAsParticipant: true });
+      expect((await admin("GET", "/api/admin/me")).body).toMatchObject({ openAsParticipant: true });
 
       expect((await admin("POST", `/api/admin/users/${a.userId}/open`)).status).toBe(200);
       expect((await admin("GET", "/api/me")).body.user.userId).toBe(a.userId);
@@ -46,7 +46,7 @@ describe("この人で開く", () => {
     it("管理者でも 404 で、ログインしない。管理画面にも使えると知らせない", async () => {
       const admin = await t.adminClient();
       const a = await t.register("田中", [0, 1]);
-      expect((await admin("GET", "/api/admin/me")).body).toEqual({});
+      expect((await admin("GET", "/api/admin/me")).body).not.toHaveProperty("openAsParticipant");
       const res = await admin("POST", `/api/admin/users/${a.userId}/open`);
       expect(res.status).toBe(404);
       expect(res.headers.getSetCookie()).toEqual([]);

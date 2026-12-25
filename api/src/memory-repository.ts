@@ -3,6 +3,7 @@ import {
   type AdminChallengeRecord,
   type AdminLoginAttempt,
   type AdminRecord,
+  type AdminRecoveryRecord,
   type AdminSessionRecord,
   byAdminOrder,
   type ChallengeJudgement,
@@ -56,6 +57,7 @@ export class MemoryRepository implements Repository {
   private adminLoginAttempts = new Map<string, number>();
   private admins = new Map<string, AdminRecord>();
   private adminSessions = new Map<string, AdminSessionRecord>();
+  private adminRecovery: AdminRecoveryRecord | undefined;
   private adminChallenges = new Map<string, AdminChallengeRecord>();
   /** 写真のアップロード枠の発行数。キーは `${userId}#${window}` */
   private uploadSlots = new Map<string, number>();
@@ -163,10 +165,10 @@ export class MemoryRepository implements Repository {
     return true;
   }
 
-  async releaseAdminLoginAttempt(window: string, source: string) {
+  async releaseAdminLoginAttempt(window: string, source: string, attempts: number) {
     this.adminLoginAttempts.delete(`${window}#SRC#${source}`);
     const total = this.adminLoginAttempts.get(`${window}#ALL`) ?? 0;
-    if (total > 0) this.adminLoginAttempts.set(`${window}#ALL`, total - 1);
+    if (total >= attempts) this.adminLoginAttempts.set(`${window}#ALL`, total - attempts);
   }
 
   async reserveUploadSlot(userId: string, window: string, max: number) {
@@ -234,6 +236,14 @@ export class MemoryRepository implements Repository {
 
   async deleteAdminSession(id: string) {
     this.adminSessions.delete(id);
+  }
+
+  async putAdminRecovery(recovery: AdminRecoveryRecord) {
+    this.adminRecovery = clone(recovery);
+  }
+
+  async getAdminRecovery() {
+    return clone(this.adminRecovery);
   }
 
   async putAdminChallenge(id: string, challenge: AdminChallengeRecord) {

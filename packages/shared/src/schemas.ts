@@ -59,10 +59,6 @@ export const registerRequestSchema = z.object({
   pin: pinSchema,
 });
 
-export const adminLoginRequestSchema = z.object({
-  password: z.string().min(1).max(256),
-});
-
 /** メールアドレス。前後の空白を除き、小文字にそろえる */
 export const emailSchema = z
   .string()
@@ -80,6 +76,12 @@ export const adminCodeLoginRequestSchema = z.object({
     .transform((s) => s.normalize("NFKC").replace(/\s/g, ""))
     .pipe(z.string().regex(/^\d{6,8}$/, "パスコードは 6〜8 桁の数字です")),
 });
+
+/** 復旧用のコードの最も短い長さ。当てられないよう、ランダムな長い値だけを受ける */
+export const RECOVERY_CODE_MIN_LENGTH = 20;
+
+/** 復旧用のコードでログインする（メールが届かないとき。#505） */
+export const adminRecoveryLoginRequestSchema = z.object({ code: z.string().trim().min(1).max(256) });
 
 /** 管理者を登録する（プライマリー管理者だけ） */
 export const addAdminRequestSchema = z.object({ email: emailSchema });
@@ -101,7 +103,6 @@ export const updateUserRequestSchema = z
 
 export type QrLoginRequest = z.infer<typeof qrLoginRequestSchema>;
 export type RegisterRequest = z.infer<typeof registerRequestSchema>;
-export type AdminLoginRequest = z.infer<typeof adminLoginRequestSchema>;
 export type IssueTokensRequest = z.infer<typeof issueTokensRequestSchema>;
 export type UpdateUserRequest = z.infer<typeof updateUserRequestSchema>;
 

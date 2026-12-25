@@ -190,11 +190,11 @@ aws cloudformation describe-stacks --stack-name partally-github-oidc \
 - 引き受けられるのは **`ot-nemoto/partally` リポジトリの、`GitHubEnvironment` で指定した Environment で動くジョブだけ**（`sub` クレームで制限）。develop 用のアカウントのロールは `develop` からだけ、本番用は `production` からだけ引き受けられるので、develop のジョブが本番のアカウントに入ることはない。
 - GitHub の OIDC トークンの `sub` は、ユーザ名・リポジトリ名に数値 ID が付いた形式（`repo:ot-nemoto@<owner ID>/partally@<repo ID>:environment:<Environment>`）で発行される。ID を条件に含めることで、リポジトリやアカウントが削除され同じ名前で作り直された場合のなりすましも防ぐ。
 - `GitHubOwnerId` / `GitHubRepoId` を省略すると、ID なしの形式（`repo:ot-nemoto/partally:environment:<Environment>`）で照合する。ロールの引き受けに失敗してトークンの形式を確かめたいときは、一時的に CI ワークフローの deploy ジョブへトークンのクレーム（`sub` など）を表示するステップを足す（以前の `deploy.yml` の「Show OIDC claims」ステップを git の履歴から戻せる）。
-- ロール自体の権限は、CDK のブートストラップロール（`cdk-hnb659fds-*`）を引き受けること、データの初期化 Lambda（`partally-reset`）を呼ぶこと、管理者パスワードの SSM パラメータ（`/partally/admin-password`）に書き込むことだけ（読み取りはできない）。実際のリソース作成は、ブートストラップで作られた CloudFormation 実行ロールが行う。
+- ロール自体の権限は、CDK のブートストラップロール（`cdk-hnb659fds-*`）を引き受けること、データの初期化・管理者の登録などを行う Lambda（`partally-reset`）を呼ぶことだけ。実際のリソース作成は、ブートストラップで作られた CloudFormation 実行ロールが行う。
 
 #### 既にロールを作ってある場合（権限の更新）
 
-テンプレートに権限を足したとき（初期化 Lambda の呼び出し、管理者パスワードの書き込み）は、最新のテンプレートでスタックを更新する。パラメータは前回の値が引き継がれる。
+テンプレートの権限を変えたときは、最新のテンプレートでスタックを更新する。パラメータは前回の値が引き継がれる。
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/ot-nemoto/partally/develop/infra/github-oidc.yaml
@@ -202,22 +202,20 @@ aws cloudformation deploy --stack-name partally-github-oidc \
   --template-file github-oidc.yaml --capabilities CAPABILITY_NAMED_IAM
 ```
 
-- **管理者パスワードを SSM に置く版（#219）へ上げる前に、必ず更新する。** 更新していないと、デプロイの CI が「管理者パスワードを SSM に書き込めませんでした」で止まる（デプロイはされず、その環境はそれまでの版のまま動く）。更新してから CI をその環境のブランチ（`develop` / `master`）で手動実行すればよい。
 
 ### A-2. GitHub の Environment 設定
 
-https://github.com/ot-nemoto/partally/settings/environments → **New environment** で、`develop` と `production` の 2 つを作り、それぞれに以下を登録する。値は Environment ごとに別にする（`AWS_ROLE_ARN` は、その環境のアカウントで A-1 で控えたもの。管理者パスワードも環境ごとに別の値にする）。
+https://github.com/ot-nemoto/partally/settings/environments → **New environment** で、`develop` と `production` の 2 つを作り、それぞれに以下を登録する。値は Environment ごとに別にする（`AWS_ROLE_ARN` は、その環境のアカウントで A-1 で控えたもの。復旧用のコードも環境ごとに別の値にする）。
 
 | 種類 | 名前 | 値 |
 |---|---|---|
-| Environment secrets | `PARTALLY_ADMIN_PASSWORD` | 管理者パスワード（20 文字以上のランダムな値にする。下の「管理者パスワードの決め方」）。デプロイの CI が SSM の暗号化パラメータ `/partally/admin-password` に書き込み、API の Lambda はそこから読む（CloudFormation のテンプレートと Lambda の環境変数には入らない） |
 | Environment secrets | `AWS_ROLE_ARN` | A-1 で控えたロール ARN（必ず Secret にする。Variables だとステップの見出しに ARN がそのまま出て、公開リポジトリの Actions ログにアカウント ID が残る。未登録ならワークフローは最初に止まる） |
 | Environment secrets | `PARTALLY_BUDGET_EMAIL` | 任意: 予算アラートの通知先（公開リポジトリの Actions ログに出ないよう Secret にする） |
 | Environment variables | `PARTALLY_BUDGET_USD` | 任意: 予算（USD、既定 5） |
-| Environment secrets | `PARTALLY_MAIL_FROM` | 任意: 管理者のパスコードのメールの送信元。SES で検証したアドレス（[管理者のメールのログインの設定](#管理者のメールのログインの設定)） |
-| Environment secrets | `PARTALLY_PRIMARY_ADMIN_EMAIL` | 任意: プライマリー管理者のメールアドレス。`PARTALLY_MAIL_FROM` と両方とも登録する（片方だけだとデプロイを止める） |
+| Environment secrets | `PARTALLY_MAIL_FROM` | 管理者のパスコードのメールの送信元。SES で検証したアドレス（[管理者のメールのログインの設定](#管理者のメールのログインの設定)）。未登録ならデプロイは最初に止まる |
+| Environment secrets | `PARTALLY_PRIMARY_ADMIN_EMAIL` | プライマリー管理者のメールアドレス。未登録ならデプロイは最初に止まる |
+| Environment secrets | `PARTALLY_RECOVERY_CODE` | メールが届かないときの復旧用のコード（[メールが届かないときの復旧](#メールが届かないときの復旧)）。20 文字以上のランダムな値（例: `openssl rand -base64 24`） |
 
-- **管理者パスワードの決め方**: 管理画面の URL を知られても当てられないよう、20 文字以上のランダムな値にする（例: `openssl rand -base64 24`）。ログインは続けて間違えると一時的に断られるが（[管理者のログインの制限の解除](#管理者のログインの制限の解除)）、短い・推測しやすいパスワードでは守りきれない。
 - Repository secrets（Settings → Secrets and variables → Actions）に登録しても動くが、Environment に登録すると **デプロイジョブ以外から参照できなくなる** ので、こちらを推奨する。
 - **Deployment branches and tags** を「Selected branches and tags」にして、`develop` Environment は `develop` だけ、`production` Environment は `master` だけを許可する。ほかのブランチに置いたワークフローからはその Environment に入れず、ロールも引き受けられなくなる（反映には PR のマージが必要になる）。
 - #304 より前は `production` で `develop` を許可していた。#304 をマージするときに `master` に変える（変えないと、master へのマージのデプロイが Environment の制限で止まる）。
@@ -238,7 +236,7 @@ CI ワークフロー（`.github/workflows/ci.yml`）が、lint・型チェッ�
 
 初回や、コードを変えずにデプロイし直したいときは、https://github.com/ot-nemoto/partally/actions/workflows/ci.yml → **Run workflow** で手動実行する。ブランチに `develop` を選ぶと develop の環境へ、`master` を選ぶと本番へデプロイする。
 
-deploy ジョブは「インストール → 画面ビルド → 管理者パスワードを SSM に書き込む → CDK デプロイ → プライマリー管理者の登録（メールの設定があるとき）」を行う。デプロイは環境ごとに 1 つずつ行い、続けて push されたときは最新のコミットだけをデプロイする（そのブランチの先頭でなくなったコミットは省略する。新しいコミットが古い変更も含むため）。develop と本番はアカウントが別なので、同時に動いてもよい。初回は CloudFront の作成があるため 10 分前後かかる。URL はログに出さない。確かめ方は次のどちらか。
+deploy ジョブは「インストール → 画面ビルド → CDK デプロイ → プライマリー管理者の登録」を行う。デプロイは環境ごとに 1 つずつ行い、続けて push されたときは最新のコミットだけをデプロイする（そのブランチの先頭でなくなったコミットは省略する。新しいコミットが古い変更も含むため）。develop と本番はアカウントが別なので、同時に動いてもよい。初回は CloudFront の作成があるため 10 分前後かかる。URL はログに出さない。確かめ方は次のどちらか。
 
 - CI の実行結果のページの「デプロイ先」（ジョブのまとめ）にあるリンクから、CloudFormation コンソールのスタック `Partally` の Outputs を開く。その環境のアカウントにログインしている必要がある。リンクに入るのはリージョンとスタック名だけ（どちらの環境も同じスタック名）。
 - 手元で、その環境のアカウントの認証情報を使って次を実行する。
@@ -307,12 +305,15 @@ cd partally
 npx npm@11 install
 
 export AWS_REGION=ap-northeast-1
-# 管理者パスワードを SSM の暗号化パラメータに置く（初回と、変えるときだけ。値は CloudFormation に渡さない）
-aws ssm put-parameter --name /partally/admin-password --type SecureString --overwrite \
-  --value '管理者パスワード'
+# 管理者のパスコードのメールの送信元（先に SES で検証しておく。「管理者のメールのログインの設定」の 1）
+export PARTALLY_MAIL_FROM='sender@example.com'
 export PARTALLY_BUDGET_EMAIL='alert@example.com'   # 任意
 export PARTALLY_BUDGET_USD=5                        # 任意
 npm run deploy
+
+# プライマリー管理者を登録する（初回と、変えるときだけ）
+aws lambda invoke --function-name partally-reset --cli-binary-format raw-in-base64-out \
+  --payload '{"action":"set-primary-admin","email":"primary@example.com"}' /dev/stdout
 ```
 
 AWS CLI のプロファイルに別リージョンが設定されていると、そちらにデプロイされる。`AWS_REGION` を必ず指定する。デプロイ先のアカウントは認証情報で決まるので、develop 用と本番用のどちらのアカウントの認証情報かを確かめてから実行する。
@@ -323,7 +324,7 @@ AWS CLI のプロファイルに別リージョンが設定されていると、
 
 ### 動作確認
 
-1. `AdminUrl` を開き、管理者パスワードでログインする。
+1. `AdminUrl` を開き、プライマリー管理者のアドレスに届くパスコードでログインする。
 2. 「QR」で数件発行し、「未使用分を印刷」を開く。
 3. 画面上の QR をスマホのカメラで読み込み、名前を登録する。
 4. 管理画面の「User」に二つ名付きで表示されることを確認する。
@@ -382,7 +383,7 @@ aws ce update-cost-allocation-tags-status --region us-east-1 \
 |---|---|---|---|
 | `PARTALLY_BUDGET_EMAIL` | – | – | 設定すると AWS Budgets の月額予算を作成し、このアドレスにアラートメールを送る。未設定なら予算は作らない |
 | `PARTALLY_BUDGET_USD` | – | `5` | 月額予算の金額（USD）。実績がこの 80% を超えると通知する。`PARTALLY_BUDGET_EMAIL` 未設定時は無視される |
-| `PARTALLY_MAIL_FROM` | – | – | 管理者のパスコードのメールの送信元。未設定なら、メールのログイン（Cognito）を作らない |
+| `PARTALLY_MAIL_FROM` | ○ | – | 管理者のパスコードのメールの送信元（SES で検証したアドレス）。未設定なら、デプロイせずに止まる |
 | `DEPLOY_ENV` | – | – | `develop` にすると、管理画面の「この人で開く」（デバッグ用。#438）を使えるようにする。GitHub Actions からのデプロイでは CI が渡す。**本番に向けるときは設定しない** |
 | `AWS_PROFILE` / `AWS_REGION` など | – | – | 通常の AWS CLI の認証・リージョン設定。CDK はここからデプロイ先アカウント・リージョンを決める（`CDK_DEFAULT_ACCOUNT` / `CDK_DEFAULT_REGION` として CDK CLI が自動で設定する）。リージョンが取れない場合は `ap-northeast-1` |
 
@@ -393,7 +394,6 @@ SSM パラメータ名は環境変数ではなく `infra/cdk.json` の context �
 | context | 既定値 | 説明 |
 |---|---|---|
 | `sessionSecretParam` | `/partally/session-secret` | セッション署名鍵（手順 2 で作成） |
-| `adminPasswordParam` | `/partally/admin-password` | 管理者パスワード（GitHub Actions からのデプロイでは CI が `PARTALLY_ADMIN_PASSWORD` から書き込む。手元からのデプロイでは B の手順で作る）。名前を変えるときは `infra/github-oidc.yaml` の書き込みの権限も合わせる |
 | `cloudfrontPrivateKeyParam` | `/partally/cloudfront-private-key` | CloudFront 署名用の秘密鍵（デプロイ時に自動作成） |
 | `originVerifyParam` | `/partally/origin-verify` | CloudFront から API へのリクエストに付ける秘密の値（`X-Origin-Verify`。デプロイ時に自動作成） |
 
@@ -404,20 +404,19 @@ API の Lambda には次のすべて（`OPEN_AS_PARTICIPANT` は develop のデ�
 | 変数 | 説明 |
 |---|---|
 | `TABLE_NAME` | DynamoDB テーブル名 |
-| `ADMIN_PASSWORD_PARAM` | 管理者パスワードの SSM パラメータ名。起動時に読み、その後は 5 分ごとに読み直す（変わっていれば新しいパスワードに切り替える） |
 | `SESSION_SECRET_PARAM` | セッション署名鍵の SSM パラメータ名。コールドスタート時に値を取得する |
 | `PHOTO_BUCKET` | 写真・景品の画像を置く S3 バケット名 |
 | `DISTRIBUTION_ID` | CloudFront ディストリビューション ID（キャッシュの無効化に使う） |
 | `CLOUDFRONT_PRIVATE_KEY_PARAM` / `CLOUDFRONT_KEY_PAIR_ID` | 写真・景品の画像の署名付き Cookie / URL を作る鍵（SSM パラメータ名と公開鍵 ID） |
 | `ORIGIN_VERIFY_PARAM` | CloudFront から API へのリクエストに付く秘密の値（`X-Origin-Verify`）の SSM パラメータ名。コールドスタート時に値を取得し、合わないリクエストを断る |
 | `OPEN_AS_PARTICIPANT` | `true` なら「この人で開く」（#438）の API を受ける。`DEPLOY_ENV` が `develop` のデプロイのときだけ付き、本番には付かない |
-| `USER_POOL_ID`・`USER_POOL_CLIENT_ID` | 管理者のメールのログインに使う Cognito。`PARTALLY_MAIL_FROM` を渡したデプロイのときだけ、API と初期化の Lambda に付く |
+| `USER_POOL_ID`・`USER_POOL_CLIENT_ID` | 管理者のメールのログインに使う Cognito。初期化の Lambda にも付く（プライマリー管理者の登録に使う） |
 | `ROUND_TIMER_ARN` | 制限時間のあるラウンドの見張り（Step Functions）の ARN。ラウンドを開始したときに始める（#443） |
 | `NODE_OPTIONS` | `--enable-source-maps`（エラーのスタックトレースを TypeScript の行番号で出す） |
 
 ### 注意
 
-- 管理者パスワード・セッション署名鍵・CloudFront の秘密鍵は SSM の暗号化パラメータに置き、CloudFormation のテンプレートと Lambda の環境変数には名前だけを入れる。
+- セッション署名鍵・CloudFront の秘密鍵は SSM の暗号化パラメータに置き、CloudFormation のテンプレートと Lambda の環境変数には名前だけを入れる。
 - 予算アラートは `Project=partally` タグで絞り込む。タグでの絞り込みには、請求コンソールで `Project` をコスト配分タグとして有効化しておく必要がある。
 - DynamoDB テーブルと写真バケットは誤削除防止のため、スタックを削除しても残る（`RETAIN`）。消し方は「[後片付け](#後片付け)」を参照。
 
@@ -463,7 +462,7 @@ https://github.com/ot-nemoto/partally/actions/workflows/reset.yml → **Run work
 
 ## 管理者のメールのログインの設定
 
-管理者が、メールのパスコードで個人ごとにログインできるようにする（#502）。設定しなければ、共有のパスワードだけで動く。develop と本番のアカウントで、それぞれ行う。
+管理者が、メールのパスコードで個人ごとにログインするための設定（#502）。**無いとデプロイが止まる**。develop と本番のアカウントで、それぞれ行う。
 
 > ⚠️ 順番を守る。送信元を SES で検証する前に GitHub に登録すると、デプロイが失敗する。
 
@@ -471,16 +470,15 @@ https://github.com/ot-nemoto/partally/actions/workflows/reset.yml → **Run work
 2. **GitHub の Environment secrets に登録する。** `PARTALLY_MAIL_FROM`（1 のアドレス）と `PARTALLY_PRIMARY_ADMIN_EMAIL`（プライマリー管理者のアドレス。1 と同じでもよい）。公開リポジトリのログに出ないよう、Variables ではなく Secret にする。
 3. **デプロイする。** CI ワークフローをその環境のブランチで手動実行するか、次のデプロイを待つ。「Set primary admin」のステップが成功すれば、登録できている。
 4. **プライマリー管理者のアドレスを検証する。** 1 と違うアドレスなら、AWS から確認メール（英語）が届くので、24 時間以内にリンクを開く。
-5. **ログインする。** `AdminUrl` を開き、「メールのパスコードでログイン」から入る。ほかの管理者は、メニューの Admin で登録する（[幹事向けガイド](organizer-guide.md#8-管理者を登録するadmin)）。
+5. **ログインする。** `AdminUrl` を開き、プライマリー管理者のアドレスに届くパスコードで入る。ほかの管理者は、メニューの Admin で登録する（[幹事向けガイド](organizer-guide.md#8-管理者を登録するadmin)）。
 
 - **プライマリー管理者を変える**: `PARTALLY_PRIMARY_ADMIN_EMAIL` を変えてデプロイする。前の人は、その時点で管理者から外れる。
 - **SES のサンドボックス**: 新しいアカウントの SES は、検証済みのアドレスにしか送れず、1 日 200 通まで。管理者を登録すると、API が検証を申し込み、本人に確認メールが届く。独自ドメインが無いので、このまま使う。本番利用の許可を取ると、検証は自動で省かれる。
 - **メールが届かない**: 迷惑メールを確かめる。SES の ID の一覧で、本人のアドレスが「検証済み」か確かめる。送れなかった理由は、CloudWatch Logs の `ApiLogs` に `adminMailLogin` として残る（アドレスは残らない）。
-- 送信元の設定を消してデプロイすると、Cognito のユーザープールは消える。管理者の一覧（DynamoDB）は残るが、Cognito に相手がいないので、もう一度使うときは、プライマリー以外の管理者をいったん削除して登録し直す。
 
 ## 管理者のログインの制限の解除
 
-管理者のログイン（パスワード・パスコードの送信と確認）を続けて試すと、ログインが一時的に断られる（15 分ごとの区切りの中で、接続元ごとに 10 回・全体で 200 回まで）。画面には「しばらくログインできません（あと N 分）」と出る。解除の方法は次のどれか。
+管理者のログイン（パスコードの送信と確認、復旧用のコード）を続けて試すと、ログインが一時的に断られる（15 分ごとの区切りの中で、接続元ごとに 10 回・全体で 200 回まで）。画面には「しばらくログインできません（あと N 分）」と出る。解除の方法は次のどれか。
 
 - **待つ**: 区切りが終わると自動で解ける（15 分以内）。
 - **別の回線から入る**: 接続元ごとの上限なら、スマホの回線などに替えると入れる。
@@ -489,14 +487,34 @@ https://github.com/ot-nemoto/partally/actions/workflows/reset.yml → **Run work
   - 初期化と同じ Lambda を呼ぶので、[本番データの初期化](#本番データの初期化)の「準備」が済んでいれば、ほかの準備は要らない。
   - ログには消した記録の数だけが出る。失敗したときの詳細は CloudWatch Logs の `ResetLogs` に残る。
 
-覚えのない失敗で断られている（誰かがパスワードを試している）ときは、解除しても繰り返し断られることがある。その場合は管理者パスワードを変えて（[管理者パスワードの変え方](#管理者パスワードの変え方)）、時間をおく。
+覚えのない失敗で断られている（誰かが試している）ときは、解除しても繰り返し断られることがある。その場合は時間をおく。
 
-## 管理者パスワードの変え方
+## メールが届かないときの復旧
 
-その環境の Environment（`develop` / `production`）の `PARTALLY_ADMIN_PASSWORD` を新しい値に更新し、CI ワークフローをその環境のブランチ（`develop` / `master`）で手動実行する（CI が SSM のパラメータを書き換える）。手元からなら、B の手順の `aws ssm put-parameter --overwrite` で書き換える（デプロイし直さなくてよい）。
+SES やメールの不具合で、パスコードのメールが届かず管理画面に入れないときに使う（#505）。
 
-- 書き換えてから 5 分以内に、API の Lambda が新しいパスワードに切り替わる。切り替わると、それまでにログインしていた管理画面はすべてログインし直しになる（古いパスワードで発行した管理者の Cookie は使えなくなる）。パスワードや Cookie が漏れたおそれがあるときは、これで締め出せる。
-- 参加者のログインには影響しない。
+1. 使う環境の Environment に、`PARTALLY_RECOVERY_CODE` が登録されているか確かめる。無ければ登録する（20 文字以上のランダムな値。登録した値は後から読めないので、手元の安全な場所にも控える）。
+2. https://github.com/ot-nemoto/partally/actions/workflows/recover-admin-login.yml → **Run workflow** で、環境（`develop` は既定・ブランチは `develop`、本番は `production`・ブランチは `master`）を選んで実行する。コードはログに出ない。
+3. **1 時間以内**に、ログイン画面の「復旧用のコードでログイン」から、控えたコードで入る。プライマリー管理者として入れる。
+
+- 1 時間たつと、コードでは入れなくなる（入った後のログインは 12 時間続く）。もう一度使うときは、ワークフローを実行し直す。
+- 使ったコードは、Secret の値を変えておく。
+- 使われたことは、CloudWatch Logs の `ApiLogs` に `adminRecoveryLogin` として残る。
+
+## 管理者のログインを切る
+
+Cookie が漏れたおそれがあるときや、すぐに締め出したいときは、次のようにする。
+
+- **管理者**: プライマリー管理者が、メニューの Admin で削除する。続けて使う人なら、登録し直す（前のログインは戻らない）。
+- **プライマリー管理者**: 本人がその端末でログアウトする。端末が手元に無ければ、`PARTALLY_PRIMARY_ADMIN_EMAIL` を別のアドレスに変えてデプロイする（元に戻しても、前のログインは戻らない）。
+
+## 共有のパスワードをやめた版へ上げるとき（#505）
+
+- **上げる前に**、その環境で「[管理者のメールのログインの設定](#管理者のメールのログインの設定)」の 1〜2 を済ませる（本番は、リリースの PR をマージする前）。済んでいないと、デプロイが最初に止まる。
+- **上げた後に**、要らなくなったものを消す。残しても動きには影響しない。
+  - GitHub の Environment secrets の `PARTALLY_ADMIN_PASSWORD`
+  - SSM のパラメータ: `aws ssm delete-parameter --name /partally/admin-password`
+  - GitHub Actions のロールの、パラメータに書き込む権限: [ロールのテンプレートを更新する](#既にロールを作ってある場合権限の更新)
 
 ## セッション署名鍵とは
 

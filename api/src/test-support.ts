@@ -1,11 +1,25 @@
 import { beforeEach } from "vitest";
+import { FakeMailLogin } from "./admin-mail-login.js";
 import { type AppDeps, createApp } from "./app.js";
 import { MemoryRepository } from "./memory-repository.js";
 import { MemoryPhotoStorage } from "./memory-storage.js";
+import type { Repository } from "./repository.js";
+import { hashSecretId, newSecretId } from "./session.js";
 import type { UrlSigner } from "./url-signer.js";
 
-/** テスト用の管理者パスワード */
-export const ADMIN_PASSWORD = "secret-password";
+/** テスト用の管理者（プライマリーではない） */
+export const TEST_ADMIN = { adminId: "TEST_ADMIN", email: "test-admin@example.com" };
+
+/** 管理者としてログインした簡易クライアント（ログインの API を通さず、保存先にセッションを作る） */
+export async function createAdminClient(app: App, repo: Repository) {
+  await repo.addAdmin({ ...TEST_ADMIN, role: "admin", status: "active", createdAt: "2026-01-01T00:00:00.000Z" });
+  const id = newSecretId();
+  await repo.putAdminSession(hashSecretId(id), {
+    ...TEST_ADMIN,
+    expiresAt: Number.MAX_SAFE_INTEGER,
+  });
+  return createClient(app, { admin_session: id });
+}
 
 /** 取り込みで JPEG と見なされる最小限のデータ（先頭が FF D8 FF）。rest は後ろに足す中身 */
 export const jpegBytes = (...rest: number[]) => new Uint8Array([0xff, 0xd8, 0xff, ...rest]);
@@ -20,8 +34,8 @@ export type App = ReturnType<typeof createApp>;
 export type Client = ReturnType<typeof createClient>;
 
 /** Set-Cookie を保持して次のリクエストに付ける簡易クライアント */
-export function createClient(app: App) {
-  const jar = new Map<string, string>();
+export function createClient(app: App, cookies: Record<string, string> = {}) {
+  const jar = new Map<string, string>(Object.entries(cookies));
 
   return async function request(method: string, path: string, body?: unknown) {
     const headers: Record<string, string> = {};
@@ -112,11 +126,7 @@ export function useApiTest(options: Partial<AppDeps> = {}) {
       });
     },
     /** 管理者としてログインした簡易クライアント */
-    adminClient: async () => {
-      const request = createClient(t.app);
-      await request("POST", "/api/admin/login", { password: ADMIN_PASSWORD });
-      return request;
-    },
+    adminClient: () => createAdminClient(t.app, t.repo),
   };
   let tokenSeq = 0;
   let roundSeq = 0;
@@ -132,7 +142,7 @@ export function useApiTest(options: Partial<AppDeps> = {}) {
       storage: t.storage,
       signer: testSigner,
       sessionSecret: "test-secret",
-      adminPassword: ADMIN_PASSWORD,
+      mailLogin: new FakeMailLogin("123456"),
       secureCookies: true,
       ...options,
       // 乱数をテストから指定できるようにする（未指定なら 0）

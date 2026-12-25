@@ -45,7 +45,7 @@ npm run dev:api   # http://localhost:8787 。起動時にお試し用の QR URL 
 npm run dev:web   # http://localhost:5173 （/api・/photos・/prizes は API へプロキシ）
 ```
 
-- 管理画面: http://localhost:5173/admin （パスワードは `admin`。`ADMIN_PASSWORD` で変えられる）。メールのパスコードでは `primary@example.com`（プライマリー管理者。`PRIMARY_ADMIN_EMAIL` で変えられる）と `123456` で入れる（メールは送らず、ターミナルに出す）
+- 管理画面: http://localhost:5173/admin 。`primary@example.com`（プライマリー管理者。`PRIMARY_ADMIN_EMAIL` で変えられる）と、パスコード `123456` で入れる（メールは送らず、ターミナルに出す）。復旧用のコードは `local-recovery-code-1234`
 - 参加者: `dev:api` のログに出る `http://localhost:5173/q/...` を開く
 - スマホから試すときは、`WEB_ORIGIN=http://<PC の IP>:5173 npm run dev:api` と `npm run dev -w web -- --host` で起動し（`--host` で画面をほかの端末から開けるようにする）、ログに出る URL を開く
 
@@ -57,7 +57,6 @@ npm run dev:web   # http://localhost:5173 （/api・/photos・/prizes は API �
 |---|---|---|
 | `PORT` | `8787` | API のポート。変えるときは、画面のプロキシ先（`web/vite.config.ts` の `api`）も合わせて変える |
 | `WEB_ORIGIN` | `http://localhost:5173` | 起動ログに出すお試し用 QR URL・管理画面 URL のオリジン |
-| `ADMIN_PASSWORD` | `admin` | ローカルの管理者パスワード |
 | `PRIMARY_ADMIN_EMAIL` | `primary@example.com` | ローカルのプライマリー管理者のメールアドレス |
 
 ## テスト・型チェック・lint
@@ -74,11 +73,11 @@ npm run e2e       # 画面を通した E2E テスト（Playwright。API と画�
 PR を出す前に、CI と同じ確認（`npx biome ci .`・`npm run typecheck`・`npm test`・`npm run build`）を手元で通します。E2E は CI では流さず、手元でもふだんは流しません。ユーザーが指示したときだけ、デプロイした develop の環境に向けて流します（[E2E テスト一覧](e2e-tests.md#データの入った環境へ向けて流す)。#309）。
 
 - テストは `packages/shared`・`api` では `src/**/*.test.ts`、`infra` では `test/*.test.ts` にあります。API のテストはメモリ上のリポジトリ・ストレージで動かし、DynamoDB・S3・CloudFront を呼ぶ部分は `aws-sdk-client-mock` で確かめます。
-- API のテストは領域ごとに `api/src/app.<領域>.test.ts`（`app.auth`・`app.accounts`・`app.admin`・`app.admins`・`app.admin-login`・`app.admin-session`・`app.photos`・`app.upload-limit`・`app.favorites`・`app.game`・`app.game-<形式>`・`app.round`・`app.prizes`・`app.schedule`・`app.event`・`app.ingest`・`app.origin-verify`・`app.csp-report`）に、ランキングの計算は `scoring.test.ts` に分けています。部品ごとのテスト（`session`・`url-signer`・`photo-storage`・`dynamo-repository`・`cached-value`・`reset`）もあります。共通の準備は `api/src/test-support.ts` の `useApiTest()` を使います（テストごとにメモリ上のリポジトリとアプリを作り直し、`register()` で参加者の登録、`adminClient()` で管理者のログインまで済ませたクライアントを返します）。
+- API のテストは領域ごとに `api/src/app.<領域>.test.ts`（`app.auth`・`app.accounts`・`app.admin`・`app.admins`・`app.admin-login`・`app.photos`・`app.upload-limit`・`app.favorites`・`app.game`・`app.game-<形式>`・`app.round`・`app.prizes`・`app.schedule`・`app.event`・`app.ingest`・`app.origin-verify`・`app.csp-report`）に、ランキングの計算は `scoring.test.ts` に分けています。部品ごとのテスト（`session`・`url-signer`・`photo-storage`・`dynamo-repository`・`reset`）もあります。共通の準備は `api/src/test-support.ts` の `useApiTest()` を使います（テストごとにメモリ上のリポジトリとアプリを作り直し、`register()` で参加者の登録、`adminClient()` で管理者のログインまで済ませたクライアントを返します）。
 - 画面（`web`）の単体テストは少ししかありません。画面の計算のうち、テストしたいもの（景品の順位の数え方など）は `packages/shared` に置いてテストします。
 - 画面を通した流れは、`e2e/tests` の E2E テスト（Playwright）で確かめます。一覧と分担は [E2E テスト一覧](e2e-tests.md) にあります。
   - `npm run e2e` は、メモリ上の API（`api/src/dev.ts`）と画面（Vite）、本番と同じビルドの画面（`vite preview`。CSP を効かせるテストで使います）を起動してから実行します。手元で起動済みなら、それを使います。
-  - データの入った検証用の環境へ向けて流すときは、`E2E_BASE_URL` と `ADMIN_PASSWORD` を付けます（例：`E2E_BASE_URL=<環境の URL> ADMIN_PASSWORD=<管理者パスワード> npm run e2e`）。テストが作ったデータが残るので、流した後は初期化する前提です。注意は [E2E テスト一覧](e2e-tests.md#データの入った環境へ向けて流す) にあります。
+  - データの入った検証用の環境へ向けて流すときは、`E2E_BASE_URL` と `E2E_TABLE_NAME`、その環境の AWS の認証情報を付けます（例：`E2E_BASE_URL=<環境の URL> E2E_TABLE_NAME=<テーブルの名前> npm run e2e`）。テストが作ったデータが残るので、流した後は初期化する前提です。注意は [E2E テスト一覧](e2e-tests.md#データの入った環境へ向けて流す) にあります。
   - API は 1 つでデータはテストの間で共有されるので、1 つずつ順に実行します。各テストは自分で作ったデータだけを見て、開催中のゲームやイベントの終了を残さないようにします。
   - 準備のデータ（QR の発行・参加者の登録・ゲームの作成）は `e2e/tests/helpers.ts` の `adminApi()`・`participant()` で API から作り、確かめたい流れだけを画面から操作します。確認ダイアログは `acceptConfirm()` で「OK」を押します。
   - E2E を流す前には毎回（`E2E_BASE_URL` で検証用の環境へ向けて流すときも）、`npx playwright install --with-deps chromium webkit`（`e2e` で）を実行して、ブラウザと、動かすためのライブラリを入れます。入っていても、ライブラリを apt で確かめるので数秒かかり、`sudo` とネットワークを使います。ブラウザとライブラリは開発コンテナの中にしか無いので、コンテナを作り直すと消えます。Playwright の版を上げたときも、合う版のブラウザを入れ直す必要があります。入れずに流すと、そのブラウザのテストは起動できずに失敗します（`Executable doesn't exist`）。WebKit は CSP のテストの最後に流れるので、ほかを流し終えた後で失敗します（#302）。WebKit（iPhone の Safari と同じエンジン）は、CSP のテスト（`csp.spec.ts`）だけで使います（#227）。

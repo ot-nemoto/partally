@@ -4,8 +4,8 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { z } from "zod";
 import type { AdminRecord, UserRecord } from "./repository.js";
 
-/** admin は、メールのパスコードでログインした管理者（共有のパスワードで入ったときは無い） */
-export type Env = { Variables: { user: UserRecord; admin?: AdminRecord } };
+/** user は参加者の API、admin は管理者の API（ログインの前に呼ぶものを除く）でだけ入る */
+export type Env = { Variables: { user: UserRecord; admin: AdminRecord } };
 
 export function fail(c: Context, status: ContentfulStatusCode, error: ApiErrorCode, message?: string) {
   return c.json({ error, message }, status);

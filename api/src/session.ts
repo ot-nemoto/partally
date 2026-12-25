@@ -13,22 +13,8 @@ export interface DeviceAccounts {
   iat: number;
 }
 
-export interface AdminSession {
-  adm: true;
-  iat: number;
-}
-
 export const USER_SESSION_MAX_AGE = 30 * 24 * 60 * 60;
 export const ADMIN_SESSION_MAX_AGE = 12 * 60 * 60;
-
-/**
- * 管理者の Cookie の署名鍵。セッションの鍵と管理者パスワードから作る。
- * パスワードを変えると鍵も変わり、それまでに発行した管理者の Cookie は署名が合わずに無効になる
- * （盗まれた Cookie も、パスワードを変えれば使えなくなる）。参加者の Cookie には影響しない
- */
-export function adminSessionKey(sessionSecret: string, adminPassword: string): string {
-  return createHmac("sha256", sessionSecret).update(`admin-session:${adminPassword}`).digest("base64url");
-}
 
 /** 当てられない値（32 バイトの乱数。base64url で 43 文字）。管理者のセッション ID とパスコードの確認に使う（#502） */
 export const newSecretId = () => randomBytes(32).toString("base64url");
@@ -36,7 +22,7 @@ export const newSecretId = () => randomBytes(32).toString("base64url");
 /** 保存先のキー。値そのものは保存せず、保存先を読まれても Cookie を作れないようにする */
 export const hashSecretId = (id: string) => createHash("sha256").update(id).digest("base64url");
 
-/** newSecretId の形か。署名付きの Cookie（"." を含む）と見分ける */
+/** newSecretId の形か */
 export const isSecretId = (value: string | undefined): value is string =>
   value !== undefined && /^[A-Za-z0-9_-]{43}$/.test(value);
 

@@ -40,9 +40,6 @@ import {
   withAnswers,
 } from "../scoring.js";
 import {
-  ADMIN_SESSION_MAX_AGE,
-  type AdminSession,
-  adminSessionKey,
   type DeviceAccounts,
   hashSecretId,
   isSecretId,
@@ -66,9 +63,8 @@ export interface AppDeps {
   storage: PhotoStorage;
   signer: UrlSigner;
   sessionSecret: string;
-  adminPassword: string;
-  /** 管理者のメールのパスコードでのログイン（#502）。渡さなければ、パスワードだけで入る */
-  mailLogin?: AdminMailLogin | undefined;
+  /** 管理者のメールのパスコードでのログイン（#502） */
+  mailLogin: AdminMailLogin;
   /** ローカル開発（http）では false にする */
   secureCookies: boolean;
   /**
@@ -103,7 +99,7 @@ export const API_BASE_PATH = "/api";
 export const ADMIN_COOKIE_PATH = `${API_BASE_PATH}/admin`;
 /** ログインの前に呼ぶ管理者の API */
 const ADMIN_PUBLIC_PATHS = new Set(
-  ["/login", "/login/code", "/login/verify", "/logout"].map((path) => `${ADMIN_COOKIE_PATH}${path}`),
+  ["/login/code", "/login/verify", "/login/recovery", "/logout"].map((path) => `${ADMIN_COOKIE_PATH}${path}`),
 );
 const PHOTO_COOKIE_PATH = "/photos/approved/";
 /** 公開済み写真を見るための CloudFront 署名付き Cookie の有効期間 */
@@ -126,7 +122,6 @@ export function createContext(deps: AppDeps) {
     storage,
     signer,
     sessionSecret,
-    adminPassword,
     secureCookies,
     now = () => new Date(),
     randomInt: rand = (max) => randomInt(max),
@@ -134,8 +129,6 @@ export function createContext(deps: AppDeps) {
     newToken = () => randomBytes(16).toString("base64url"),
     settle = waitToSettle,
   } = deps;
-  /** 管理者の Cookie はパスワードから作った鍵で署名する（パスワードを変えると無効になる） */
-  const adminKey = adminSessionKey(sessionSecret, adminPassword);
   const nowSeconds = () => Math.floor(now().getTime() / 1000);
 
   /** この端末で覚えている参加者（署名と期限だけを確かめる。ユーザの状態は呼ぶ側で確かめる） */
@@ -340,8 +333,8 @@ export function createContext(deps: AppDeps) {
     return toUserDto(user, settings, scores, end);
   };
 
-  /** メールのパスコードでログインした管理者。期限切れと、削除された（登録し直された）人は undefined */
-  const mailAdminOf = async (sessionId: string) => {
+  /** ログインしている管理者。期限切れと、削除された（登録し直された）人は undefined */
+  const adminOf = async (sessionId: string) => {
     const session = await repo.getAdminSession(hashSecretId(sessionId));
     // TTL での削除は遅れることがあるので、期限も確かめる
     if (!session || session.expiresAt <= nowSeconds()) return undefined;
@@ -353,14 +346,9 @@ export function createContext(deps: AppDeps) {
   const requireAdmin = async (c: Context<Env>, next: () => Promise<void>) => {
     if (ADMIN_PUBLIC_PATHS.has(c.req.path)) return next();
     const cookie = getCookie(c, ADMIN_COOKIE);
-    if (isSecretId(cookie)) {
-      const admin = await mailAdminOf(cookie);
-      if (!admin) return fail(c, 401, "unauthorized");
-      c.set("admin", admin);
-      return next();
-    }
-    const session = verify<AdminSession>(cookie, adminKey, ADMIN_SESSION_MAX_AGE, nowSeconds());
-    if (!session?.adm) return fail(c, 401, "unauthorized");
+    const admin = isSecretId(cookie) ? await adminOf(cookie) : undefined;
+    if (!admin) return fail(c, 401, "unauthorized");
+    c.set("admin", admin);
     await next();
   };
 
@@ -512,9 +500,7 @@ export function createContext(deps: AppDeps) {
     startRoundTimer,
     openAsParticipant: deps.openAsParticipant === true,
     sessionSecret,
-    adminPassword,
     mailLogin: deps.mailLogin,
-    adminKey,
     secureCookies,
     now,
     rand,

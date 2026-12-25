@@ -13,12 +13,12 @@ const toAdminDto = (admin: AdminRecord): AdminDto => ({
   activatedAt: admin.activatedAt,
 });
 
-/** 管理者の登録・一覧・削除（#502）。プライマリー管理者だけが使える（共有のパスワードで入った人も使えない） */
+/** 管理者の登録・一覧・削除（#502）。プライマリー管理者だけが使える */
 export function registerAdminsRoutes(app: Hono<Env>, ctx: AppContext) {
   const { repo, mailLogin, now, newId } = ctx;
 
   const requirePrimary = async (c: Context<Env>, next: () => Promise<void>) => {
-    if (c.get("admin")?.role !== "primary") return fail(c, 403, "forbidden");
+    if (c.get("admin").role !== "primary") return fail(c, 403, "forbidden");
     await next();
   };
   app.use("/admin/admins", requirePrimary);
@@ -31,7 +31,6 @@ export function registerAdminsRoutes(app: Hono<Env>, ctx: AppContext) {
   app.get("/admin/admins", async (c) => c.json(await list()));
 
   app.post("/admin/admins", async (c) => {
-    if (!mailLogin) return fail(c, 404, "not_found");
     const body = await parseBody(c, addAdminRequestSchema);
     if (!body.ok) return body.response;
     const { email } = body.data;
@@ -52,7 +51,6 @@ export function registerAdminsRoutes(app: Hono<Env>, ctx: AppContext) {
 
   // 確認メールをもう一度送る（リンクは 24 時間で切れるため）
   app.post("/admin/admins/:adminId/resend", async (c) => {
-    if (!mailLogin) return fail(c, 404, "not_found");
     const admin = await find(c.req.param("adminId"));
     if (!admin) return fail(c, 404, "not_found");
     await mailLogin.requestMailVerification(admin.email);
@@ -65,7 +63,7 @@ export function registerAdminsRoutes(app: Hono<Env>, ctx: AppContext) {
     if (!(await repo.deleteAdmin(admin.email, admin.adminId))) return fail(c, 409, "invalid_state");
     // 一覧から消えた時点で、ログインもセッションも使えない。Cognito に残っても害は無いので、失敗しても成功にする
     await mailLogin
-      ?.removeUser(admin.email)
+      .removeUser(admin.email)
       .catch((e) => console.error(JSON.stringify({ removeAdminUser: e instanceof Error ? e.name : "unknown" })));
     return c.json(await list());
   });

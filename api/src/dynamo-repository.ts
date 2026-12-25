@@ -33,6 +33,7 @@ import {
   type AdminChallengeRecord,
   type AdminLoginAttempt,
   type AdminRecord,
+  type AdminRecoveryRecord,
   type AdminSessionRecord,
   byAdminOrder,
   type ChallengeJudgement,
@@ -86,6 +87,7 @@ export const keys = {
   admin: (email: string) => ({ PK: ADMIN_PK, SK: email }),
   adminSession: (hash: string) => ({ PK: `ADMIN_SESSION#${hash}`, SK: "META" }),
   adminChallenge: (hash: string) => ({ PK: `ADMIN_CHALLENGE#${hash}`, SK: "META" }),
+  adminRecovery: { PK: "ADMIN_RECOVERY", SK: "META" },
   /** 写真のアップロード枠の発行数（区切りごと） */
   uploadSlots: (userId: string, window: string) => ({ PK: `USER#${userId}`, SK: `UPLOADS#${window}` }),
   settings: { PK: "SETTINGS", SK: "GLOBAL" },
@@ -372,7 +374,7 @@ export class DynamoRepository implements Repository {
     }
   }
 
-  async releaseAdminLoginAttempt(window: string, source: string) {
+  async releaseAdminLoginAttempt(window: string, source: string, attempts: number) {
     await this.client.send(
       new DeleteCommand({ TableName: this.tableName, Key: keys.adminLogin(window, `SRC#${source}`) }),
     );
@@ -382,8 +384,8 @@ export class DynamoRepository implements Repository {
           TableName: this.tableName,
           Key: keys.adminLogin(window, "ALL"),
           UpdateExpression: "ADD attempts :minus",
-          ConditionExpression: "attempts > :zero",
-          ExpressionAttributeValues: { ":minus": -1, ":zero": 0 },
+          ConditionExpression: "attempts >= :count",
+          ExpressionAttributeValues: { ":minus": -attempts, ":count": attempts },
         }),
       );
     } catch (e) {
@@ -511,6 +513,15 @@ export class DynamoRepository implements Repository {
 
   async deleteAdminSession(id: string) {
     await this.client.send(new DeleteCommand({ TableName: this.tableName, Key: keys.adminSession(id) }));
+  }
+
+  async putAdminRecovery(recovery: AdminRecoveryRecord) {
+    await this.client.send(new PutCommand({ TableName: this.tableName, Item: { ...keys.adminRecovery, ...recovery } }));
+  }
+
+  async getAdminRecovery() {
+    const item = await this.getConsistent(keys.adminRecovery);
+    return item && { codeHash: String(item.codeHash), expiresAt: Number(item.expiresAt) };
   }
 
   async putAdminChallenge(id: string, challenge: AdminChallengeRecord) {

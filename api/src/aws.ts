@@ -35,16 +35,13 @@ export function createPhotoStorage(): S3PhotoStorage {
   return new S3PhotoStorage(new S3Client({}), requireEnv("PHOTO_BUCKET"), requireEnv("DISTRIBUTION_ID"));
 }
 
-/** 管理者のメールのパスコードでのログイン（#502）。メールの設定をしていない環境では undefined */
-export function createMailLogin(): AdminMailLogin | undefined {
-  const userPoolId = process.env.USER_POOL_ID;
-  const clientId = process.env.USER_POOL_CLIENT_ID;
-  if (!userPoolId || !clientId) return undefined;
+/** 管理者のメールのパスコードでのログイン（#502） */
+export function createMailLogin(): AdminMailLogin {
   return new CognitoMailLogin({
     cognito: new CognitoIdentityProviderClient({}),
     ses: new SESv2Client({}),
-    userPoolId,
-    clientId,
+    userPoolId: requireEnv("USER_POOL_ID"),
+    clientId: requireEnv("USER_POOL_CLIENT_ID"),
   });
 }
 

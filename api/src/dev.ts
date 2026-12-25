@@ -10,22 +10,25 @@ import { MemoryRepository } from "./memory-repository.js";
 import { MemoryPhotoStorage } from "./memory-storage.js";
 import { createRoundExpiry } from "./round-expiry.js";
 import { checkRoundTimer, type RoundTimerInput } from "./round-timer.js";
+import { hashSecretId } from "./session.js";
 import { waitToSettle } from "./settle.js";
 import { NoopSigner } from "./url-signer.js";
 
 const port = Number(process.env.PORT ?? 8787);
 const webOrigin = process.env.WEB_ORIGIN ?? "http://localhost:5173";
-const adminPassword = process.env.ADMIN_PASSWORD ?? "admin";
 
 /** ローカルのプライマリー管理者と、メールの代わりに使う決まったパスコード（#502） */
 const primaryAdminEmail = process.env.PRIMARY_ADMIN_EMAIL ?? "primary@example.com";
 const adminLoginCode = "123456";
+/** 復旧用のコード（#505）。ローカルでは、いつでも使えるようにしておく */
+const recoveryCode = "local-recovery-code-1234";
 
 const repo = new MemoryRepository();
 const mailLogin = new FakeMailLogin(adminLoginCode, (email, code) =>
   console.log(`メールの代わり: ${email} のパスコードは ${code}`),
 );
 await setPrimaryAdmin(repo, mailLogin, primaryAdminEmail, new Date());
+await repo.putAdminRecovery({ codeHash: hashSecretId(recoveryCode), expiresAt: Number.MAX_SAFE_INTEGER });
 const storage = new MemoryPhotoStorage();
 const tokens = await repo.createTokens(
   Array.from({ length: 5 }, () => crypto.getRandomValues(new Uint8Array(16))).map((b) =>
@@ -50,7 +53,6 @@ const api = createApp({
   storage,
   signer: new NoopSigner(),
   sessionSecret: "local-dev-secret",
-  adminPassword,
   mailLogin,
   secureCookies: false,
   openAsParticipant: true,
@@ -93,8 +95,10 @@ root.route("/", api);
 
 serve({ fetch: root.fetch, port }, () => {
   console.log(`API: http://localhost:${port}/api`);
-  console.log(`管理画面: ${webOrigin}/admin （パスワード: ${adminPassword}）`);
-  console.log(`プライマリー管理者: ${primaryAdminEmail} （パスコード: ${adminLoginCode}）`);
+  console.log(`管理画面: ${webOrigin}/admin `);
+  console.log(
+    `プライマリー管理者: ${primaryAdminEmail} （パスコード: ${adminLoginCode}、復旧用のコード: ${recoveryCode}）`,
+  );
   console.log("お試し用 QR URL:");
   for (const t of tokens) console.log(`  ${t.label}: ${webOrigin}/q/${t.token}`);
 });

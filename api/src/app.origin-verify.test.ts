@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { FakeMailLogin } from "./admin-mail-login.js";
 import { createApp } from "./app.js";
 import { MemoryRepository } from "./memory-repository.js";
 import { MemoryPhotoStorage } from "./memory-storage.js";
-import { ADMIN_PASSWORD, testSigner } from "./test-support.js";
+import { testSigner } from "./test-support.js";
 
 const appWith = (originVerifySecret?: string) =>
   createApp({
@@ -10,16 +11,16 @@ const appWith = (originVerifySecret?: string) =>
     storage: new MemoryPhotoStorage(),
     signer: testSigner,
     sessionSecret: "test-secret",
-    adminPassword: ADMIN_PASSWORD,
+    mailLogin: new FakeMailLogin("123456"),
     secureCookies: true,
     originVerifySecret,
   });
 
 const login = (app: ReturnType<typeof createApp>, headers: Record<string, string> = {}) =>
-  app.request("/api/admin/login", {
+  app.request("/api/admin/login/code", {
     method: "POST",
     headers: { "content-type": "application/json", ...headers },
-    body: JSON.stringify({ password: ADMIN_PASSWORD }),
+    body: JSON.stringify({ email: "a@example.com" }),
   });
 
 describe("CloudFront を通ったリクエストだけを受ける（X-Origin-Verify）", () => {

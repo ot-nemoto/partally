@@ -18,7 +18,7 @@ describe("PartallyStack", () => {
     const stack = new PartallyStack(app, "Test", {
       env: { account: "123456789012", region: "ap-northeast-1" },
       sessionSecretParam: "/partally/session-secret",
-      adminPasswordParam: "/partally/admin-password",
+      mailFrom: "sender@example.com",
       cloudfrontPrivateKeyParam: "/partally/cloudfront-private-key",
       originVerifyParam: "/partally/origin-verify",
       budgetEmail: "ops@example.com",
@@ -39,7 +39,6 @@ describe("PartallyStack", () => {
       Architectures: ["arm64"],
       Environment: {
         Variables: Match.objectLike({
-          ADMIN_PASSWORD_PARAM: "/partally/admin-password",
           SESSION_SECRET_PARAM: "/partally/session-secret",
           CLOUDFRONT_PRIVATE_KEY_PARAM: "/partally/cloudfront-private-key",
           ORIGIN_VERIFY_PARAM: "/partally/origin-verify",
@@ -64,7 +63,7 @@ describe("PartallyStack", () => {
     const stack = new PartallyStack(new App(), "TestDevelop", {
       env: { account: "123456789012", region: "ap-northeast-1" },
       sessionSecretParam: "/partally/session-secret",
-      adminPasswordParam: "/partally/admin-password",
+      mailFrom: "sender@example.com",
       cloudfrontPrivateKeyParam: "/partally/cloudfront-private-key",
       originVerifyParam: "/partally/origin-verify",
       openAsParticipant: true,
@@ -73,40 +72,11 @@ describe("PartallyStack", () => {
     expect(on).toHaveLength(1);
     expect(on[0]!.Properties.Environment.Variables).toMatchObject({
       OPEN_AS_PARTICIPANT: "true",
-      ADMIN_PASSWORD_PARAM: "/partally/admin-password",
     });
     // デプロイの CI は、master なら production、それ以外は develop を渡す（develop を渡すのは develop のデプロイだけ）
     const ci = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
     expect(ci).toContain("DEPLOY_ENV: ${{ github.ref_name == 'master' && 'production' || 'develop' }}");
   }, 120_000);
-
-  it("管理者パスワードは値を環境変数に入れず、API の Lambda が SSM のパラメータを読む", () => {
-    for (const fn of Object.values(template.findResources("AWS::Lambda::Function"))) {
-      expect(Object.keys(fn.Properties?.Environment?.Variables ?? {})).not.toContain("ADMIN_PASSWORD");
-    }
-    template.hasResourceProperties("AWS::IAM::Policy", {
-      PolicyDocument: {
-        Statement: Match.arrayWith([
-          Match.objectLike({
-            Action: Match.arrayWith(["ssm:GetParameter"]),
-            Resource: Match.objectLike({
-              "Fn::Join": Match.arrayWith([
-                Match.arrayWith([Match.stringLikeRegexp(":parameter/partally/admin-password$")]),
-              ]),
-            }),
-          }),
-        ]),
-      },
-    });
-  });
-
-  it("管理者パスワードのパラメータ名は、デプロイの CI と GitHub Actions のロールの権限と同じ", () => {
-    const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
-    const param = JSON.parse(read("../cdk.json")).context.adminPasswordParam;
-    expect(param).toBe("/partally/admin-password");
-    expect(read("../github-oidc.yaml")).toContain(`:parameter${param}`);
-    expect(read("../../.github/workflows/ci.yml")).toContain("adminPasswordParam");
-  });
 
   it("CloudFront は API へのリクエストに秘密の値のヘッダを付ける（値はカスタムリソースが作り、テンプレートには入らない）", () => {
     const [distribution] = Object.values(template.findResources("AWS::CloudFront::Distribution"));
@@ -196,12 +166,12 @@ describe("PartallyStack", () => {
     });
   });
 
-  it("管理者のログインは別のルートにし、低い上限を付ける（パスワードの総当たりを抑える）", () => {
-    template.hasResourceProperties("AWS::ApiGatewayV2::Route", { RouteKey: "POST /api/admin/login" });
+  it("管理者のログインは別のルートにし、低い上限を付ける（総当たりを抑える）", () => {
+    template.hasResourceProperties("AWS::ApiGatewayV2::Route", { RouteKey: "POST /api/admin/login/code" });
     template.hasResourceProperties("AWS::ApiGatewayV2::Stage", {
       StageName: "$default",
       RouteSettings: {
-        "POST /api/admin/login": { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 10 },
+        "POST /api/admin/login/recovery": { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 10 },
         "POST /api/admin/login/code": { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 10 },
         "POST /api/admin/login/verify": { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 10 },
       },
@@ -215,35 +185,30 @@ describe("PartallyStack", () => {
     for (const [id] of routes) expect(stage.DependsOn).toContain(id);
   });
 
-  it("メールの送信元が無ければ Cognito を作らず、あれば作って API と初期化の Lambda に渡す（#502）", () => {
-    template.resourceCountIs("AWS::Cognito::UserPool", 0);
-
-    const stack = new PartallyStack(new App(), "TestMail", {
-      env: { account: "123456789012", region: "ap-northeast-1" },
-      sessionSecretParam: "/partally/session-secret",
-      adminPasswordParam: "/partally/admin-password",
-      cloudfrontPrivateKeyParam: "/partally/cloudfront-private-key",
-      originVerifyParam: "/partally/origin-verify",
-      mailFrom: "sender@example.com",
-    });
-    const withMail = Template.fromStack(stack);
-    withMail.hasResourceProperties("AWS::Cognito::UserPool", {
+  it("管理者のパスコードを送る Cognito を作り、API と初期化の Lambda に渡す（#502）", () => {
+    template.hasResourceProperties("AWS::Cognito::UserPool", {
       UserPoolTier: "ESSENTIALS",
       AdminCreateUserConfig: { AllowAdminCreateUserOnly: true },
       Policies: { SignInPolicy: { AllowedFirstAuthFactors: ["PASSWORD", "EMAIL_OTP"] } },
       EmailConfiguration: { EmailSendingAccount: "DEVELOPER", From: "partally <sender@example.com>" },
     });
-    withMail.hasResourceProperties("AWS::Cognito::UserPoolClient", {
+    template.hasResourceProperties("AWS::Cognito::UserPoolClient", {
       ExplicitAuthFlows: Match.arrayWith(["ALLOW_USER_AUTH"]),
       PreventUserExistenceErrors: "ENABLED",
       AuthSessionValidity: 10,
     });
-    const functions = Object.values(withMail.findResources("AWS::Lambda::Function")).filter(
+    const functions = Object.values(template.findResources("AWS::Lambda::Function")).filter(
       (f) => f.Properties.Environment?.Variables?.USER_POOL_ID,
     );
     expect(functions).toHaveLength(2);
     expect(functions.some((f) => f.Properties.FunctionName === RESET_FUNCTION_NAME)).toBe(true);
-  }, 120_000);
+  });
+
+  it("共有の管理者パスワードは使わない（#505）", () => {
+    expect(JSON.stringify(template.toJSON())).not.toMatch(/admin-password|ADMIN_PASSWORD/);
+    for (const file of ["../cdk.json", "../github-oidc.yaml", "../../.github/workflows/ci.yml"])
+      expect(readFileSync(new URL(file, import.meta.url), "utf8")).not.toMatch(/admin.?password/i);
+  });
 
   it("CloudFront は /api/* をキャッシュせず API Gateway に送り、既定は SPA 書き換え付きで S3 に送る", () => {
     const dists = template.findResources("AWS::CloudFront::Distribution");

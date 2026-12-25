@@ -30,6 +30,7 @@ export function AdminLayout() {
   const headerRef = useRef<HTMLElement>(null);
   useHeightVar(headerRef, "--admin-header-height", ready);
 
+  // デプロイの途中で、まだ前の版の API が admin の無い応答を返しても、画面を壊さない
   const primary = me?.admin?.role === "primary";
 
   if (!ready) return <main className="page muted">{t("読み込み中…", "Loading…")}</main>;
