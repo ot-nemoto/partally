@@ -1,12 +1,12 @@
 import { epithetInEnglish } from "@partally/shared";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
-  ADMIN_PASSWORD,
   type AdminApi,
   adminApi,
   adminPage,
   issueToken,
   jpeg,
+  loginAdmin,
   PHONE,
   participant,
   setQrImage,
@@ -116,11 +116,11 @@ test("P2 管理画面のログイン画面とメニュー、QR の登録の画�
   const context = await browser.newContext({ viewport: { width: 1200, height: 900 }, locale: "ja-JP" });
   const adm = await context.newPage();
   await adm.goto("/admin/login");
-  await expect(adm.getByText("管理者のパスワードを入れてください。")).toBeVisible();
+  await expect(adm.getByText("登録されたメールアドレスに、パスコードを送ります。")).toBeVisible();
   await language(adm).getByRole("button", { name: "English" }).click();
-  await expect(adm.getByText("Enter the admin password.")).toBeVisible();
-  await adm.locator("input[type=password]").fill(ADMIN_PASSWORD);
-  await adm.getByRole("button", { name: "Log in" }).click();
+  await expect(adm.getByText("We’ll send a passcode to your registered email address.")).toBeVisible();
+  // ログインしても English のまま（ログインの画面は、言語を選んだこのブラウザで開き直す）
+  await loginAdmin(adm);
   await expect(adm.getByRole("button", { name: "Log out" })).toBeVisible();
   await language(adm).getByRole("button", { name: "日本語" }).click();
   await expect(adm.getByRole("button", { name: "ログアウト" })).toBeVisible();

@@ -1,14 +1,13 @@
 import { expect, test } from "@playwright/test";
 import { ADMIN_LOGIN_WINDOW_MS } from "../../api/src/admin-login-limit.js";
-import { type AdminApi, adminApi, LOCAL_ONLY, REMOTE_URL } from "./helpers";
+import { type AdminApi, adminApi, LOCAL_ADMIN, LOCAL_ONLY, REMOTE_URL } from "./helpers";
 
 /**
  * P2: あると安心（docs/e2e-tests.md の 4 章）。
  * 準備のデータは API で作り、確かめたい流れだけを画面から操作する
  */
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? "admin";
 
-test("P2 管理者ログインを続けて間違えると、正しいパスワードでも断られ、待つ時間と解除の方法が出る", async ({
+test("P2 管理者ログインを続けて間違えると、正しい復旧用のコードでも断られ、待つ時間と解除の方法が出る", async ({
   browser,
 }) => {
   // 接続元のヘッダ（cloudfront-viewer-address）を偽って、このテストだけの接続元にする。CloudFront を通すとヘッダは閲覧者の
@@ -36,9 +35,10 @@ test("P2 管理者ログインを続けて間違えると、正しいパスワ�
   try {
     const page = await context.newPage();
     await page.goto("/admin/login");
-    const login = async (password: string) => {
-      await page.locator("input[type=password]").fill(password);
-      const response = page.waitForResponse("**/api/admin/login");
+    await page.getByRole("button", { name: "復旧用のコードでログイン" }).click();
+    const login = async (code: string) => {
+      await page.getByLabel("復旧用のコード").fill(code);
+      const response = page.waitForResponse("**/api/admin/login/recovery");
       await page.locator("button[type=submit]").click();
       return (await response).status();
     };
@@ -46,13 +46,13 @@ test("P2 管理者ログインを続けて間違えると、正しいパスワ�
     // 接続元ごとの上限（10 回）まで間違える（1 回ずつ、応答が返ってから次を送る）
     for (let i = 0; i < 10; i++) {
       expect(await login(`wrong-${i}`)).toBe(401);
-      await expect(page.locator(".error")).toHaveText("パスワードが違います。");
+      await expect(page.locator(".error")).toHaveText("復旧用のコードが違うか、使える時間を過ぎています。");
     }
 
-    // 正しいパスワードでも断られ、あと何分かと解除の方法が出る
-    expect(await login(ADMIN_PASSWORD)).toBe(429);
+    // 正しいコードでも断られ、あと何分かと解除の方法が出る
+    expect(await login(LOCAL_ADMIN.recoveryCode)).toBe(429);
     await expect(page.locator(".error")).toHaveText(
-      /パスワードを続けて間違えたため、しばらくログインできません（あと \d+ 分）。時間をおくか、別の回線から試すか、GitHub Actions の「Unlock admin login」で解除してください。/,
+      /ログインを続けて試したため、しばらくログインできません（あと \d+ 分）。時間をおくか、別の回線から試すか、GitHub Actions の「Unlock admin login」で解除してください。/,
     );
     await expect(page).toHaveURL(/\/admin\/login$/);
 

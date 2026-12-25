@@ -45,7 +45,7 @@ npm run dev:api   # http://localhost:8787 。起動時にお試し用の QR URL 
 npm run dev:web   # http://localhost:5173 （/api・/photos・/prizes は API へプロキシ）
 ```
 
-- 管理画面: http://localhost:5173/admin （パスワードは `admin`。`ADMIN_PASSWORD` で変えられる）
+- 管理画面: http://localhost:5173/admin 。`primary@example.com`（プライマリー管理者。`PRIMARY_ADMIN_EMAIL` で変えられる）と、パスコード `123456` で入れる（メールは送らず、ターミナルに出す）。復旧用のコードは `local-recovery-code-1234`
 - 参加者: `dev:api` のログに出る `http://localhost:5173/q/...` を開く
 - スマホから試すときは、`WEB_ORIGIN=http://<PC の IP>:5173 npm run dev:api` と `npm run dev -w web -- --host` で起動し（`--host` で画面をほかの端末から開けるようにする）、ログに出る URL を開く
 
@@ -57,7 +57,7 @@ npm run dev:web   # http://localhost:5173 （/api・/photos・/prizes は API �
 |---|---|---|
 | `PORT` | `8787` | API のポート。変えるときは、画面のプロキシ先（`web/vite.config.ts` の `api`）も合わせて変える |
 | `WEB_ORIGIN` | `http://localhost:5173` | 起動ログに出すお試し用 QR URL・管理画面 URL のオリジン |
-| `ADMIN_PASSWORD` | `admin` | ローカルの管理者パスワード |
+| `PRIMARY_ADMIN_EMAIL` | `primary@example.com` | ローカルのプライマリー管理者のメールアドレス |
 
 ## テスト・型チェック・lint
 
@@ -73,11 +73,11 @@ npm run e2e       # 画面を通した E2E テスト（Playwright。API と画�
 PR を出す前に、CI と同じ確認（`npx biome ci .`・`npm run typecheck`・`npm test`・`npm run build`）を手元で通します。E2E は CI では流さず、手元でもふだんは流しません。ユーザーが指示したときだけ、デプロイした develop の環境に向けて流します（[E2E テスト一覧](e2e-tests.md#データの入った環境へ向けて流す)。#309）。
 
 - テストは `packages/shared`・`api` では `src/**/*.test.ts`、`infra` では `test/*.test.ts` にあります。API のテストはメモリ上のリポジトリ・ストレージで動かし、DynamoDB・S3・CloudFront を呼ぶ部分は `aws-sdk-client-mock` で確かめます。
-- API のテストは領域ごとに `api/src/app.<領域>.test.ts`（`app.auth`・`app.accounts`・`app.admin`・`app.admin-login`・`app.admin-session`・`app.photos`・`app.upload-limit`・`app.favorites`・`app.game`・`app.game-<形式>`・`app.round`・`app.prizes`・`app.schedule`・`app.event`・`app.ingest`・`app.origin-verify`・`app.csp-report`）に、ランキングの計算は `scoring.test.ts` に分けています。部品ごとのテスト（`session`・`url-signer`・`photo-storage`・`dynamo-repository`・`cached-value`・`reset`）もあります。共通の準備は `api/src/test-support.ts` の `useApiTest()` を使います（テストごとにメモリ上のリポジトリとアプリを作り直し、`register()` で参加者の登録、`adminClient()` で管理者のログインまで済ませたクライアントを返します）。
+- API のテストは領域ごとに `api/src/app.<領域>.test.ts`（`app.auth`・`app.accounts`・`app.admin`・`app.admins`・`app.admin-login`・`app.photos`・`app.upload-limit`・`app.favorites`・`app.game`・`app.game-<形式>`・`app.round`・`app.prizes`・`app.schedule`・`app.event`・`app.ingest`・`app.origin-verify`・`app.csp-report`）に、ランキングの計算は `scoring.test.ts` に分けています。部品ごとのテスト（`session`・`url-signer`・`photo-storage`・`dynamo-repository`・`reset`）もあります。共通の準備は `api/src/test-support.ts` の `useApiTest()` を使います（テストごとにメモリ上のリポジトリとアプリを作り直し、`register()` で参加者の登録、`adminClient()` で管理者のログインまで済ませたクライアントを返します）。
 - 画面（`web`）の単体テストは少ししかありません。画面の計算のうち、テストしたいもの（景品の順位の数え方など）は `packages/shared` に置いてテストします。
 - 画面を通した流れは、`e2e/tests` の E2E テスト（Playwright）で確かめます。一覧と分担は [E2E テスト一覧](e2e-tests.md) にあります。
   - `npm run e2e` は、メモリ上の API（`api/src/dev.ts`）と画面（Vite）、本番と同じビルドの画面（`vite preview`。CSP を効かせるテストで使います）を起動してから実行します。手元で起動済みなら、それを使います。
-  - データの入った検証用の環境へ向けて流すときは、`E2E_BASE_URL` と `ADMIN_PASSWORD` を付けます（例：`E2E_BASE_URL=<環境の URL> ADMIN_PASSWORD=<管理者パスワード> npm run e2e`）。テストが作ったデータが残るので、流した後は初期化する前提です。注意は [E2E テスト一覧](e2e-tests.md#データの入った環境へ向けて流す) にあります。
+  - データの入った検証用の環境へ向けて流すときは、`E2E_BASE_URL` と `E2E_TABLE_NAME`、その環境の AWS の認証情報を付けます（例：`E2E_BASE_URL=<環境の URL> E2E_TABLE_NAME=<テーブルの名前> npm run e2e`）。テストが作ったデータが残るので、流した後は初期化する前提です。注意は [E2E テスト一覧](e2e-tests.md#データの入った環境へ向けて流す) にあります。
   - API は 1 つでデータはテストの間で共有されるので、1 つずつ順に実行します。各テストは自分で作ったデータだけを見て、開催中のゲームやイベントの終了を残さないようにします。
   - 準備のデータ（QR の発行・参加者の登録・ゲームの作成）は `e2e/tests/helpers.ts` の `adminApi()`・`participant()` で API から作り、確かめたい流れだけを画面から操作します。確認ダイアログは `acceptConfirm()` で「OK」を押します。
   - E2E を流す前には毎回（`E2E_BASE_URL` で検証用の環境へ向けて流すときも）、`npx playwright install --with-deps chromium webkit`（`e2e` で）を実行して、ブラウザと、動かすためのライブラリを入れます。入っていても、ライブラリを apt で確かめるので数秒かかり、`sudo` とネットワークを使います。ブラウザとライブラリは開発コンテナの中にしか無いので、コンテナを作り直すと消えます。Playwright の版を上げたときも、合う版のブラウザを入れ直す必要があります。入れずに流すと、そのブラウザのテストは起動できずに失敗します（`Executable doesn't exist`）。WebKit は CSP のテストの最後に流れるので、ほかを流し終えた後で失敗します（#302）。WebKit（iPhone の Safari と同じエンジン）は、CSP のテスト（`csp.spec.ts`）だけで使います（#227）。
@@ -100,7 +100,7 @@ PR を出す前に、CI と同じ確認（`npx biome ci .`・`npm run typecheck`
 
 - 開発のメインブランチ（デフォルトブランチ）は `develop`、リリース済みの版は `master` に置きます。`develop`・`master` へ直接 push しません。どちらもルールセットで削除と強制 push を禁止し、`master` は PR からしか入れません（マージは merge commit だけ。[設定](setup.md#ブランチの保護ルールセット)）。
 - 作業は Issue から始め、ブランチで作業して `develop` 宛ての PR を作ります（詳しくは [CLAUDE.md](../CLAUDE.md)）。
-- Issue には、種類のラベル（`bug`・`enhancement`・`documentation`）を必ず 1 つ付けます。テンプレートで作ると、「種類」で選んだラベルが自動で付きます。リリースの版はこのラベルで決まります。
+- Issue には、種類のラベル（`fix`・`enhancement`・`testing`・`documentation`・`ci`）を付けます。テンプレートで作ると、「種類」で選んだラベルが自動で付きます。リリースの版はこのラベルで決まります。
 
 | ワークフロー | いつ動くか | 何をするか |
 |---|---|---|
@@ -109,6 +109,7 @@ PR を出す前に、CI と同じ確認（`npx biome ci .`・`npm run typecheck`
 | `bump-version.yml` | 上の PR のラベル | バージョンを上げる（Issue に `enhancement` があれば minor、なければ patch） |
 | `release.yml` | `master` へのマージ | タグと GitHub Release を作る（本番へのデプロイは `ci.yml` が行う） |
 | `issue-kind-label.yml` | Issue の作成・編集 | 「作業依頼」テンプレートの「種類」の答えから、種類のラベルを付ける（種類を変えたら付け直す。本文に「種類」が無ければ何もしない） |
+| `claude.yml` | Issue・PR のコメントなどに `@claude` があるとき（リポジトリの持ち主が書いたものだけ） | GitHub Actions の中で Claude Code が動き、調査・実装・PR の作成・レビューをする。進め方は [開発手順](../.claude/WORKFLOW.md) |
 | `reset.yml` | 手動実行 | データの初期化。環境（develop / 本番）を選ぶ（[手順](setup.md#本番データの初期化)） |
 | `unlock-admin-login.yml` | 手動実行 | 管理者のログインの制限の解除。環境（develop / 本番）を選ぶ（[手順](setup.md#管理者のログインの制限の解除)） |
 
@@ -119,3 +120,13 @@ PR を出す前に、CI と同じ確認（`npx biome ci .`・`npm run typecheck`
 - GitHub 以外が作るアクション（`actions/*` 以外）は、コミットの SHA で固定し、後ろのコメントに元の版を書きます（例: `uses: softprops/action-gh-release@<40 桁の SHA> # v3.0.4`）。タグは付け替えられるので、作者のアカウントが乗っ取られると中身を差し替えられるためです。Dependabot は SHA とコメントをまとめて更新します。
 - GitHub 公式のアクション（`actions/*`）は、版の番号（`@v7` など）で指定します。
 - このリポジトリの中のアクション（`./.github/actions/*`）はそのまま使います。
+
+## コメントから Claude に頼む
+
+Issue・PR のコメント（PR のレビューも含む）に `@claude` を付けて書くと、`claude.yml` で GitHub Actions の中の Claude Code が動きます。進め方は [開発手順](../.claude/WORKFLOW.md) のとおりです。本文に `@claude` を含む Issue を作ったときも動きます。
+
+- **頼み方**: Issue に作業の内容（目的・完了条件など）を書き、その Issue に `@claude この Issue を進めて` とコメントします。Claude は調査結果と方針をコメントして止まります（コードはまだ変えません）。方針でよければ `@claude 承認。進めて` と返すと、実装・PR の作成・レビューと対応・CI の確認まで進み、最後に結果をコメントします。マージは人が行います（結果のコメントが付くまではマージしません）。
+- **PR ができたあとの直し**: その PR のコメントで、`@claude` を付けて頼みます。依頼はリポジトリ全体で 1 つずつ順に動きます。前の依頼の途中で同じ PR に次を頼み、待っている間に前の依頼が push すると、`was updated after the trigger` で止まります。前の依頼が終わってから、直してほしいことを 1 回のコメントにまとめて頼みます。
+- **動かせる人**: リポジトリの持ち主だけです。ほかの人のコメントや、`Generated by [Claude Code]` を含む文では動きません。`@claude` の前（コメントの先頭なら不要）と後ろには空白を入れます（後ろは改行や `.`・`,`・`!`・`?`・`;`・`:` でもよい）。無いと `Check the mention` のステップが失敗します。
+- **動かないとき**: リポジトリの **Actions** の画面で **Claude**（`claude.yml`）の実行の一覧を開き、コメントした時刻の実行を見ます。灰色（Skipped）は、条件に合わず動かなかった実行です（Claude 自身のコメントでも増えます）。
+- **トークンの作り直し**: 赤（失敗）で、トークンが違う・期限が切れているときは、Claude Code の入ったターミナルで `claude setup-token` を実行して新しいトークンを表示し、リポジトリの **Settings** → **Secrets and variables** → **Actions** の `CLAUDE_CODE_OAUTH_TOKEN` を新しい値に更新します。トークンはチャットや Issue に貼りません。

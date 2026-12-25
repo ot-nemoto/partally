@@ -1,8 +1,11 @@
+import { CognitoIdentityProviderClient } from "@aws-sdk/client-cognito-identity-provider";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { S3Client } from "@aws-sdk/client-s3";
+import { SESv2Client } from "@aws-sdk/client-sesv2";
 import { SFNClient, StartExecutionCommand } from "@aws-sdk/client-sfn";
 import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
+import { type AdminMailLogin, CognitoMailLogin } from "./admin-mail-login.js";
 import { DynamoRepository } from "./dynamo-repository.js";
 import { S3PhotoStorage } from "./photo-storage.js";
 import type { RoundTimerInput } from "./round-timer.js";
@@ -30,6 +33,16 @@ export function createRepository(): DynamoRepository {
 
 export function createPhotoStorage(): S3PhotoStorage {
   return new S3PhotoStorage(new S3Client({}), requireEnv("PHOTO_BUCKET"), requireEnv("DISTRIBUTION_ID"));
+}
+
+/** 管理者のメールのパスコードでのログイン（#502） */
+export function createMailLogin(): AdminMailLogin {
+  return new CognitoMailLogin({
+    cognito: new CognitoIdentityProviderClient({}),
+    ses: new SESv2Client({}),
+    userPoolId: requireEnv("USER_POOL_ID"),
+    clientId: requireEnv("USER_POOL_CLIENT_ID"),
+  });
 }
 
 /** 見張りを始める依頼を待つ上限。ラウンドの「開始」の応答を、いつまでも待たせない */

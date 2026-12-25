@@ -1,3 +1,4 @@
+import type { AdminMeResponse } from "@partally/shared";
 import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 // ADMIN と見出し（PageTitle）の英字の書体。同じオリジンから配信し（外部への通信で表示を待たせない）、
@@ -11,11 +12,12 @@ import { LanguageSwitch, useT } from "../../i18n";
 export function AdminLayout() {
   const navigate = useNavigate();
   const t = useT();
-  const [ready, setReady] = useState(false);
+  const [me, setMe] = useState<AdminMeResponse>();
+  const ready = me !== undefined;
 
   useEffect(() => {
-    api("GET", "/admin/me")
-      .then(() => setReady(true))
+    api<AdminMeResponse>("GET", "/admin/me")
+      .then(setMe)
       .catch(() => navigate("/admin/login", { replace: true }));
   }, [navigate]);
 
@@ -27,6 +29,9 @@ export function AdminLayout() {
   // 固定したヘッダーの高さを CSS 変数にし、その下に固定する行（Settings の保存・推移の再生）の位置を合わせる
   const headerRef = useRef<HTMLElement>(null);
   useHeightVar(headerRef, "--admin-header-height", ready);
+
+  // デプロイの途中で、まだ前の版の API が admin の無い応答を返しても、画面を壊さない
+  const primary = me?.admin?.role === "primary";
 
   if (!ready) return <main className="page muted">{t("読み込み中…", "Loading…")}</main>;
 
@@ -40,13 +45,13 @@ export function AdminLayout() {
         <strong className="admin-brand gradient-title" lang="en">
           ADMIN
         </strong>
-        <AdminNav className="admin-nav-inline" />
+        <AdminNav className="admin-nav-inline" primary={primary} />
         <LanguageSwitch className="admin-lang admin-lang-inline" />
         <button type="button" className="link" onClick={logout}>
           {t("ログアウト", "Log out")}
         </button>
       </header>
-      <AdminNav className="admin-nav-below" />
+      <AdminNav className="admin-nav-below" primary={primary} />
       {/* スマホ幅では、言語の切り替えをメニューの下に置く（ヘッダーの 1 段目に収まらないため） */}
       <div className="admin-lang-row">
         <LanguageSwitch className="admin-lang" />
@@ -58,7 +63,8 @@ export function AdminLayout() {
   );
 }
 
-function AdminNav({ className }: { className: string }) {
+/** primary: 管理者の登録・削除は、プライマリー管理者にだけ見せる（#502） */
+function AdminNav({ className, primary }: { className: string; primary: boolean }) {
   return (
     <nav className={`admin-nav ${className}`} lang="en">
       <NavLink to="/admin/tokens">QR</NavLink>
@@ -72,6 +78,7 @@ function AdminNav({ className }: { className: string }) {
       <NavLink to="/admin/schedule">Schedule</NavLink>
       <NavLink to="/admin/settings">Setting</NavLink>
       <NavLink to="/admin/data">Data</NavLink>
+      {primary && <NavLink to="/admin/admins">Admin</NavLink>}
     </nav>
   );
 }

@@ -1,11 +1,12 @@
 import { PHOTO_PENDING_MAX, PHOTO_UPLOAD_MAX_PER_WINDOW, PHOTO_UPLOAD_WINDOW_MS } from "@partally/shared";
 import { beforeEach, describe, expect, it } from "vitest";
+import { FakeMailLogin } from "./admin-mail-login.js";
 import { createApp } from "./app.js";
 import { ingestUpload } from "./ingest.js";
 import { MemoryRepository } from "./memory-repository.js";
 import { MemoryPhotoStorage } from "./memory-storage.js";
 import { DEFAULT_SETTINGS } from "./repository.js";
-import { ADMIN_PASSWORD, type Client, createClient, jpegBytes, testSigner } from "./test-support.js";
+import { type Client, createAdminClient, createClient, jpegBytes, testSigner } from "./test-support.js";
 
 /** 区切りの始まり（10 分の区切りにそろった時刻） */
 const WINDOW_START = Date.parse("2026-11-24T10:00:00.000Z");
@@ -26,7 +27,7 @@ describe("写真のアップロードの上限", () => {
       storage,
       signer: testSigner,
       sessionSecret: "test-secret",
-      adminPassword: ADMIN_PASSWORD,
+      mailLogin: new FakeMailLogin("123456"),
       secureCookies: true,
       now: () => new Date(nowMs),
       newId: () => `ID${String(++id).padStart(4, "0")}`,
@@ -34,8 +35,7 @@ describe("写真のアップロードの上限", () => {
   });
 
   async function participant() {
-    const admin = createClient(app);
-    await admin("POST", "/api/admin/login", { password: ADMIN_PASSWORD });
+    const admin = await createAdminClient(app, repo);
     const { tokens } = (await admin("POST", "/api/admin/tokens", { count: 1 })).body;
     const request = createClient(app);
     await request("POST", "/api/auth/register", { token: tokens[0].token, name: "田中", pin: "1234" });

@@ -8,6 +8,10 @@ import {
   ScanCommand,
   type ScanCommandOutput,
 } from "@aws-sdk/lib-dynamodb";
+import { RECOVERY_CODE_MIN_LENGTH } from "@partally/shared";
+import { ADMIN_PK } from "./dynamo-repository.js";
+import type { Repository } from "./repository.js";
+import { hashSecretId } from "./session.js";
 
 /** 初期化 Lambda の呼び出しに必ず含める値。誤った呼び出しで消さないための合言葉 */
 export const RESET_CONFIRMATION = "delete-all-partally-data";
@@ -17,6 +21,31 @@ export const RESET_CONFIRMATION = "delete-all-partally-data";
  * 初期化と同じ Lambda で行う（GitHub Actions のロールに、ほかの関数を呼ぶ権限を足さずに済むため）。ほかのデータは消さない
  */
 export const UNLOCK_ADMIN_LOGIN_ACTION = "unlock-admin-login";
+
+/** デプロイの CI が、プライマリー管理者のメールアドレスを登録する呼び出しの値（`{"action": "...", "email": "..."}`。#502） */
+export const SET_PRIMARY_ADMIN_ACTION = "set-primary-admin";
+
+/** Recover admin login ワークフローが、復旧用のコードを 1 時間、1 回だけ使えるようにする呼び出しの値（`{"action": "...", "code": "..."}`。#505） */
+export const ENABLE_RECOVERY_ACTION = "enable-admin-recovery";
+
+/** 復旧用のコードを使える長さ */
+export const RECOVERY_TTL_MS = 60 * 60 * 1000;
+
+/** 復旧用のコードを、決めた間だけ使えるようにする。短いコードと、入る先のプライマリー管理者がいないときは断る */
+export async function enableRecovery(
+  repo: Pick<Repository, "putAdminRecovery" | "listAdmins">,
+  code: unknown,
+  now: Date,
+) {
+  if (typeof code !== "string" || code.trim().length < RECOVERY_CODE_MIN_LENGTH)
+    throw new Error(`復旧用のコードは ${RECOVERY_CODE_MIN_LENGTH} 文字以上にしてください`);
+  if (!(await repo.listAdmins()).some((admin) => admin.role === "primary"))
+    throw new Error("プライマリー管理者が登録されていません。デプロイの「Set primary admin」を成功させてください");
+  await repo.putAdminRecovery({
+    codeHash: hashSecretId(code.trim()),
+    expiresAt: Math.floor((now.getTime() + RECOVERY_TTL_MS) / 1000),
+  });
+}
 
 export interface ResetDeps {
   ddb: DynamoDBDocumentClient;
@@ -40,7 +69,7 @@ const MAX_PASSES = 3;
 
 /**
  * 本番データをすべて消して、デプロイ直後の状態に戻す（参加者・QR・写真・お気に入り・クイズ・景品・スケジュール・設定）。
- * SSM の鍵とインフラは残す。GitHub Actions の Reset ワークフローから呼ぶ
+ * SSM の鍵とインフラ、管理者の一覧（管理画面に入れなくならないように。#502）は残す。GitHub Actions の Reset ワークフローから呼ぶ
  */
 export async function resetAll(deps: ResetDeps, confirmation: unknown): Promise<ResetResult> {
   if (confirmation !== RESET_CONFIRMATION) throw new Error("確認用の値が違うため、初期化しませんでした");
@@ -80,7 +109,9 @@ async function deleteAllItems(deps: ResetDeps): Promise<number> {
         ExclusiveStartKey,
       }),
     );
-    const keys = (page.Items ?? []).map((item) => ({ PK: item.PK, SK: item.SK }));
+    const keys = (page.Items ?? [])
+      .filter((item) => item.PK !== ADMIN_PK)
+      .map((item) => ({ PK: item.PK, SK: item.SK }));
     for (let i = 0; i < keys.length; i += BATCH_WRITE_MAX) {
       await batchDelete(deps, keys.slice(i, i + BATCH_WRITE_MAX));
     }

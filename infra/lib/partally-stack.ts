@@ -6,6 +6,7 @@ import {
   CfnOutput,
   CustomResource,
   aws_cloudfront as cloudfront,
+  aws_cognito as cognito,
   custom_resources as cr,
   Duration,
   aws_dynamodb as dynamodb,
@@ -31,8 +32,6 @@ import { contentSecurityPolicy } from "./csp.js";
 export { contentSecurityPolicy };
 
 export interface PartallyStackProps extends StackProps {
-  /** 管理者パスワードを保存した SSM SecureString の名前（デプロイの CI が GitHub の Secret から書き込む） */
-  adminPasswordParam: string;
   /** セッション署名鍵を保存した SSM SecureString の名前（デプロイ前に作成しておく） */
   sessionSecretParam: string;
   /** CloudFront 署名用の秘密鍵を保存する SSM SecureString の名前（デプロイ時に自動作成） */
@@ -44,6 +43,10 @@ export interface PartallyStackProps extends StackProps {
    * 省くと使えない
    */
   openAsParticipant?: boolean;
+  /**
+   * 管理者のパスコードのメールの送信元（#502）。SES で検証済みのアドレスにする（検証していないとデプロイが失敗する）。
+   */
+  mailFrom: string;
   /** 指定すると月額予算アラートをこのアドレスへ送る */
   budgetEmail?: string;
   /** 月額予算アラートの閾値（USD） */
@@ -58,7 +61,7 @@ export const ORIGIN_VERIFY_HEADER = "X-Origin-Verify";
 export const allowsOpenAsParticipant = (deployEnv: string | undefined) => deployEnv === "develop";
 
 /** 管理者のログインの API（Hono の basePath "/api" を含む、CloudFront から API Gateway に届くパス） */
-const ADMIN_LOGIN_PATH = "/api/admin/login";
+const ADMIN_LOGIN_PATHS = ["/api/admin/login/code", "/api/admin/login/verify", "/api/admin/login/recovery"];
 
 /** 初期化 Lambda の関数名。GitHub Actions のロールの権限（infra/github-oidc.yaml）と Reset ワークフローで同じ名前を使う */
 export const RESET_FUNCTION_NAME = "partally-reset";
@@ -162,11 +165,6 @@ export class PartallyStack extends Stack {
     const sessionSecret = ssm.StringParameter.fromSecureStringParameterAttributes(this, "SessionSecret", {
       parameterName: props.sessionSecretParam,
     });
-    // 管理者パスワードは値をテンプレート・環境変数に入れず、Lambda が SSM から読む
-    const adminPassword = ssm.StringParameter.fromSecureStringParameterAttributes(this, "AdminPassword", {
-      parameterName: props.adminPasswordParam,
-    });
-
     const httpApi = new apigw.HttpApi(this, "HttpApi", { createDefaultStage: false });
     const apiStage = new apigw.HttpStage(this, "DefaultStage", {
       httpApi,
@@ -317,7 +315,6 @@ function handler(event) {
       timeout: Duration.seconds(10),
       environment: {
         ...commonEnv,
-        ADMIN_PASSWORD_PARAM: props.adminPasswordParam,
         SESSION_SECRET_PARAM: props.sessionSecretParam,
         CLOUDFRONT_PRIVATE_KEY_PARAM: props.cloudfrontPrivateKeyParam,
         ORIGIN_VERIFY_PARAM: props.originVerifyParam,
@@ -334,7 +331,6 @@ function handler(event) {
     table.grantReadWriteData(apiFunction);
     roundTimer.grantStartExecution(apiFunction);
     sessionSecret.grantRead(apiFunction);
-    adminPassword.grantRead(apiFunction);
     // 署名付き POST はこの関数の権限で S3 に書き込まれる
     photoBucket.grantReadWrite(apiFunction);
     photoBucket.grantDelete(apiFunction);
@@ -353,6 +349,9 @@ function handler(event) {
       new iam.PolicyStatement({ actions: ["ssm:GetParameter"], resources: [originVerifyParamArn] }),
     );
 
+    const mailLogin = this.createMailLogin(props.mailFrom);
+    mailLogin.attach(apiFunction);
+
     // 関数がディストリビューション ID を参照するため、HTTP API とは別にルートを作る
     const apiIntegration = new integrations.HttpLambdaIntegration("ApiIntegration", apiFunction);
     new apigw.HttpRoute(httpApi, "DefaultRoute", {
@@ -361,19 +360,22 @@ function handler(event) {
       integration: apiIntegration,
     });
     // 管理者のログインだけは別のルートにして、低い上限（毎秒 5 回・一度に 10 回）を付ける。
-    // ステージ全体の上限は参加者の一斉の答えに合わせて高くしたので、パスワードの総当たりはこちらで抑える
-    const adminLoginRoute = new apigw.HttpRoute(httpApi, "AdminLoginRoute", {
-      httpApi,
-      routeKey: apigw.HttpRouteKey.with(ADMIN_LOGIN_PATH, apigw.HttpMethod.POST),
-      integration: apiIntegration,
-    });
+    // ステージ全体の上限は参加者の一斉の答えに合わせて高くしたので、パスコード・復旧用のコードの総当たりはこちらで抑える
+    const adminLoginRoutes = ADMIN_LOGIN_PATHS.map(
+      (routePath, i) =>
+        new apigw.HttpRoute(httpApi, ["AdminLoginCodeRoute", "AdminLoginVerifyRoute", "AdminLoginRecoveryRoute"][i]!, {
+          httpApi,
+          routeKey: apigw.HttpRouteKey.with(routePath, apigw.HttpMethod.POST),
+          integration: apiIntegration,
+        }),
+    );
     const cfnStage = apiStage.node.defaultChild as apigw.CfnStage;
     // RouteSettings はそのまま CloudFormation に渡る JSON なので、項目名は CloudFormation の書き方（先頭が大文字）にする
-    cfnStage.routeSettings = {
-      [`POST ${ADMIN_LOGIN_PATH}`]: { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 10 },
-    };
+    cfnStage.routeSettings = Object.fromEntries(
+      ADMIN_LOGIN_PATHS.map((p) => [`POST ${p}`, { ThrottlingRateLimit: 5, ThrottlingBurstLimit: 10 }]),
+    );
     // ルートの設定は、そのルートができてから付ける（無いルートの設定はデプロイで失敗する）
-    apiStage.node.addDependency(adminLoginRoute);
+    apiStage.node.addDependency(...adminLoginRoutes);
 
     const ingestFunction = new nodejs.NodejsFunction(this, "PhotoIngestFunction", {
       entry: path("../../api/src/ingest-lambda.ts"),
@@ -415,6 +417,8 @@ function handler(event) {
       }),
     });
     table.grantReadWriteData(resetFunction);
+    // デプロイの CI が、プライマリー管理者をこの関数で登録する
+    mailLogin.attach(resetFunction);
     // 写真の中身は読まず、一覧と削除だけを許可する
     resetFunction.addToRolePolicy(
       new iam.PolicyStatement({ actions: ["s3:ListBucket"], resources: [photoBucket.bucketArn] }),
@@ -474,5 +478,55 @@ function handler(event) {
     new CfnOutput(this, "AdminUrl", { value: `https://${distribution.distributionDomainName}/admin` });
     new CfnOutput(this, "TableName", { value: table.tableName });
     new CfnOutput(this, "PhotoBucketName", { value: photoBucket.bucketName });
+  }
+
+  /**
+   * 管理者のメールのパスコードでのログイン（#502）。Cognito がパスコードを作って SES で送り、確かめる。
+   * 誰が管理者かは DynamoDB が正で、ここには「パスコードを送る相手」だけを置く
+   */
+  private createMailLogin(mailFrom: string) {
+    const userPool = new cognito.UserPool(this, "AdminUserPool", {
+      // メールのパスコードには Essentials 以上のプランが要る
+      featurePlan: cognito.FeaturePlan.ESSENTIALS,
+      selfSignUpEnabled: false,
+      signInAliases: { email: true },
+      signInCaseSensitive: false,
+      standardAttributes: { email: { required: true, mutable: false } },
+      // パスワードは Cognito の仕様で外せない。誰にも知らせない乱数を入れておく（api/src/admin-mail-login.ts）
+      signInPolicy: { allowedFirstAuthFactors: { password: true, emailOtp: true } },
+      accountRecovery: cognito.AccountRecovery.NONE,
+      mfa: cognito.Mfa.OFF,
+      // メールのパスコードは、SES からの送信でだけ使える
+      email: cognito.UserPoolEmail.withSES({ fromEmail: mailFrom, fromName: "partally", sesRegion: this.region }),
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    const client = userPool.addClient("AdminWebClient", {
+      authFlows: { user: true },
+      preventUserExistenceErrors: true,
+      // パスコードの期限。api/src/routes/auth.ts の ADMIN_CODE_MAX_AGE と同じ
+      authSessionValidity: Duration.minutes(10),
+      // OAuth の画面は使わない
+      disableOAuth: true,
+    });
+    return {
+      attach: (fn: lambda.Function) => {
+        fn.addEnvironment("USER_POOL_ID", userPool.userPoolId);
+        fn.addEnvironment("USER_POOL_CLIENT_ID", client.userPoolClientId);
+        userPool.grant(
+          fn,
+          "cognito-idp:AdminCreateUser",
+          "cognito-idp:AdminSetUserPassword",
+          "cognito-idp:AdminDeleteUser",
+        );
+        // SES がサンドボックスの間、登録した人に確認メールを送る（確認済みのアドレスは消さない）
+        fn.addToRolePolicy(new iam.PolicyStatement({ actions: ["ses:GetAccount"], resources: ["*"] }));
+        fn.addToRolePolicy(
+          new iam.PolicyStatement({
+            actions: ["ses:GetEmailIdentity", "ses:CreateEmailIdentity", "ses:DeleteEmailIdentity"],
+            resources: [this.formatArn({ service: "ses", resource: "identity", resourceName: "*" })],
+          }),
+        );
+      },
+    };
   }
 }

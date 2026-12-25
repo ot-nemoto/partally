@@ -2,9 +2,10 @@ import type { ApiErrorCode } from "@partally/shared";
 import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { z } from "zod";
-import type { UserRecord } from "./repository.js";
+import type { AdminRecord, UserRecord } from "./repository.js";
 
-export type Env = { Variables: { user: UserRecord } };
+/** user は参加者の API、admin は管理者の API（ログインの前に呼ぶものを除く）でだけ入る */
+export type Env = { Variables: { user: UserRecord; admin: AdminRecord } };
 
 export function fail(c: Context, status: ContentfulStatusCode, error: ApiErrorCode, message?: string) {
   return c.json({ error, message }, status);

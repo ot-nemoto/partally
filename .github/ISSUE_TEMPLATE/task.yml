@@ -1,5 +1,5 @@
 name: 作業依頼
-description: 機能追加・修正などの作業。種類を選び、概要・作業内容・確認内容を必ず書く
+description: 機能追加・修正などの作業。種類を選び、目的・完了条件を必ず書く
 body:
   - type: dropdown
     id: kind
@@ -7,31 +7,33 @@ body:
       label: 種類
       description: 選んだ種類のラベルを、作った後に issue-kind-label.yml が Issue に付ける。enhancement のときだけリリースが minor になる
       options:
-        - "bug：不具合の修正（テスト・CI の不具合の修正を含む）"
+        - "fix：不具合の修正"
         - "enhancement：機能の追加・変更"
+        - "testing：テストの追加・修正"
         - "documentation：資料だけの変更"
+        - "ci：CI・GitHub Actions・Dependabot などの変更"
     validations:
       required: true
   - type: textarea
-    id: summary
+    id: purpose
     attributes:
-      label: 概要
-      description: 何のために、何をするか
+      label: 目的
+      description: なぜこの作業が必要か、何をするか
     validations:
       required: true
   - type: textarea
-    id: work
+    id: done
     attributes:
-      label: 作業内容
-      description: 変更する内容と方針
-      placeholder: "- "
+      label: 完了条件
+      description: 何ができたら完了か
+      placeholder: "- [ ] "
     validations:
       required: true
   - type: textarea
     id: verification
     attributes:
-      label: 確認内容
-      description: 何を、どうやって確かめるか（テスト・lint・型チェック・ブラウザでの動作確認など）
-      placeholder: "- "
+      label: 確認事項
+      description: 対応後に、何を、どうやって確かめるか（ブラウザでの動作確認など）。分からなければ空のままでよい（方針を決めるときに書き足す）
+      placeholder: "- [ ] "
     validations:
-      required: true
+      required: false

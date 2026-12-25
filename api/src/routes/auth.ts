@@ -1,6 +1,9 @@
 import {
+  type AdminCodeResponse,
   type AdminMeResponse,
-  adminLoginRequestSchema,
+  adminCodeLoginRequestSchema,
+  adminCodeRequestSchema,
+  adminRecoveryLoginRequestSchema,
   isPinLocked,
   PIN_MAX_FAILURES,
   qrLoginRequestSchema,
@@ -10,16 +13,24 @@ import {
   tokenSchema,
 } from "@partally/shared";
 import type { Context, Hono } from "hono";
-import { deleteCookie, setCookie } from "hono/cookie";
-import { adminLoginAttempt, adminLoginWindow, viewerAddress } from "../admin-login-limit.js";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { adminCodeAttempt, adminLoginAttempt, adminLoginWindow, viewerAddress } from "../admin-login-limit.js";
 import { toRules } from "../dto.js";
 import { type Env, fail, parseBody } from "../http.js";
 import { hashPin, verifyPin } from "../pin.js";
-import { EpithetTakenError, TokenNotAvailableError, type UserRecord } from "../repository.js";
-import { ADMIN_SESSION_MAX_AGE, type AdminSession, safeEqual, sign } from "../session.js";
+import {
+  type AdminLoginAttempt,
+  type AdminRecord,
+  EpithetTakenError,
+  TokenNotAvailableError,
+  type UserRecord,
+} from "../repository.js";
+import { ADMIN_SESSION_MAX_AGE, hashSecretId, isSecretId, newSecretId, safeEqual } from "../session.js";
 import { ADMIN_COOKIE, ADMIN_COOKIE_PATH, type AppContext, USER_COOKIE } from "./context.js";
 
 const EPITHET_ATTEMPTS = 10;
+/** パスコードの期限（秒）。Cognito 側の期限（infra の authSessionValidity）と同じ */
+const ADMIN_CODE_MAX_AGE = 10 * 60;
 
 /**
  * 送られたトークンが、文字列だが形の違うものか（読み取りが途中で切れた QR や、打ち間違えた URL）。
@@ -36,8 +47,7 @@ export function registerAuthRoutes(app: Hono<Env>, ctx: AppContext) {
   const {
     openAsParticipant,
     repo,
-    adminPassword,
-    adminKey,
+    mailLogin,
     secureCookies,
     now,
     rand,
@@ -225,38 +235,131 @@ export function registerAuthRoutes(app: Hono<Env>, ctx: AppContext) {
     return c.json({ user: await participantUser(user, settings), rules: toRules(settings, end) });
   });
 
-  app.post("/admin/login", async (c) => {
-    const body = await parseBody(c, adminLoginRequestSchema);
-    if (!body.ok) return body.response;
-
-    // 試す前に数える。続けて間違えて上限に達していたら、区切りが終わるまで断る
+  /** 試す前に数える。上限に達していたら、断る応答を返す（区切りが終わるまで。合っていても断る） */
+  const lockedOut = async (c: Context<Env>, attemptOf: (window: string) => AdminLoginAttempt) => {
     const { window, endsAt } = adminLoginWindow(now());
-    const source = viewerAddress(c);
-    if (!(await repo.reserveAdminLoginAttempt(adminLoginAttempt(window, source)))) {
-      const seconds = Math.max(1, Math.ceil((endsAt.getTime() - now().getTime()) / 1000));
-      c.header("Retry-After", String(seconds));
-      return fail(c, 429, "login_locked", `あと ${Math.ceil(seconds / 60)} 分`);
-    }
-    if (!safeEqual(body.data.password, adminPassword)) return fail(c, 401, "unauthorized");
-    await repo.releaseAdminLoginAttempt(window, source);
+    if (await repo.reserveAdminLoginAttempt(attemptOf(window))) return undefined;
+    const seconds = Math.max(1, Math.ceil((endsAt.getTime() - now().getTime()) / 1000));
+    c.header("Retry-After", String(seconds));
+    return fail(c, 429, "login_locked", `あと ${Math.ceil(seconds / 60)} 分`);
+  };
 
-    const session: AdminSession = { adm: true, iat: nowSeconds() };
-    setCookie(c, ADMIN_COOKIE, sign(session, adminKey), {
+  /** 管理者としてログインさせる。attempts は、このログインで数えた回数（全体の回数から引く） */
+  const startAdminSession = async (c: Context<Env>, admin: AdminRecord, source: string, attempts: number) => {
+    await repo.releaseAdminLoginAttempt(adminLoginWindow(now()).window, source, attempts);
+    await dropAdminSession(c);
+    const id = newSecretId();
+    await repo.putAdminSession(hashSecretId(id), {
+      email: admin.email,
+      adminId: admin.adminId,
+      expiresAt: nowSeconds() + ADMIN_SESSION_MAX_AGE,
+    });
+    setCookie(c, ADMIN_COOKIE, id, {
       httpOnly: true,
       secure: secureCookies,
       sameSite: "Strict",
       path: ADMIN_COOKIE_PATH,
       maxAge: ADMIN_SESSION_MAX_AGE,
     });
+  };
+
+  /** 管理者のセッションを、保存先からも消す */
+  const dropAdminSession = async (c: Context) => {
+    const cookie = getCookie(c, ADMIN_COOKIE);
+    if (isSecretId(cookie)) await repo.deleteAdminSession(hashSecretId(cookie));
+  };
+
+  // パスコードをメールで送る（#502）。登録の無いアドレスでも、送れなくても、同じ応答を返す
+  app.post("/admin/login/code", async (c) => {
+    const body = await parseBody(c, adminCodeRequestSchema);
+    if (!body.ok) return body.response;
+    const { email } = body.data;
+    const source = viewerAddress(c);
+    const locked =
+      (await lockedOut(c, (window) => adminLoginAttempt(window, source))) ??
+      (await lockedOut(c, (window) => adminCodeAttempt(window, email, source)));
+    if (locked) return locked;
+
+    // 応答の時間からも分からないよう、登録の有無を確かめずに、いつも送る処理を呼ぶ（無ければ Cognito は送らない）
+    const session = await mailLogin.sendCode(email);
+    const challenge = newSecretId();
+    await repo.putAdminChallenge(hashSecretId(challenge), {
+      email,
+      session,
+      expiresAt: nowSeconds() + ADMIN_CODE_MAX_AGE,
+    });
+    return c.json({ challenge } satisfies AdminCodeResponse);
+  });
+
+  app.post("/admin/login/verify", async (c) => {
+    const body = await parseBody(c, adminCodeLoginRequestSchema);
+    if (!body.ok) return body.response;
+    const source = viewerAddress(c);
+    const locked = await lockedOut(c, (window) => adminLoginAttempt(window, source));
+    if (locked) return locked;
+
+    const key = hashSecretId(body.data.challenge);
+    const challenge = await repo.getAdminChallenge(key);
+    if (!challenge || challenge.expiresAt <= nowSeconds()) return fail(c, 401, "login_code_expired");
+    const { email, session } = challenge;
+    const result = session ? await mailLogin.verifyCode({ email, code: body.data.code, session }) : "mismatch";
+    const admin = await repo.getAdmin(email);
+    // 登録の無いアドレスと、送れなかったときも「違う」と答える（登録の有無が分からないように）
+    // 何度も間違えて Cognito が受け付けなくなったとき（expired）も、登録の無いアドレスと応答を変えない
+    if (!admin || result !== "ok") return fail(c, 401, "login_code_invalid");
+    // パスコードは 1 回だけ使える
+    if (!(await repo.takeAdminChallenge(key))) return fail(c, 401, "login_code_expired");
+
+    // 届いたパスコードを入れられたので、本人がこのアドレスのメールを受け取れると確かめられた
+    if (admin.status === "pending" && !(await repo.activateAdmin(email, admin.adminId, now().toISOString())))
+      return fail(c, 401, "login_code_expired");
+
+    // 本人が入れたので、このアドレスへの送信の回数も数え直す
+    const { window } = adminLoginWindow(now());
+    const sent = adminCodeAttempt(window, email, source);
+    await repo.releaseAdminLoginAttempt(sent.window, sent.source, 1);
+    // 送信と確認の 2 回分
+    await startAdminSession(c, admin, source, 2);
     return c.json({});
   });
 
-  app.post("/admin/logout", (c) => {
+  // メールが届かないときの復旧（#505）。GitHub Actions で使えるようにした間だけ、プライマリー管理者として入れる
+  app.post("/admin/login/recovery", async (c) => {
+    const body = await parseBody(c, adminRecoveryLoginRequestSchema);
+    if (!body.ok) return body.response;
+    const source = viewerAddress(c);
+    const locked = await lockedOut(c, (window) => adminLoginAttempt(window, source));
+    if (locked) return locked;
+
+    const recovery = await repo.getAdminRecovery();
+    const valid =
+      recovery !== undefined &&
+      recovery.expiresAt > nowSeconds() &&
+      safeEqual(hashSecretId(body.data.code), recovery.codeHash);
+    const admin = valid ? (await repo.listAdmins()).find((a) => a.role === "primary") : undefined;
+    // 使えるようにしていないのか、コードが違うのかは答えない
+    if (!recovery || !admin) return fail(c, 401, "recovery_code_invalid");
+    // 1 回だけ使える（人に見られたコードで、後から入られないように）
+    if (!(await repo.takeAdminRecovery(recovery.codeHash))) return fail(c, 401, "recovery_code_invalid");
+    // 使われたことに気づけるよう、記録に残す（アドレスとコードは残さない）
+    console.log(JSON.stringify({ adminRecoveryLogin: true }));
+    await startAdminSession(c, admin, source, 1);
+    return c.json({});
+  });
+
+  app.post("/admin/logout", async (c) => {
+    await dropAdminSession(c);
     deleteCookie(c, ADMIN_COOKIE, { path: ADMIN_COOKIE_PATH, secure: secureCookies });
     return c.json({});
   });
 
-  app.get("/admin/me", (c) => c.json((openAsParticipant ? { openAsParticipant: true } : {}) satisfies AdminMeResponse));
+  app.get("/admin/me", (c) => {
+    const { email, role } = c.get("admin");
+    return c.json({
+      ...(openAsParticipant ? { openAsParticipant: true } : {}),
+      admin: { email, role },
+    } satisfies AdminMeResponse);
+  });
 
   // この端末で、その参加者としてログインする（デバッグ用。#438）。暗証番号を聞かないので、使える環境でだけ受ける
   app.post("/admin/users/:userId/open", async (c) => {

@@ -5,7 +5,13 @@ import { DeleteObjectsCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/c
 import { BatchWriteCommand, DynamoDBDocumentClient, ScanCommand } from "@aws-sdk/lib-dynamodb";
 import { mockClient } from "aws-sdk-client-mock";
 import { beforeEach, describe, expect, it } from "vitest";
-import { RESET_CONFIRMATION, resetAll, UNLOCK_ADMIN_LOGIN_ACTION } from "./reset.js";
+import {
+  ENABLE_RECOVERY_ACTION,
+  RESET_CONFIRMATION,
+  resetAll,
+  SET_PRIMARY_ADMIN_ACTION,
+  UNLOCK_ADMIN_LOGIN_ACTION,
+} from "./reset.js";
 
 const ddb = mockClient(DynamoDBDocumentClient);
 const s3 = mockClient(S3Client);
@@ -82,6 +88,19 @@ describe("resetAll", () => {
     expect(ddb.commandCalls(ScanCommand)).toHaveLength(3);
   });
 
+  it("管理者の一覧は消さない。管理者のセッションは消す（#502）", async () => {
+    const session = { PK: "ADMIN_SESSION#hash", SK: "META" };
+    const admin = { PK: "ADMIN", SK: "a@example.com" };
+    ddb
+      .on(ScanCommand)
+      .resolvesOnce({ Items: [admin, session] })
+      .resolves({ Items: [admin] });
+    s3.on(ListObjectsV2Command).resolves({ Contents: [] });
+    expect(await resetAll(deps, RESET_CONFIRMATION)).toEqual({ items: 1, objects: 0 });
+    const batches = ddb.commandCalls(BatchWriteCommand).map((c) => c.args[0].input.RequestItems!.table!);
+    expect(batches).toEqual([[{ DeleteRequest: { Key: session } }]]);
+  });
+
   it("未処理で返ってきたアイテムは再送する", async () => {
     ddb
       .on(ScanCommand)
@@ -116,6 +135,16 @@ describe("resetAll", () => {
     expect(ddb.calls()).toHaveLength(0);
     expect(s3.calls()).toHaveLength(0);
     expect(cloudfront.calls()).toHaveLength(0);
+  });
+
+  it("デプロイの CI は、プライマリー管理者の登録の action の値で呼ぶ", () => {
+    const workflow = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
+    expect(workflow).toContain(`"action":"${SET_PRIMARY_ADMIN_ACTION}"`);
+  });
+
+  it("Recover admin login ワークフローは、復旧用のコードの action の値で呼ぶ", () => {
+    const workflow = readFileSync(new URL("../../.github/workflows/recover-admin-login.yml", import.meta.url), "utf8");
+    expect(workflow).toContain(`"action":"${ENABLE_RECOVERY_ACTION}"`);
   });
 
   it("Unlock admin login ワークフローは、解除の action の値で呼ぶ", () => {

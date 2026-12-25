@@ -1,4 +1,6 @@
 import {
+  type AdminRole,
+  type AdminStatus,
   type ChallengeRole,
   type ChallengeVerdict,
   type GameFormat,
@@ -339,6 +341,44 @@ export interface GameAnswerExpectation {
   staleBefore?: string | undefined;
 }
 
+/** 管理者（#502）。メールアドレスは小文字にそろえたもので、重ならない */
+export interface AdminRecord {
+  /** 削除して登録し直すと変わる（前の登録のセッションを使えなくするため） */
+  adminId: string;
+  email: string;
+  role: AdminRole;
+  status: AdminStatus;
+  createdAt: string;
+  activatedAt?: string | undefined;
+}
+
+/** 一覧の順（プライマリー管理者が先、あとは登録した順） */
+export const byAdminOrder = (a: AdminRecord, b: AdminRecord) =>
+  Number(b.role === "primary") - Number(a.role === "primary") || a.createdAt.localeCompare(b.createdAt);
+
+/** メールのパスコードでログインした管理者のセッション。キーは Cookie の値のハッシュ */
+export interface AdminSessionRecord {
+  email: string;
+  adminId: string;
+  /** 使えなくなる時刻（エポック秒。DynamoDB の TTL） */
+  expiresAt: number;
+}
+
+/** 送ったパスコードの確認待ち。キーは画面に渡した値のハッシュ */
+export interface AdminChallengeRecord {
+  email: string;
+  /** Cognito の確認に使う値。送れなかったときは無い（応答からは分からないようにする） */
+  session?: string | undefined;
+  expiresAt: number;
+}
+
+/** メールが届かないときに、プライマリー管理者として入るための復旧用のコード（#505） */
+export interface AdminRecoveryRecord {
+  /** コードのハッシュ。コードそのものは保存しない */
+  codeHash: string;
+  expiresAt: number;
+}
+
 /** 管理者のログインを 1 回試す分を数えるときの値（数え方は api/src/admin-login-limit.ts） */
 export interface AdminLoginAttempt {
   /** 数える区切り（区切りの始まりの時刻） */
@@ -509,11 +549,49 @@ export interface Repository {
    */
   reserveAdminLoginAttempt(attempt: AdminLoginAttempt): Promise<boolean>;
 
-  /** パスワードが合っていたとき。その接続元の回数を消し、全体の回数から 1 つ引く（全体は間違えた数だけを数える） */
-  releaseAdminLoginAttempt(window: string, source: string): Promise<void>;
+  /** ログインできたとき。その接続元の回数を消し、全体の回数から attempts を引く（全体は、ログインできなかった分だけを数える） */
+  releaseAdminLoginAttempt(window: string, source: string, attempts: number): Promise<void>;
 
   /** 管理者のログインの試行回数の記録をすべて消す（解除）。消した記録の数を返す */
   clearAdminLoginAttempts(): Promise<number>;
+
+  // ---- 管理者（#502）----
+
+  /** 管理者の一覧（プライマリー管理者が先、あとは登録した順） */
+  listAdmins(): Promise<AdminRecord[]>;
+
+  /** 直前の削除も必ず反映した値を読む */
+  getAdmin(email: string): Promise<AdminRecord | undefined>;
+
+  /** 管理者を登録する。同じアドレスが登録済みなら false */
+  addAdmin(admin: AdminRecord): Promise<boolean>;
+
+  /** 管理者を削除する。プライマリー管理者と、登録し直された（adminId が違う）人は消さずに false */
+  deleteAdmin(email: string, adminId: string): Promise<boolean>;
+
+  /** 本人がログインできたので「有効」にする。削除されていれば（adminId が違うときも）false */
+  activateAdmin(email: string, adminId: string, at: string): Promise<boolean>;
+
+  /**
+   * プライマリー管理者を決める。登録済みのアドレスなら、状態を残して役割だけを変える（無ければ adminId で登録する）。
+   * ほかのプライマリー管理者は消し、消した人のアドレスを返す
+   */
+  setPrimaryAdmin(email: string, adminId: string, at: string): Promise<string[]>;
+
+  putAdminSession(id: string, session: AdminSessionRecord): Promise<void>;
+  getAdminSession(id: string): Promise<AdminSessionRecord | undefined>;
+  deleteAdminSession(id: string): Promise<void>;
+
+  /** 復旧用のコード（1 つだけ。置き直すと、前のものは使えなくなる。#505） */
+  putAdminRecovery(recovery: AdminRecoveryRecord): Promise<void>;
+  getAdminRecovery(): Promise<AdminRecoveryRecord | undefined>;
+  /** 復旧用のコードを使えなくする。そのコードの記録を消せたら true（同時に使ったとき、1 回だけ true） */
+  takeAdminRecovery(codeHash: string): Promise<boolean>;
+
+  putAdminChallenge(id: string, challenge: AdminChallengeRecord): Promise<void>;
+  getAdminChallenge(id: string): Promise<AdminChallengeRecord | undefined>;
+  /** 確認待ちを消す。消せたら true（同じパスコードを同時に使ったとき、1 回だけ true） */
+  takeAdminChallenge(id: string): Promise<boolean>;
 
   // ---- 写真 ----
 

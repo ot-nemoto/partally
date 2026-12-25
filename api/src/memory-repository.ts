@@ -1,6 +1,11 @@
 import type { ChallengeVerdict, GameStatus, PhotoStatus, Settings } from "@partally/shared";
 import {
+  type AdminChallengeRecord,
   type AdminLoginAttempt,
+  type AdminRecord,
+  type AdminRecoveryRecord,
+  type AdminSessionRecord,
+  byAdminOrder,
   type ChallengeJudgement,
   DEFAULT_SETTINGS,
   EpithetTakenError,
@@ -50,6 +55,10 @@ export class MemoryRepository implements Repository {
   private settings: Settings = { ...DEFAULT_SETTINGS };
   /** 管理者のログインの試行回数。キーは `${window}#ALL` と `${window}#SRC#${source}` */
   private adminLoginAttempts = new Map<string, number>();
+  private admins = new Map<string, AdminRecord>();
+  private adminSessions = new Map<string, AdminSessionRecord>();
+  private adminRecovery: AdminRecoveryRecord | undefined;
+  private adminChallenges = new Map<string, AdminChallengeRecord>();
   /** 写真のアップロード枠の発行数。キーは `${userId}#${window}` */
   private uploadSlots = new Map<string, number>();
   private labelCounter = 0;
@@ -156,10 +165,10 @@ export class MemoryRepository implements Repository {
     return true;
   }
 
-  async releaseAdminLoginAttempt(window: string, source: string) {
+  async releaseAdminLoginAttempt(window: string, source: string, attempts: number) {
     this.adminLoginAttempts.delete(`${window}#SRC#${source}`);
     const total = this.adminLoginAttempts.get(`${window}#ALL`) ?? 0;
-    if (total > 0) this.adminLoginAttempts.set(`${window}#ALL`, total - 1);
+    if (total >= attempts) this.adminLoginAttempts.set(`${window}#ALL`, total - attempts);
   }
 
   async reserveUploadSlot(userId: string, window: string, max: number) {
@@ -174,6 +183,85 @@ export class MemoryRepository implements Repository {
     const cleared = this.adminLoginAttempts.size;
     this.adminLoginAttempts.clear();
     return cleared;
+  }
+
+  async listAdmins() {
+    return [...this.admins.values()].sort(byAdminOrder).map(clone);
+  }
+
+  async getAdmin(email: string) {
+    return clone(this.admins.get(email));
+  }
+
+  async addAdmin(admin: AdminRecord) {
+    if (this.admins.has(admin.email)) return false;
+    this.admins.set(admin.email, clone(admin));
+    return true;
+  }
+
+  async deleteAdmin(email: string, adminId: string) {
+    const admin = this.admins.get(email);
+    if (admin?.adminId !== adminId || admin.role === "primary") return false;
+    return this.admins.delete(email);
+  }
+
+  async activateAdmin(email: string, adminId: string, at: string) {
+    const admin = this.admins.get(email);
+    if (admin?.adminId !== adminId) return false;
+    this.admins.set(email, { ...admin, status: "active", activatedAt: at });
+    return true;
+  }
+
+  async setPrimaryAdmin(email: string, adminId: string, at: string) {
+    const current: AdminRecord = this.admins.get(email) ?? {
+      adminId,
+      email,
+      role: "primary",
+      status: "pending",
+      createdAt: at,
+    };
+    const old = [...this.admins.values()].filter((a) => a.role === "primary" && a.email !== email).map((a) => a.email);
+    this.admins.set(email, { ...current, role: "primary" });
+    for (const e of old) this.admins.delete(e);
+    return old;
+  }
+
+  async putAdminSession(id: string, session: AdminSessionRecord) {
+    this.adminSessions.set(id, clone(session));
+  }
+
+  async getAdminSession(id: string) {
+    return clone(this.adminSessions.get(id));
+  }
+
+  async deleteAdminSession(id: string) {
+    this.adminSessions.delete(id);
+  }
+
+  async putAdminRecovery(recovery: AdminRecoveryRecord) {
+    this.adminRecovery = clone(recovery);
+  }
+
+  async getAdminRecovery() {
+    return clone(this.adminRecovery);
+  }
+
+  async takeAdminRecovery(codeHash: string) {
+    if (this.adminRecovery?.codeHash !== codeHash) return false;
+    this.adminRecovery = undefined;
+    return true;
+  }
+
+  async putAdminChallenge(id: string, challenge: AdminChallengeRecord) {
+    this.adminChallenges.set(id, clone(challenge));
+  }
+
+  async getAdminChallenge(id: string) {
+    return clone(this.adminChallenges.get(id));
+  }
+
+  async takeAdminChallenge(id: string) {
+    return this.adminChallenges.delete(id);
   }
 
   async unbindUser(userId: string, updatedAt: string) {

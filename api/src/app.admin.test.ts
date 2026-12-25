@@ -1,29 +1,27 @@
 import { describe, expect, it } from "vitest";
 import { prizeImageKey } from "./photo-storage.js";
-import { ADMIN_PASSWORD, createClient, useApiTest } from "./test-support.js";
+import { createClient, useApiTest } from "./test-support.js";
 
 describe("API", () => {
   const t = useApiTest();
 
   describe("管理者", () => {
-    async function adminClient() {
-      const request = createClient(t.app);
-      const login = await request("POST", "/api/admin/login", { password: ADMIN_PASSWORD });
-      expect(login.status).toBe(200);
-      expect(login.headers.getSetCookie()[0]).toMatch(/Path=\/api\/admin/);
-      return request;
-    }
+    const adminClient = () => t.adminClient();
 
-    it("パスワードが違えばログインできず、管理 API は 401", async () => {
-      const request = createClient(t.app);
-      expect((await request("POST", "/api/admin/login", { password: "wrong" })).status).toBe(401);
-      expect((await request("GET", "/api/admin/users")).status).toBe(401);
-      expect((await request("GET", "/api/admin/me")).status).toBe(401);
+    it("共有のパスワードのログインは無い（#505）。形の合わない Cookie では入れない", async () => {
+      expect((await createClient(t.app)("POST", "/api/admin/login", { password: "x" })).status).toBe(401);
+      for (const value of ["wrong", "eyJhZG0iOnRydWV9.sig", "A".repeat(43)]) {
+        const request = createClient(t.app, { admin_session: value });
+        expect((await request("GET", "/api/admin/me")).status).toBe(401);
+      }
     });
 
     it("ログインしていなければ、ログイン・ログアウト以外のすべての管理 API が 401（処理を何も行わない）", async () => {
       const adminRoutes = t.app.routes.filter(
-        (r) => r.method !== "ALL" && r.path.startsWith("/api/admin/") && !/\/(login|logout)$/.test(r.path),
+        (r) =>
+          r.method !== "ALL" &&
+          r.path.startsWith("/api/admin/") &&
+          !/\/(login\/code|login\/verify|login\/recovery|logout)$/.test(r.path),
       );
       expect(adminRoutes.length).toBeGreaterThan(30);
       const request = createClient(t.app);

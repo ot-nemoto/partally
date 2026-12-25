@@ -1,0 +1,72 @@
+name: Recover admin login
+
+# 管理者のパスコードのメールが届かないときに、復旧用のコード（Environment secrets の PARTALLY_RECOVERY_CODE）を 1 時間、
+# 1 回だけ使えるようにする。ログイン画面の「復旧用のコードでログイン」で入れると、プライマリー管理者として入れる（docs/setup.md）。
+# 手動実行のみ。選んだ Environment（develop / production）で動く。既定は develop
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 復旧する環境（develop：develop 用のアカウント、production：本番）
+        required: true
+        type: choice
+        options: [develop, production]
+        default: develop
+
+concurrency:
+  group: recover-admin-login-${{ inputs.environment }}
+  cancel-in-progress: false
+
+permissions:
+  id-token: write # OIDC で AWS のロールを引き受けるため
+  contents: read
+
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    env:
+      AWS_REGION: ap-northeast-1
+    steps:
+      - name: Check secrets
+        env:
+          TARGET: ${{ inputs.environment }}
+          HAS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN != '' }}
+          HAS_RECOVERY_CODE: ${{ secrets.PARTALLY_RECOVERY_CODE != '' }}
+        run: |
+          if [ "$HAS_ROLE_ARN" != "true" ]; then
+            echo "::error::${TARGET} の Environment secrets に AWS_ROLE_ARN を登録してください"
+            exit 1
+          fi
+          if [ "$HAS_RECOVERY_CODE" != "true" ]; then
+            echo "::error::${TARGET} の Environment secrets に PARTALLY_RECOVERY_CODE を登録してください（20 文字以上のランダムな値）"
+            exit 1
+          fi
+
+      # 認証の action（.github/actions/aws-oidc）を使うために取り出す
+      - uses: actions/checkout@v7
+
+      # ログにアカウント ID を割り出せる値を出さないため、configure-aws-credentials ではなく自前の action で認証する
+      - uses: ./.github/actions/aws-oidc
+        with:
+          role-arn: ${{ secrets.AWS_ROLE_ARN }}
+          region: ${{ env.AWS_REGION }}
+
+      # 関数名は infra/lib/partally-stack.ts、action の値は api/src/reset.ts の ENABLE_RECOVERY_ACTION と同じ。
+      # コードはコマンドの引数に置かず、自分だけが読める一時ファイルで渡す
+      - name: Enable recovery code
+        env:
+          RECOVERY_CODE: ${{ secrets.PARTALLY_RECOVERY_CODE }}
+        run: |
+          PAYLOAD="$RUNNER_TEMP/recovery.json"
+          RESULT="$RUNNER_TEMP/recovery-result.json"
+          trap 'rm -f "$PAYLOAD" "$RESULT"' EXIT
+          (umask 077 && jq -n --arg code "$RECOVERY_CODE" '{"action":"enable-admin-recovery","code":$code}' > "$PAYLOAD")
+          RESPONSE=$(aws lambda invoke --function-name partally-reset --cli-binary-format raw-in-base64-out \
+            --payload "file://$PAYLOAD" "$RESULT")
+          # 失敗時のエラーの詳細（ARN を含みうる）は公開ログに出さず、CloudWatch Logs で確かめる
+          if jq -e '.FunctionError' <<<"$RESPONSE" > /dev/null; then
+            echo "::error::復旧用のコードを使えるようにできませんでした（$(jq -r '.errorType // "Error"' "$RESULT")）。コードが 20 文字以上か、CI のデプロイの「Set primary admin」が成功しているかを確かめてください。詳細は CloudWatch Logs の ResetLogs"
+            exit 1
+          fi
+          echo "復旧用のコードを 1 時間、1 回だけ使えるようにしました。ログイン画面の「復旧用のコードでログイン」から入ってください"

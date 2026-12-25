@@ -65,10 +65,29 @@ export function errorMessage(e: unknown): string {
         // サーバの説明は「あと N 分」
         const minutes = detail && /\d+/.exec(detail)?.[0];
         if (en) {
-          return `Too many wrong passwords, so login is paused${minutes ? ` for ${minutes} more min` : ""}. Wait, try from another network, or run the "Unlock admin login" workflow.`;
+          return `Too many login attempts, so login is paused${minutes ? ` for ${minutes} more min` : ""}. Wait, try from another network, or run the "Unlock admin login" workflow.`;
         }
-        return `パスワードを続けて間違えたため、しばらくログインできません${detail ? `（${detail}）` : ""}。時間をおくか、別の回線から試すか、GitHub Actions の「Unlock admin login」で解除してください。`;
+        return `ログインを続けて試したため、しばらくログインできません${detail ? `（${detail}）` : ""}。時間をおくか、別の回線から試すか、GitHub Actions の「Unlock admin login」で解除してください。`;
       }
+      case "login_code_invalid":
+        return tr(
+          "パスコードが違うか、使えなくなっています。何度入れても通らないときは、もう一度送ってください。",
+          "That passcode is wrong or no longer valid. If it keeps failing, please send a new one.",
+        );
+      case "login_code_expired":
+        return tr(
+          "パスコードの期限が切れました。もう一度送ってください。",
+          "The passcode has expired. Please send a new one.",
+        );
+      case "recovery_code_invalid":
+        return tr(
+          "復旧用のコードが違うか、使える時間を過ぎています。",
+          "The recovery code is wrong or no longer active.",
+        );
+      case "admin_exists":
+        return tr("そのメールアドレスは登録済みです。", "That email address is already registered.");
+      case "forbidden":
+        return tr("この操作はできません。", "You don’t have permission to do this.");
       case "too_many_pending":
         return tr(
           "確認待ちの写真が多いため、幹事が確認するまで送れません。",

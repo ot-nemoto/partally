@@ -29,8 +29,59 @@ const RUN_ID = Date.now().toString(36).slice(-5);
 export function unique(name: string): string {
   return `${name} ${RUN_ID}`;
 }
-/** 管理者のパスワード（データの入った環境へ向けて流すときは環境変数で渡す） */
-export const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? "admin";
+/** ローカルのプライマリー管理者と、メールを送らずに通す決まったパスコード（api/src/dev.ts） */
+export const LOCAL_ADMIN = { email: "primary@example.com", code: "123456", recoveryCode: "local-recovery-code-1234" };
+
+/**
+ * デプロイした環境の管理者の Cookie。メールは受け取れないので、DynamoDB にプライマリー管理者のセッションを直接作る
+ * （その環境の AWS の認証情報と、テーブルの名前 E2E_TABLE_NAME が要る。docs/e2e-tests.md）
+ */
+async function remoteAdminCookie() {
+  const tableName = process.env.E2E_TABLE_NAME;
+  if (!tableName) throw new Error("E2E_BASE_URL を付けて流すときは、E2E_TABLE_NAME にその環境のテーブルの名前を入れる");
+  const [{ DynamoDBClient }, { DynamoDBDocumentClient }, { DynamoRepository }, session] = await Promise.all([
+    import("@aws-sdk/client-dynamodb"),
+    import("@aws-sdk/lib-dynamodb"),
+    import("../../api/src/dynamo-repository.js"),
+    import("../../api/src/session.js"),
+  ]);
+  const client = new DynamoDBClient({ region: process.env.AWS_REGION ?? "ap-northeast-1" });
+  const repo = new DynamoRepository(DynamoDBDocumentClient.from(client), tableName);
+  const primary = (await repo.listAdmins()).find((a) => a.role === "primary");
+  if (!primary) throw new Error("プライマリー管理者が登録されていない");
+  const id = session.newSecretId();
+  const expires = Math.floor(Date.now() / 1000) + session.ADMIN_SESSION_MAX_AGE;
+  await repo.putAdminSession(session.hashSecretId(id), {
+    email: primary.email,
+    adminId: primary.adminId,
+    expiresAt: expires,
+  });
+  return {
+    name: "admin_session",
+    value: id,
+    domain: new URL(BASE_URL).hostname,
+    path: "/api/admin",
+    expires,
+    httpOnly: true,
+    secure: true,
+    sameSite: "Strict" as const,
+  };
+}
+
+/** 管理画面にログインする。ローカルではログイン画面から、デプロイした環境では Cookie を入れて入る */
+export async function loginAdmin(page: Page) {
+  if (REMOTE_URL) {
+    await page.context().addCookies([await remoteAdminCookie()]);
+    await page.goto("/admin/users");
+  } else {
+    await page.goto("/admin/login");
+    await page.locator("input[type=email]").fill(LOCAL_ADMIN.email);
+    await page.locator("button[type=submit]").click();
+    await page.locator("input[autocomplete=one-time-code]").fill(LOCAL_ADMIN.code);
+    await page.locator("button[type=submit]").click();
+  }
+  await page.waitForURL(/\/admin(\/users)?$/);
+}
 
 /** スマホの画面の大きさ（参加者） */
 export const PHONE = { width: 390, height: 844 };
@@ -40,8 +91,14 @@ export const PHONE = { width: 390, height: 844 };
  * 応答が 2xx でなければ、中身を添えて失敗にする
  */
 export async function adminApi() {
+  if (REMOTE_URL) {
+    const storageState = { cookies: [await remoteAdminCookie()], origins: [] };
+    return wrap(await request.newContext({ baseURL: BASE_URL, storageState }));
+  }
   const ctx = await request.newContext({ baseURL: BASE_URL });
-  const login = await ctx.post("/api/admin/login", { data: { password: ADMIN_PASSWORD } });
+  const sent = await ctx.post("/api/admin/login/code", { data: { email: LOCAL_ADMIN.email } });
+  const { challenge } = await sent.json();
+  const login = await ctx.post("/api/admin/login/verify", { data: { challenge, code: LOCAL_ADMIN.code } });
   expect(login.ok()).toBe(true);
   return wrap(ctx);
 }
@@ -219,14 +276,11 @@ export async function participant(
   return { context, page, token, user: user as { userId: string; name: string; epithet: string } };
 }
 
-/** 幹事のブラウザ（画面からログインする） */
+/** 幹事のブラウザ */
 export async function adminPage(browser: Browser): Promise<{ context: BrowserContext; page: Page }> {
   const context = await browser.newContext({ viewport: { width: 1200, height: 900 }, locale: "ja-JP" });
   const page = await context.newPage();
-  await page.goto("/admin/login");
-  await page.locator("input[type=password]").fill(ADMIN_PASSWORD);
-  await page.locator("button[type=submit]").click();
-  await page.waitForURL(/\/admin(\/users)?$/);
+  await loginAdmin(page);
   return { context, page };
 }
 

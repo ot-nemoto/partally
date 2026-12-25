@@ -66,19 +66,22 @@ jobs:
       DEPLOY_ENV: ${{ github.ref_name == 'master' && 'production' || 'develop' }}
       PARTALLY_BUDGET_EMAIL: ${{ secrets.PARTALLY_BUDGET_EMAIL }}
       PARTALLY_BUDGET_USD: ${{ vars.PARTALLY_BUDGET_USD }}
+      # 管理者のパスコードのメールの送信元（SES で検証したアドレス）
+      PARTALLY_MAIL_FROM: ${{ secrets.PARTALLY_MAIL_FROM }}
     steps:
       # 設定漏れは時間のかかるインストールの前に止める
       - name: Check secrets
         env:
           HAS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN != '' }}
-          HAS_ADMIN_PASSWORD: ${{ secrets.PARTALLY_ADMIN_PASSWORD != '' }}
+          HAS_MAIL_FROM: ${{ secrets.PARTALLY_MAIL_FROM != '' }}
+          HAS_PRIMARY_ADMIN: ${{ secrets.PARTALLY_PRIMARY_ADMIN_EMAIL != '' }}
         run: |
           if [ "$HAS_ROLE_ARN" != "true" ]; then
             echo "::error::${DEPLOY_ENV} の Environment secrets に AWS_ROLE_ARN を登録してください（Variables ではログにアカウント ID が出るため使いません）"
             exit 1
           fi
-          if [ "$HAS_ADMIN_PASSWORD" != "true" ]; then
-            echo "::error::${DEPLOY_ENV} の Environment secrets に PARTALLY_ADMIN_PASSWORD を登録してください"
+          if [ "$HAS_MAIL_FROM" != "true" ] || [ "$HAS_PRIMARY_ADMIN" != "true" ]; then
+            echo "::error::${DEPLOY_ENV} の Environment secrets に PARTALLY_MAIL_FROM と PARTALLY_PRIMARY_ADMIN_EMAIL を登録してください（docs/setup.md。無いと管理画面に入れません）"
             exit 1
           fi
 
@@ -123,25 +126,6 @@ jobs:
           role-arn: ${{ secrets.AWS_ROLE_ARN }}
           region: ${{ env.AWS_REGION }}
 
-      # 管理者パスワードを、GitHub の Secret から SSM の暗号化パラメータに書き込む（テンプレートと Lambda の環境変数には入れない。
-      # API の Lambda が SSM から読む）。パラメータ名は infra/cdk.json の context adminPasswordParam。
-      # 値はコマンドの引数に置かず、自分だけが読める一時ファイルの JSON で渡す
-      - name: Store admin password
-        if: steps.latest.outputs.deploy == 'true'
-        env:
-          PARTALLY_ADMIN_PASSWORD: ${{ secrets.PARTALLY_ADMIN_PASSWORD }}
-        run: |
-          PARAM=$(jq -r '.context.adminPasswordParam' infra/cdk.json)
-          INPUT="$RUNNER_TEMP/admin-password.json"
-          trap 'rm -f "$INPUT"' EXIT
-          (umask 077 && jq -n --arg name "$PARAM" --arg value "$PARTALLY_ADMIN_PASSWORD" \
-            '{Name: $name, Type: "SecureString", Overwrite: true, Value: $value}' > "$INPUT")
-          if ! aws ssm put-parameter --cli-input-json "file://$INPUT" > /dev/null; then
-            echo "::error::管理者パスワードを SSM に書き込めませんでした。GitHub Actions のロール（partally-github-oidc スタック）を最新のテンプレートで更新してください（docs/setup.md）"
-            exit 1
-          fi
-          echo "管理者パスワードを SSM に書き込みました"
-
       # 今のスタックの Outputs（URL・バケット名・テーブル名）とスタック ID を伏せる。
       # デプロイのエラーのメッセージに出たときのため。URL はドメインごと伏せる（/admin 付きも伏せる）。
       # 初回はスタックが無いので何もしない
@@ -164,6 +148,27 @@ jobs:
           set -o pipefail
           npm run cdk -w infra -- deploy --require-approval never 2>&1 \
             | awk '/^Outputs:/ { skip = 1 } /Total time/ { skip = 0 } !skip { print; fflush() }'
+
+      # プライマリー管理者を登録する（変わっていなければ何も変わらない。変えると、前の人は管理者から外れる）。
+      # 関数名は infra/lib/partally-stack.ts、action の値は api/src/reset.ts の SET_PRIMARY_ADMIN_ACTION と同じ。
+      # アドレスはコマンドの引数に置かず、自分だけが読める一時ファイルで渡す
+      - name: Set primary admin
+        if: steps.latest.outputs.deploy == 'true'
+        env:
+          PRIMARY_ADMIN_EMAIL: ${{ secrets.PARTALLY_PRIMARY_ADMIN_EMAIL }}
+        run: |
+          PAYLOAD="$RUNNER_TEMP/primary-admin.json"
+          RESULT="$RUNNER_TEMP/primary-admin-result.json"
+          trap 'rm -f "$PAYLOAD" "$RESULT"' EXIT
+          (umask 077 && jq -n --arg email "$PRIMARY_ADMIN_EMAIL" '{"action":"set-primary-admin","email":$email}' > "$PAYLOAD")
+          RESPONSE=$(aws lambda invoke --function-name partally-reset --cli-binary-format raw-in-base64-out \
+            --payload "file://$PAYLOAD" "$RESULT")
+          # エラーの詳細（アドレスや ARN を含みうる）は公開ログに出さず、CloudWatch Logs で確かめる
+          if jq -e '.FunctionError' <<<"$RESPONSE" > /dev/null; then
+            echo "::error::プライマリー管理者を登録できませんでした（$(jq -r '.errorType // "Error"' "$RESULT")）。詳細は CloudWatch Logs の ResetLogs"
+            exit 1
+          fi
+          echo "プライマリー管理者を登録しました"
 
       - name: Link to stack outputs
         if: steps.latest.outputs.deploy == 'true'

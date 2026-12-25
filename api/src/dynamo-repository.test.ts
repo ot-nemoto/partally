@@ -368,10 +368,10 @@ describe("DynamoRepository", () => {
       await expect(repo.reserveAdminLoginAttempt(attempt)).resolves.toBe(false);
     });
 
-    it("合っていたら、接続元の記録を消し、全体から 1 つ引く（記録が無ければ引かない）", async () => {
+    it("合っていたら、接続元の記録を消し、全体からその分を引く（記録が無ければ引かない）", async () => {
       ddb.on(DeleteCommand).resolves({});
       ddb.on(UpdateCommand).rejects(new ConditionalCheckFailedException({ message: "failed", $metadata: {} }));
-      await expect(repo.releaseAdminLoginAttempt(attempt.window, attempt.source)).resolves.toBeUndefined();
+      await expect(repo.releaseAdminLoginAttempt(attempt.window, attempt.source, 2)).resolves.toBeUndefined();
       expect(ddb.commandCalls(DeleteCommand)[0]!.args[0].input.Key).toEqual({
         PK: "ADMIN_LOGIN",
         SK: "2026-11-24T10:00:00.000Z#SRC#203.0.113.1",
@@ -379,7 +379,8 @@ describe("DynamoRepository", () => {
       expect(ddb.commandCalls(UpdateCommand)[0]!.args[0].input).toMatchObject({
         Key: { PK: "ADMIN_LOGIN", SK: "2026-11-24T10:00:00.000Z#ALL" },
         UpdateExpression: "ADD attempts :minus",
-        ConditionExpression: "attempts > :zero",
+        ConditionExpression: "attempts >= :count",
+        ExpressionAttributeValues: { ":minus": -2, ":count": 2 },
       });
     });
 
@@ -398,6 +399,67 @@ describe("DynamoRepository", () => {
       expect(ddb.commandCalls(BatchWriteCommand)[0]!.args[0].input.RequestItems!.table).toEqual(
         items.map((Key) => ({ DeleteRequest: { Key } })),
       );
+    });
+  });
+
+  describe("管理者（#502）", () => {
+    const failed = new ConditionalCheckFailedException({ message: "failed", $metadata: {} });
+
+    it("登録は同じアドレスが無いときだけ。あれば false", async () => {
+      const admin = {
+        adminId: "A1",
+        email: "a@example.com",
+        role: "admin",
+        status: "pending",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      } as const;
+      ddb.on(PutCommand).resolves({});
+      await expect(repo.addAdmin(admin)).resolves.toBe(true);
+      expect(ddb.commandCalls(PutCommand)[0]!.args[0].input).toMatchObject({
+        Item: { PK: "ADMIN", SK: "a@example.com", ...admin },
+        ConditionExpression: "attribute_not_exists(PK)",
+      });
+      ddb.on(PutCommand).rejects(failed);
+      await expect(repo.addAdmin(admin)).resolves.toBe(false);
+    });
+
+    it("削除は、登録し直されていない、プライマリーでない人だけ", async () => {
+      ddb.on(DeleteCommand).rejects(failed);
+      await expect(repo.deleteAdmin("a@example.com", "A1")).resolves.toBe(false);
+      expect(ddb.commandCalls(DeleteCommand)[0]!.args[0].input).toMatchObject({
+        Key: { PK: "ADMIN", SK: "a@example.com" },
+        ConditionExpression: "adminId = :adminId AND #role <> :primary",
+        ExpressionAttributeValues: { ":adminId": "A1", ":primary": "primary" },
+      });
+    });
+
+    it("プライマリー管理者を決めると、前のプライマリー管理者だけを同時に消す", async () => {
+      ddb.on(QueryCommand).resolves({
+        Items: [
+          { adminId: "A1", email: "old@example.com", role: "primary", status: "active", createdAt: "1" },
+          { adminId: "A2", email: "a@example.com", role: "admin", status: "active", createdAt: "2" },
+        ],
+      });
+      ddb.on(TransactWriteCommand).resolves({});
+      await expect(repo.setPrimaryAdmin("new@example.com", "A3", "3")).resolves.toEqual(["old@example.com"]);
+      const items = ddb.commandCalls(TransactWriteCommand)[0]!.args[0].input.TransactItems!;
+      expect(items).toHaveLength(2);
+      expect(items[0]!.Update!.Key).toEqual({ PK: "ADMIN", SK: "new@example.com" });
+      expect(items[1]!.Delete!.Key).toEqual({ PK: "ADMIN", SK: "old@example.com" });
+    });
+  });
+
+  it("復旧用のコードは、同じコードの記録を消せたときだけ使える（#505）", async () => {
+    ddb
+      .on(DeleteCommand)
+      .resolvesOnce({})
+      .rejects(new ConditionalCheckFailedException({ $metadata: {}, message: "" }));
+    await expect(repo.takeAdminRecovery("hash")).resolves.toBe(true);
+    await expect(repo.takeAdminRecovery("hash")).resolves.toBe(false);
+    expect(ddb.commandCalls(DeleteCommand)[0]!.args[0].input).toMatchObject({
+      Key: { PK: "ADMIN_RECOVERY", SK: "META" },
+      ConditionExpression: "codeHash = :codeHash",
+      ExpressionAttributeValues: { ":codeHash": "hash" },
     });
   });
 

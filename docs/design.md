@@ -37,6 +37,8 @@ flowchart LR
     TimerFn[Lambda<br/>round-timer]
     DDB[(DynamoDB)]
     SSM[SSM Parameter Store<br/>SecureString]
+    Cognito[Cognito<br/>管理者のパスコード]
+    SES[SES<br/>メール]
   end
 
   SPA -- "/*（静的）" --> CF
@@ -50,6 +52,7 @@ flowchart LR
   ApiFn --> DDB
   ApiFn --> PhotoS3
   ApiFn --> SSM
+  ApiFn -- "管理者のログイン" --> Cognito --> SES
   IngestFn --> DDB
   ApiFn -- "制限時間のあるラウンドの開始" --> Timer
   Timer -- "時間になるたびに確認" --> TimerFn --> DDB
@@ -108,12 +111,12 @@ flowchart LR
 
 | 名前 | 保管場所 | 用途 |
 |---|---|---|
-| `ADMIN_PASSWORD` | SSM SecureString（`/partally/admin-password`） | 管理者ログイン。GitHub の Secret `PARTALLY_ADMIN_PASSWORD` から、デプロイの CI が書き込む（[setup.md](setup.md#a-2-github-の-environment-設定)）。テンプレートと Lambda の環境変数には入らない |
+| 復旧用のコード | GitHub の Environment secret（`PARTALLY_RECOVERY_CODE`） | メールが届かないときのログイン（[4.2](#42-管理者)）。使えるようにしている 1 時間だけ、ハッシュを DynamoDB に置く |
 | `SESSION_SECRET` | SSM SecureString（`/partally/session-secret`） | セッション Cookie の HMAC 署名。作成手順と扱いは [setup.md](setup.md#セッション署名鍵とは) |
 | `X-Origin-Verify` の値 | SSM SecureString（`/partally/origin-verify`） | CloudFront を通ったリクエストだけを API が受けるための値。**デプロイ時にカスタムリソースが自動生成**し、一度作ったら使い回す。CloudFront のオリジンのカスタムヘッダに入る（スタックの表示には出さない）。API の Lambda は起動時に SSM から読む |
 | CloudFront 署名用秘密鍵 | SSM SecureString（`/partally/cloudfront-private-key`） | 署名付き Cookie / URL の発行。**デプロイ時にカスタムリソースが自動生成**し、公開鍵だけを CloudFront の Key Group に登録する（テンプレートに秘密鍵は残らない） |
 
-SSM Parameter Store の標準パラメータは無料。Lambda のコールドスタート時に取得してメモリにキャッシュする。管理者パスワードだけは 5 分ごとに読み直し、変わっていればアプリを作り直す（パスワードを変えたとき、温まっている Lambda も切り替わるように）。
+SSM Parameter Store の標準パラメータは無料。Lambda のコールドスタート時に取得してメモリにキャッシュする。
 
 ---
 
@@ -141,6 +144,10 @@ SSM Parameter Store の標準パラメータは無料。Lambda のコールド�
 | 通し番号カウンタ | `COUNTER` | `TOKEN_LABEL` | – | – |
 | 写真のアップロード枠の発行数 | `USER#<userId>` | `UPLOADS#<区切りの始まり>` | – | – |
 | 管理者のログインの試行回数 | `ADMIN_LOGIN` | `<区切りの始まり>#ALL`（全体）・`<区切りの始まり>#SRC#<IP>`（接続元ごと） | – | – |
+| 管理者（#502） | `ADMIN` | `<メールアドレス（小文字）>` | – | – |
+| 管理者のセッション（#502） | `ADMIN_SESSION#<Cookie の値の SHA-256>` | `META` | – | – |
+| パスコードの確認待ち（#502） | `ADMIN_CHALLENGE#<画面に渡した値の SHA-256>` | `META` | – | – |
+| 復旧用のコード（#505） | `ADMIN_RECOVERY` | `META` | – | – |
 
 - **GSI1**: 一覧取得用（トークン一覧・ユーザ一覧・状態別の写真一覧を時系列で、写真ごとのお気に入りした人の一覧、景品一覧、スケジュールの項目の一覧、ゲーム一覧、ゲームごとの答えの一覧）。
 - 写真のアップロード枠の発行数は `issued`（回数）と `expiresAt` を、管理者のログインの試行回数は `attempts`（回数）と `expiresAt`（エポック秒）を持つ。どちらもテーブルの TTL（`expiresAt`）で、区切りが終わって 1 時間ほど後に自動で消える。
@@ -353,7 +360,7 @@ SSM Parameter Store の標準パラメータは無料。Lambda のコールド�
   - 覚えている人の QR コードでは、暗証番号を聞かずにログインする。
   - 今の `session` の人が使えなくなっていたら（紐づけ解除など）、`GET /api/me` だけは、覚えているほかの人（使える人のうち一覧の前の方）に切り替えて返す。ほかの API はそのまま 401 にする（別の参加者として操作してしまわないように）。画面はほかの API で 401 を受けたら `GET /api/me` を読み直し、別の人になっていれば画面を開き直す。写真のアップロード枠は、覚えている人を指定すれば、その人として発行する（送信待ちの写真を撮った人で送るため）。
 - API は毎リクエストでユーザレコードを読み、`status = active` かつ `token` が Cookie の `tok` と一致することを確認する。紐づけ解除・再紐づけされたユーザの古い Cookie は 401 となり、SPA は QR 読み込みを促す。
-- 署名鍵を変更すると、発行済みの Cookie はすべて無効になる（全員が再ログイン）。管理者の Cookie だけを無効にするときは、管理者パスワードを変える（[4.2](#42-管理者)）。
+- 署名鍵を変更すると、発行済みの Cookie はすべて無効になる（参加者の全員が再ログイン）。管理者の Cookie は署名を使わないので、影響しない（[4.2](#42-管理者)）。
 - 更新系 API は `Content-Type: application/json` のみ受け付ける。クロスオリジンからの JSON 送信はプリフライトが必要になるため、`SameSite=Lax` と合わせて CSRF 対策とする。
 - 同時に **CloudFront 署名付き Cookie**（`CloudFront-Policy` / `CloudFront-Signature` / `CloudFront-Key-Pair-Id`、`Path=/photos/approved/`、有効期限 12 時間）を発行する。`GET /api/me` を呼ぶたびに再発行する（参加者画面は表示時に必ず呼ぶ）。
 - Cookie を失った場合（ブラウザ変更・アプリ内ブラウザ等）は QR を再度読み込み、暗証番号を入れればログインできる。QR コードだけを見た人はログインできない（暗証番号は 5 回間違えるとロック）。
@@ -362,12 +369,30 @@ SSM Parameter Store の標準パラメータは無料。Lambda のコールド�
 
 ### 4.2 管理者
 
-- `/admin` 画面でパスワードを入力 → `POST /api/admin/login` で `ADMIN_PASSWORD` と定数時間比較。
-- 成功時に `admin_session` Cookie（`{ adm: true, iat }` を HMAC 署名、`HttpOnly; Secure; SameSite=Strict; Path=/api/admin; Max-Age=12時間`）を発行。
-  - 署名鍵は、`SESSION_SECRET` と `ADMIN_PASSWORD` から作った鍵（`HMAC(SESSION_SECRET, "admin-session:" + ADMIN_PASSWORD)`）。管理者パスワードを変えると鍵も変わり、それまでの管理者の Cookie は署名が合わずに未ログインとして扱う（盗まれた Cookie も、パスワードを変えれば使えなくなる）。参加者の Cookie には影響しない。
-  - ログアウトは手元の Cookie を消すだけで、サーバ側では取り消さない。Cookie が漏れたおそれがあるときは、管理者パスワードを変える。
-- パスワードの総当たりは、次の 2 つで防ぐ。
-  - `POST /api/admin/login` だけを別のルートにして付けた低いスロットリング（5 rps / バースト 10）。ステージ全体の上限は、参加者の一斉の答えに合わせて 200 rps / バースト 400 と高いため。
+管理者は、メールのパスコード（#502）でログインする。メールが届かないときだけ、復旧用のコード（#505）で入れる。
+
+#### メールのパスコード
+
+- パスコードの作成・送信・確認は Cognito（`EMAIL_OTP`。Essentials プラン）が行い、メールは SES から送る。API の Lambda が Cognito を呼び（`api/src/admin-mail-login.ts`）、Cognito のトークンは使わずに失効させる。画面は Cognito を知らない。
+- **誰が管理者かは DynamoDB（`ADMIN`）を正とする。** 属性は `adminId`・`email`・`role`（`primary` / `admin`）・`status`（`pending` / `active`）・`createdAt`・`activatedAt?`。Cognito には、パスコードを送る相手だけを置く。
+- 流れ：
+  1. `POST /api/admin/login/code` で Cognito にパスコードを送らせ、Cognito の確認用の値を `ADMIN_CHALLENGE` に置く（10 分）。画面には、それを指す乱数（`challenge`）だけを返す。登録の無いアドレスでも、送れなくても、同じ形で返す。
+  2. `POST /api/admin/login/verify` で確かめる。合ったら確認待ちを消し（1 回だけ使える）、`status` が `pending` なら `active` にする（**パスコードを受け取れたことを、アドレスの本人確認にする**）。
+  3. 32 バイトの乱数を Cookie に入れ、`ADMIN_SESSION` にはそのハッシュと `email`・`adminId`・`expiresAt`（12 時間）だけを置く。
+- 管理者の API のたびに、セッションと管理者を読む。削除された人と、削除して登録し直された人（`adminId` が違う）のセッションは使えない。ログアウトは `ADMIN_SESSION` も消す。
+- **プライマリー管理者**は、デプロイの CI が初期化 Lambda を `{"action":"set-primary-admin","email":"…"}` で呼んで決める（GitHub Actions のロールが、すでに呼べる関数のため）。前のプライマリー管理者は、同じトランザクションで消す。
+- SES がサンドボックスの間は、受け取る人のアドレスも SES での検証が要る。登録したときに API が検証を申し込み（`CreateEmailIdentity`）、AWS から本人に確認メールが届く。確認済みのアドレスと、サンドボックスの外では何もしない。
+- 回数の制限は、送信も確認も 1 回に数える。加えて、送信は 1 つのアドレスに 15 分に、接続元ごとに 5 回、全体で 20 回まで。ログインできたら、どちらも数え直す。
+
+#### 復旧用のコード
+
+- 「Recover admin login」ワークフローが、初期化 Lambda を `{"action":"enable-admin-recovery","code":"…"}` で呼ぶ。Lambda は、コードのハッシュと 1 時間の期限を `ADMIN_RECOVERY` に置く（20 文字より短いコードと、プライマリー管理者が登録されていないときは断る）。
+- `POST /api/admin/login/recovery` でハッシュを定数時間で比べ、合えば記録を消してから（1 回だけ使える）、プライマリー管理者のセッションを作る。使えるようにしていないときと、違うときの応答は同じ。
+
+#### 回数の制限
+
+- 総当たりは、次の 2 つで防ぐ。
+  - `POST /api/admin/login/code`・`/verify`・`/recovery` だけを別のルートにして付けた低いスロットリング（5 rps / バースト 10）。ステージ全体の上限は、参加者の一斉の答えに合わせて 200 rps / バースト 400 と高いため。
   - 試行回数の制限（`api/src/admin-login-limit.ts`）。15 分ごとの区切りの中で、接続元ごとに 10 回、全体で 200 回まで試せる。上限に達したら、その区切りが終わるまで 429 `login_locked`（あと何分かと `Retry-After`）で断り、合っていても断る。
     - 接続元は、CloudFront が付ける閲覧者の IP（`CloudFront-Viewer-Address` のポートを外したもの）。
     - 試す前に数える（DynamoDB の条件付き更新を、接続元ごとと全体の 2 つまとめてトランザクションで行う）。同時にたくさん送っても上限までしか試せない。
@@ -535,9 +560,15 @@ sequenceDiagram
 | メソッド | パス | 説明 |
 |---|---|---|
 | POST | `/api/csp-report` | CSP の違反の報告を受ける（ブラウザが送る。`application/csp-report`）。伏せた要約をログに残して 204。8KB を超えるもの・読めないものは捨てる（[8.2](#82-応答のヘッダセキュリティ)） |
-| POST | `/api/admin/login` | パスワードでログイン。違えば 401 `unauthorized`、続けて間違えて断っている間は 429 `login_locked`（[4.2](#42-管理者)） |
-| GET | `/api/admin/me` | 管理者としてログインしているかの確かめ（ログインしていれば 200、していなければ 401）。「この人で開く」を使える環境なら `{openAsParticipant: true}`、ほかは `{}` |
+| POST | `/api/admin/login/recovery` | 復旧用のコードでログイン `{code}`。違うか、使えるようにしていなければ 401 `recovery_code_invalid`、続けて試して断っている間は 429 `login_locked`（[4.2](#42-管理者)） |
+| POST | `/api/admin/login/code` | パスコードをメールで送る `{email}` → `{challenge}`。登録の無いアドレスでも同じ形で返す。回数の上限は 429 `login_locked` |
+| POST | `/api/admin/login/verify` | パスコードでログイン `{challenge, code}`。違うとき（何度も間違えて Cognito が受け付けなくなったときも）は 401 `login_code_invalid`、10 分の期限切れ・使用済みは 401 `login_code_expired` |
+| GET | `/api/admin/me` | 管理者としてログインしているかの確かめ（ログインしていれば 200、していなければ 401）。「この人で開く」を使える環境なら `openAsParticipant: true` を付ける。ログインしている人は `admin: {email, role}` |
 | POST | `/api/admin/logout` | Cookie 削除 |
+| GET | `/api/admin/admins` | 管理者の一覧 `{admins: [{adminId, email, role, status, createdAt, activatedAt?}]}`。`/api/admin/admins` 以下はプライマリー管理者だけで、ほかは 403 |
+| POST | `/api/admin/admins` | 管理者を登録する `{email}`。登録済みなら 409 `admin_exists` |
+| POST | `/api/admin/admins/{adminId}/resend` | SES の確認メールをもう一度送る（確認済みなら何もしない） |
+| DELETE | `/api/admin/admins/{adminId}` | 管理者を削除する。プライマリー管理者は 409 |
 | POST | `/api/admin/tokens` | QR トークンを N 件発行 `{count}` |
 | GET | `/api/admin/tokens` | トークン一覧（印刷・配布管理用） |
 | GET | `/api/admin/users` | ユーザ一覧（アップロード数・ポイント・お気に入りの数・ゲームの点数付き。対象外の人は `excluded: true`） |
@@ -626,7 +657,7 @@ sequenceDiagram
 
 | パス | 画面 | 内容 |
 |---|---|---|
-| `/admin/login` | ログイン | パスワード入力（タイトル「partally admin」は、ログイン前の参加者の画面と同じく管理画面の見出しの書体で中央に出す）。続けて間違えて断られている間（`login_locked`）は、あと何分かと、解除の方法（時間をおく・別の回線から試す・GitHub Actions の「Unlock admin login」）を出す |
+| `/admin/login` | ログイン | メールアドレスを入れてパスコードを送り、届いたパスコードを入れる。「復旧用のコードでログイン」に切り替えられる（タイトル「partally admin」は、ログイン前の参加者の画面と同じく管理画面の見出しの書体で中央に出す）。続けて間違えて断られている間（`login_locked`）は、あと何分かと、解除の方法（時間をおく・別の回線から試す・GitHub Actions の「Unlock admin login」）を出す |
 | `/admin/tokens` | QR 管理 | トークン発行、紐づけ状況、印刷用ページ、参加リンク（`/q/<token>`）のコピー（管理画面だけに出す。コピーできない環境では欄に出して選べるようにする） |
 | `/admin/tokens/print` | QR 印刷 | 名刺サイズ（91×55mm）のカード（左半分に設定で登録した画像、右半分に QR と通し番号）を A4 に 10 枚ずつ並べたページ。ブラウザの印刷機能で PDF 化。用紙の余白は、このページだけの名前付きの `@page`（`qr-cards`）で 0 にし、カードの側で空ける（#413） |
 | `/admin/users` | ユーザ管理 | 一覧（表示名・ポイント・暗証番号の状態。アップロード数・公開数・選ばれた数・選んだ数・ゲームの点数は「表示」で列ごとに出せ、初めは隠す）、名前／二つ名の編集、紐づけ解除、暗証番号のロック解除・消去 |
@@ -640,6 +671,7 @@ sequenceDiagram
 | `/admin/schedule` | スケジュール（Schedule） | 縦の時間軸のタイムラインで項目を作る・動かす（上下で時刻、左右で列）・長さを変える・編集する・削除する（列ごとにまとめても消せる）、イベントの日付。列ごとに参加者に見せるかの切り替え、参加者の画面のプレビュー（時刻を選んで「いま」を見る）。左端の管理者用の「ラウンド」の列（#388。項目が無くても出し、参加者には出さない）にラウンドの項目を置くと、ブロックにラウンドの名前・状態（進み具合・残り時間）を出し、押すとラウンドの操作のダイアログ（ラウンドの画面のカードと同じ部品 `RoundControls` と確認の文言 `useRoundActions`。ロック中も開ける）を開く（#381）。操作は [機能仕様書 9](spec.md#9-スケジュール) |
 | `/admin/settings` | 設定 | 検閲モード（事前承認／即時公開）、ポイント、お気に入りの受付・上限、同じポイントのときの順位（各項目の左の ⋮⋮ をドラッグするか ↑↓ で並べ替え。ドラッグ中は Esc で取り消し）、参加者への公開（ランキング・推移・景品・スケジュール・ゲームの結果）、QR コードのカードの画像（#413）、イベントの終了の様子（終了・取り消しは結果発表の画面への案内。#470）と、ホームでの順位・景品の発表（終了する前でも切り替えられる。「保存」で反映し、終了している間だけ参加者に出る） |
 | `/admin/data` | データの移行（Data） | ゲーム・景品・スケジュール・設定のうち選んだものを 1 つの ZIP にエクスポート・インポート（下記）。操作は [機能仕様書 11](spec.md#11-データの移行) |
+| `/admin/admins` | 管理者（Admin） | 管理者の登録・一覧・削除・確認メールの再送。メニューはプライマリー管理者にだけ出す（#502） |
 
 **データの移行（エクスポート・インポート）**: API は増やさず、画面（`/admin/data`）でファイルを作る・読む。取り込みは、今の作成と同じ API で 1 件ずつ行う。
 
@@ -675,6 +707,7 @@ sequenceDiagram
 
 - ラウンドの見張り（Step Functions）は、状態が移った回数で課金される（待っている時間にはかからない）。1 問につき約 3 回なので、1 イベント 100 問で約 300 回。無料枠は毎月 4,000 回（アカウント単位。期限なし）。
 - CloudFront の無料枠（1TB/月）・Lambda / DynamoDB の無料枠はアカウント単位。既存アカウントで他システムが使用している場合は超過分が課金される（普通シナリオで数百円程度）。
+- 管理者のメールのログイン（Cognito・SES。#502）は、管理者が数人なら、ほぼ 0 円の見込み（Cognito の無料枠は月 10,000 人、SES は 1,000 通で約 0.1 ドル。料金は変わることがある）。
 - 独自ドメインを使う場合は Route 53 ホストゾーン $0.5/月。
 - AWS Budgets で月 $5 超過時に通知するアラートを設定する。
 
@@ -713,7 +746,7 @@ CloudFront の応答ヘッダーのポリシー（`infra/lib/partally-stack.ts` 
 - **ホームでの発表の負荷**（#435）: 順位の計算は全員の写真・お気に入り・ゲームの答えを読むので重い（develop の参加者 294 人・ゲーム 227 件で 1.1〜1.8 秒）。発表に気づいた参加者の画面が数秒のうちに続けて取りに来るため、画面の側で 0〜5 秒ばらつかせ、API の側で計算した順位を 10 秒使い回す。計算 1.3 秒とした見積もりでは、100 人で計算が 100 回から 9 回、同時に動く Lambda が 29 から 9 に減る（順位の取得だけの見積もり。先に全員が取り直す `/api/me` の分は含まない。実際に 100 人で同時に開いた状態では測っていない）。
   - 結果発表の演出（#460）では、順位に続けて推移（`/api/me/standing/race`）を取りに来る。推移も順位と同じ計算の結果から作るので、計算の回数は増えない。応答は全員分の推移で大きい（develop の 70 人で、管理画面のランキングが約 136 KB、gzip で約 18 KB）。
   - 使い回すのは順位だけで、設定・終了の時刻・景品は毎回読む（発表のオン・オフと終了の取り消しはすぐ効く）。計算の後に登録した人が来たとき、管理画面の API で何かを変えたときは計算し直す。ただし使い回しは Lambda ごとなので、紐づけの解除や対象外の変更の後、ほかの Lambda は最長 10 秒、前の順位を返すことがある。これは API の応答の話で、画面は終了の時刻と発表のオン・オフが変わったときだけ取り直すため、すでに順位が出ている画面は、読み込み直すまで前の順位・景品のまま。
-- **本番データの初期化**: GitHub Actions の Reset ワークフロー（手動実行。環境を選び、その Environment（`develop` / `production`）で動く。確認欄は develop なら `初期化`、本番なら `本番を初期化`）から初期化 Lambda（`partally-reset`）を呼び、テーブルの全アイテム（景品を含む）と写真バケットの全オブジェクト（景品・ゲームの画像を含む）を消して `/photos/*`・`/prizes/*` を無効化する。管理画面からは実行できない（管理者パスワードを知っているだけでは消せないようにするため）。Lambda も決まった合言葉付きの呼び出しでなければ何もしない。手順は [初期設定・デプロイ手順](setup.md#本番データの初期化)。
+- **本番データの初期化**: GitHub Actions の Reset ワークフロー（手動実行。環境を選び、その Environment（`develop` / `production`）で動く。確認欄は develop なら `初期化`、本番なら `本番を初期化`）から初期化 Lambda（`partally-reset`）を呼び、テーブルの全アイテム（景品を含む）と写真バケットの全オブジェクト（景品・ゲームの画像を含む）を消して `/photos/*`・`/prizes/*` を無効化する。管理画面からは実行できない（管理画面に入れるだけでは消せないようにするため）。Lambda も決まった合言葉付きの呼び出しでなければ何もしない。手順は [初期設定・デプロイ手順](setup.md#本番データの初期化)。
 
 ---
 

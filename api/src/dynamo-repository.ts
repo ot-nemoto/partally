@@ -30,7 +30,12 @@ import {
   type TieBreakKey,
 } from "@partally/shared";
 import {
+  type AdminChallengeRecord,
   type AdminLoginAttempt,
+  type AdminRecord,
+  type AdminRecoveryRecord,
+  type AdminSessionRecord,
+  byAdminOrder,
   type ChallengeJudgement,
   DEFAULT_SETTINGS,
   EpithetTakenError,
@@ -79,6 +84,10 @@ export const keys = {
   round: (roundId: string) => ({ PK: `ROUND#${roundId}`, SK: "META" }),
   /** 管理者のログインの試行回数。scope は全体（ALL）か接続元（SRC#<IP>） */
   adminLogin: (window: string, scope: string) => ({ PK: ADMIN_LOGIN_PK, SK: `${window}#${scope}` }),
+  admin: (email: string) => ({ PK: ADMIN_PK, SK: email }),
+  adminSession: (hash: string) => ({ PK: `ADMIN_SESSION#${hash}`, SK: "META" }),
+  adminChallenge: (hash: string) => ({ PK: `ADMIN_CHALLENGE#${hash}`, SK: "META" }),
+  adminRecovery: { PK: "ADMIN_RECOVERY", SK: "META" },
   /** 写真のアップロード枠の発行数（区切りごと） */
   uploadSlots: (userId: string, window: string) => ({ PK: `USER#${userId}`, SK: `UPLOADS#${window}` }),
   settings: { PK: "SETTINGS", SK: "GLOBAL" },
@@ -93,6 +102,8 @@ const GSI2 = "GSI2";
 const BATCH_WRITE_MAX = 25;
 /** 管理者のログインの試行回数の記録をまとめるパーティション（解除のときにまとめて消す） */
 const ADMIN_LOGIN_PK = "ADMIN_LOGIN";
+/** 管理者をまとめるパーティション。本番データの初期化では消さない（reset.ts） */
+export const ADMIN_PK = "ADMIN";
 const BATCH_GET_MAX = 100;
 
 /** 下書きに戻したゲームの答えを消すときに、同時に送る数 */
@@ -363,7 +374,7 @@ export class DynamoRepository implements Repository {
     }
   }
 
-  async releaseAdminLoginAttempt(window: string, source: string) {
+  async releaseAdminLoginAttempt(window: string, source: string, attempts: number) {
     await this.client.send(
       new DeleteCommand({ TableName: this.tableName, Key: keys.adminLogin(window, `SRC#${source}`) }),
     );
@@ -373,8 +384,8 @@ export class DynamoRepository implements Repository {
           TableName: this.tableName,
           Key: keys.adminLogin(window, "ALL"),
           UpdateExpression: "ADD attempts :minus",
-          ConditionExpression: "attempts > :zero",
-          ExpressionAttributeValues: { ":minus": -1, ":zero": 0 },
+          ConditionExpression: "attempts >= :count",
+          ExpressionAttributeValues: { ":minus": -attempts, ":count": attempts },
         }),
       );
     } catch (e) {
@@ -409,6 +420,165 @@ export class DynamoRepository implements Repository {
     });
     await this.batchWrite(items.map((item) => ({ DeleteRequest: { Key: { PK: item.PK, SK: item.SK } } })));
     return items.length;
+  }
+
+  async listAdmins() {
+    const items = await this.queryAll({
+      KeyConditionExpression: "PK = :pk",
+      ExpressionAttributeValues: { ":pk": ADMIN_PK },
+      ConsistentRead: true,
+    });
+    return items.map(toAdminRecord).sort(byAdminOrder);
+  }
+
+  async getAdmin(email: string) {
+    const item = await this.getConsistent(keys.admin(email));
+    return item && toAdminRecord(item);
+  }
+
+  async addAdmin(admin: AdminRecord) {
+    return this.unlessConditionFails(
+      new PutCommand({
+        TableName: this.tableName,
+        Item: { ...keys.admin(admin.email), ...admin },
+        ConditionExpression: "attribute_not_exists(PK)",
+      }),
+    );
+  }
+
+  async deleteAdmin(email: string, adminId: string) {
+    return this.unlessConditionFails(
+      new DeleteCommand({
+        TableName: this.tableName,
+        Key: keys.admin(email),
+        ConditionExpression: "adminId = :adminId AND #role <> :primary",
+        ExpressionAttributeNames: { "#role": "role" },
+        ExpressionAttributeValues: { ":adminId": adminId, ":primary": "primary" },
+      }),
+    );
+  }
+
+  async activateAdmin(email: string, adminId: string, at: string) {
+    return this.unlessConditionFails(
+      new UpdateCommand({
+        TableName: this.tableName,
+        Key: keys.admin(email),
+        UpdateExpression: "SET #status = :active, activatedAt = :at",
+        ConditionExpression: "adminId = :adminId",
+        ExpressionAttributeNames: { "#status": "status" },
+        ExpressionAttributeValues: { ":active": "active", ":at": at, ":adminId": adminId },
+      }),
+    );
+  }
+
+  async setPrimaryAdmin(email: string, adminId: string, at: string) {
+    const old = (await this.listAdmins()).filter((a) => a.role === "primary" && a.email !== email).map((a) => a.email);
+    await this.transactWithRetry(
+      new TransactWriteCommand({
+        TransactItems: [
+          {
+            Update: {
+              TableName: this.tableName,
+              Key: keys.admin(email),
+              UpdateExpression:
+                "SET #role = :primary, email = :email, adminId = if_not_exists(adminId, :adminId), " +
+                "#status = if_not_exists(#status, :pending), createdAt = if_not_exists(createdAt, :at)",
+              ExpressionAttributeNames: { "#role": "role", "#status": "status" },
+              ExpressionAttributeValues: {
+                ":primary": "primary",
+                ":email": email,
+                ":adminId": adminId,
+                ":pending": "pending",
+                ":at": at,
+              },
+            },
+          },
+          ...old.map((e) => ({ Delete: { TableName: this.tableName, Key: keys.admin(e) } })),
+        ],
+      }),
+    );
+    return old;
+  }
+
+  async putAdminSession(id: string, session: AdminSessionRecord) {
+    await this.client.send(
+      new PutCommand({ TableName: this.tableName, Item: { ...keys.adminSession(id), ...session } }),
+    );
+  }
+
+  async getAdminSession(id: string) {
+    const item = await this.getConsistent(keys.adminSession(id));
+    return item && { email: String(item.email), adminId: String(item.adminId), expiresAt: Number(item.expiresAt) };
+  }
+
+  async deleteAdminSession(id: string) {
+    await this.client.send(new DeleteCommand({ TableName: this.tableName, Key: keys.adminSession(id) }));
+  }
+
+  async putAdminRecovery(recovery: AdminRecoveryRecord) {
+    await this.client.send(new PutCommand({ TableName: this.tableName, Item: { ...keys.adminRecovery, ...recovery } }));
+  }
+
+  async getAdminRecovery() {
+    const item = await this.getConsistent(keys.adminRecovery);
+    return item && { codeHash: String(item.codeHash), expiresAt: Number(item.expiresAt) };
+  }
+
+  async takeAdminRecovery(codeHash: string) {
+    return this.unlessConditionFails(
+      new DeleteCommand({
+        TableName: this.tableName,
+        Key: keys.adminRecovery,
+        ConditionExpression: "codeHash = :codeHash",
+        ExpressionAttributeValues: { ":codeHash": codeHash },
+      }),
+    );
+  }
+
+  async putAdminChallenge(id: string, challenge: AdminChallengeRecord) {
+    await this.client.send(
+      new PutCommand({ TableName: this.tableName, Item: { ...keys.adminChallenge(id), ...challenge } }),
+    );
+  }
+
+  async getAdminChallenge(id: string) {
+    const item = await this.getConsistent(keys.adminChallenge(id));
+    return (
+      item && {
+        email: String(item.email),
+        session: item.session as string | undefined,
+        expiresAt: Number(item.expiresAt),
+      }
+    );
+  }
+
+  async takeAdminChallenge(id: string) {
+    return this.unlessConditionFails(
+      new DeleteCommand({
+        TableName: this.tableName,
+        Key: keys.adminChallenge(id),
+        ConditionExpression: "attribute_exists(PK)",
+      }),
+    );
+  }
+
+  private async getConsistent(key: Record<string, string>) {
+    const { Item } = await this.client.send(
+      new GetCommand({ TableName: this.tableName, Key: key, ConsistentRead: true }),
+    );
+    return Item;
+  }
+
+  /** 条件に合わずに書き込まれなかったときは false */
+  private async unlessConditionFails(command: PutCommand | UpdateCommand | DeleteCommand) {
+    try {
+      // 3 種類のコマンドで send の型が分かれているので、1 つにそろえて渡す
+      await this.client.send(command as PutCommand);
+      return true;
+    } catch (e) {
+      if (isConditionalCheckFailed(e)) return false;
+      throw e;
+    }
   }
 
   /** ユーザの属性を変えて、変えた後のユーザを返す。@throws NotFoundError */
@@ -2003,6 +2173,17 @@ function conditionFailures(e: unknown): boolean[] | undefined {
   const reasons = e.CancellationReasons ?? [];
   if (!reasons.some((r) => r.Code === "ConditionalCheckFailed")) return undefined;
   return reasons.map((r) => r.Code === "ConditionalCheckFailed");
+}
+
+function toAdminRecord(item: Record<string, unknown>): AdminRecord {
+  return {
+    adminId: String(item.adminId),
+    email: String(item.email),
+    role: item.role === "primary" ? "primary" : "admin",
+    status: item.status === "active" ? "active" : "pending",
+    createdAt: String(item.createdAt),
+    activatedAt: item.activatedAt as string | undefined,
+  };
 }
 
 function isConditionalCheckFailed(e: unknown): boolean {
