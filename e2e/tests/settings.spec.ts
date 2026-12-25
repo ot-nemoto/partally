@@ -535,6 +535,8 @@ test.describe("参加者への公開", () => {
       await expect(card).toContainText("あなたの順位");
       const image = prizeItem(withImage).locator("img.prize-image");
       await expect(image).toBeVisible();
+      // 画像は画面に近づくまで読み込まれない。ほかのテストの景品が同じ順位に残っていると、画面の外になる（#509）
+      await image.scrollIntoViewIfNeeded();
       await expect.poll(() => image.evaluate((e) => (e as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
       await expect(prizeItem(noImage).locator(".prize-image.placeholder")).toHaveText("🎁");
 
